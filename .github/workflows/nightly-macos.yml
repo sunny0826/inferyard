@@ -31,17 +31,10 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
-      - name: Cache uv
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
-          restore-keys: |
-            uv-${{ runner.os }}-
       - name: Cache model e2e assets
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: cli/e2e-assets
+          path: e2e-assets
           key: model-e2e-macos-15-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
       - name: Cache baseline engines and SmolLM2-135M models
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
@@ -55,19 +48,14 @@ jobs:
           key: ui-derived-${{ runner.os }}-${{ hashFiles('studio/tests/ui/PreviewUI.xcodeproj/**', 'studio/tests/ui/*.swift') }}
           restore-keys: |
             ui-derived-${{ runner.os }}-
-      - name: Sync CLI dependencies
-        id: setup
-        working-directory: cli
-        run: mise exec -- uv sync --frozen
-      - name: Run full CLI pytest suite
-        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
-        working-directory: cli
+      - name: Run Go core and CLI test suite
         shell: bash
         run: |
-          echo "Repro: mise run test"
-          mise exec -- uv run --frozen pytest -n auto -q
+          echo "Repro: mise run test:go-core"
+          mise exec -- go vet ./internal/... ./cmd/...
+          mise exec -- go run ./cmd/export-schemas --check
+          mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
       - name: Run macOS-specific Studio unit & release boundary checks
-        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         run: |
@@ -78,7 +66,6 @@ jobs:
           mise exec -- go test -tags release . -count=1
       - name: Run Studio boundary e2e
         id: studio_e2e
-        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         run: |
@@ -88,8 +75,6 @@ jobs:
           INFERYARD_E2E_ROOT="$RUNNER_TEMP/release-e2e" mise exec -- go test ./tests/e2e/ -run '^TestChainBindRunReport$' -count=1
       - name: Download model e2e assets
         id: model_assets
-        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
-        working-directory: cli
         shell: bash
         run: |
           mkdir -p e2e-assets
@@ -99,20 +84,22 @@ jobs:
           if [ ! -f "e2e-assets/engine.tar.gz" ]; then
             curl -sSL --fail -o e2e-assets/engine.tar.gz "$ENGINE_BASE/$ENGINE_NAME"
           fi
-      - name: Run model e2e (balanced 6-case smoke + SVG)
+      - name: Build standalone Go inferyard binary and run model e2e
         if: ${{ !cancelled() && steps.model_assets.conclusion == 'success' }}
-        working-directory: cli
         shell: bash
         run: |
-          echo "Repro: cd cli && mise exec -- uv run --frozen python tests/packaging/ci_model_e2e.py --model e2e-assets/model.gguf --engine-archive e2e-assets/engine.tar.gz --smoke-cases 6 --out /tmp/inferyard-e2e"
-          mise exec -- uv run --frozen python tests/packaging/ci_model_e2e.py \
+          cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
+          mkdir -p "$(dirname "$cli_bin")"
+          mise exec -- go build -o "$cli_bin" ./cmd/inferyard
+          echo "Repro: mise exec -- python tools/model_e2e/ci_model_e2e.py --cli $cli_bin --model e2e-assets/model.gguf --engine-archive e2e-assets/engine.tar.gz --smoke-cases 6 --out /tmp/inferyard-e2e"
+          mise exec -- python tools/model_e2e/ci_model_e2e.py \
+            --cli "$cli_bin" \
             --model e2e-assets/model.gguf \
             --engine-archive e2e-assets/engine.tar.gz \
             --smoke-cases 6 \
             --out "$RUNNER_TEMP/inferyard-e2e"
       - name: Collect model e2e output
         if: ${{ always() && steps.model_assets.conclusion == 'success' }}
-        working-directory: cli
         shell: bash
         run: |
           mkdir -p e2e-output
@@ -127,12 +114,11 @@ jobs:
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: model-e2e-macos-15
-          path: cli/e2e-output
+          path: e2e-output
           if-no-files-found: warn
           retention-days: 7
       - name: Build Xcode UI test bundle once
         id: ui_build
-        if: ${{ !cancelled() && steps.setup.conclusion == 'success' }}
         working-directory: studio
         shell: bash
         run: |
@@ -143,7 +129,7 @@ jobs:
         working-directory: studio
         shell: bash
         run: |
-          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <InferYard Studio.app> --e2e-root <e2e> --cli ../cli/.venv/bin/inferyard"
+          echo "Repro: cd studio && mise exec -- python tests/ui/run_release.py --app <InferYard Studio.app> --e2e-root <e2e>"
           release_app="$RUNNER_TEMP/release-app/InferYard Studio.app"
           rm -rf "$RUNNER_TEMP/release-app"
           mkdir -p "$release_app/Contents/MacOS"
@@ -180,7 +166,6 @@ jobs:
           mise exec -- python tests/ui/run_release.py \
             --app "$release_app" \
             --e2e-root "$RUNNER_TEMP/release-e2e" \
-            --cli "../cli/.venv/bin/inferyard" \
             --test-without-building
       - name: Upload production UI smoke results
         if: ${{ always() && steps.ui_build.conclusion == 'success' }}

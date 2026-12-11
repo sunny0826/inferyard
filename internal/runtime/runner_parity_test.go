@@ -30,7 +30,7 @@ func TestRunnerParitySingleProbeRerunAndCancel(t *testing.T) {
 	if probeRes.ExitCode != 0 || probeRes.EvidenceDir == nil {
 		t.Fatalf("ExecuteProbe failed: %+v", probeRes)
 	}
-	verifyRunDirGoAndPython(t, *probeRes.EvidenceDir, false)
+	verifyRunDir(t, *probeRes.EvidenceDir, false)
 
 	// 2. Formal Single Run -> verified by Go + StudioReport + Python CLI.
 	singleRes := ExecuteSingleRun(context.Background(), SingleRunOptions{
@@ -44,7 +44,7 @@ func TestRunnerParitySingleProbeRerunAndCancel(t *testing.T) {
 	if singleRes.ExitCode != 0 || singleRes.Completeness != "complete" || singleRes.EvidenceDir == nil {
 		t.Fatalf("ExecuteSingleRun failed: %+v", singleRes)
 	}
-	td := verifyRunDirGoAndPython(t, *singleRes.EvidenceDir, true)
+	td := verifyRunDir(t, *singleRes.EvidenceDir, true)
 	if asString(td.Summary["completeness"]) != "complete" {
 		t.Fatalf("single completeness = %v", td.Summary["completeness"])
 	}
@@ -74,7 +74,7 @@ func TestRunnerParitySingleProbeRerunAndCancel(t *testing.T) {
 	if rerunRes.ExitCode != 0 || rerunRes.EvidenceDir == nil {
 		t.Fatalf("rerun failed: %+v", rerunRes)
 	}
-	verifyRunDirGoAndPython(t, *rerunRes.EvidenceDir, true)
+	verifyRunDir(t, *rerunRes.EvidenceDir, true)
 
 	// 4. Cancelled single run -> exit 130 + sealed incomplete verified by Go + Python CLI.
 	envCancel := setupPrismTestEnv(t, 0)
@@ -106,7 +106,7 @@ func TestRunnerParitySingleProbeRerunAndCancel(t *testing.T) {
 	if cancelRes.ExitCode != 130 || cancelRes.Status != "interrupted" || cancelRes.EvidenceDir == nil {
 		t.Fatalf("cancel run unexpected: %+v", cancelRes)
 	}
-	cancelTD := verifyRunDirGoAndPython(t, *cancelRes.EvidenceDir, false)
+	cancelTD := verifyRunDir(t, *cancelRes.EvidenceDir, false)
 	if asString(cancelTD.Summary["completeness"]) != "incomplete" || asString(cancelTD.Summary["stop_reason"]) != "user_cancelled" {
 		t.Fatalf("unexpected cancelled summary: %#v", cancelTD.Summary)
 	}
@@ -251,14 +251,9 @@ func TestBatchRunnerParityPlanHandoffAndResume(t *testing.T) {
 		t.Fatalf("expected 4 runs in finished batch, got %v", finalRuns)
 	}
 	for _, rdir := range finalRuns {
-		verifyRunDirGoAndPython(t, rdir, false)
+		verifyRunDir(t, rdir, false)
 	}
-	// Also verify the whole batch directory with BOTH Go analysis.VerifyBatch AND Python inferyard verify!
 	if _, ok, err := analysis.VerifyBatch(context.Background(), batchOut); err != nil || !ok {
-		t.Fatalf("Go VerifyBatch failed: ok=%v err=%v", ok, err)
-	}
-	pyBatch := runPythonVerifyCLI(t, batchOut)
-	if asString(pyBatch["status"]) != "verified" {
-		t.Fatalf("Python verify batch failed: %#v", pyBatch)
+		t.Fatalf("VerifyBatch failed: ok=%v err=%v", ok, err)
 	}
 }

@@ -12,12 +12,12 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestInspectWorkspaceFreshAndShlexParity(t *testing.T) {
+func TestInspectWorkspaceFreshAndShlex(t *testing.T) {
 	base := t.TempDir()
 	ws := filepath.Join(base, "my 'ws' 01")
-	mustRunPython(t, pyInitWorkspaceScript, ws)
+	initTestWorkspace(t, ws)
 
-	doc := assertProgressParity(t, "fresh-default-workspace", InspectOptions{Workspace: ws})
+	doc := inspectWorkspaceOK(t, "fresh-default-workspace", InspectOptions{Workspace: ws})
 	if doc["next_action"] != "device_check" {
 		t.Fatalf("expected next_action=device_check, got %v", doc["next_action"])
 	}
@@ -25,33 +25,28 @@ func TestInspectWorkspaceFreshAndShlexParity(t *testing.T) {
 		t.Fatalf("expected default_scope_complete=false, got %v", doc["default_scope_complete"])
 	}
 
-	cases := []string{
-		"",
-		"simple/path_1.2:3@4%5+6=7,8-9",
-		"with space",
-		"it's quoted",
-		`dollar$sign"and\slash`,
-		"中文路径/测试",
+	cases := []struct {
+		in   string
+		want string
+	}{
+		{"", "''"},
+		{"simple/path_1.2:3@4%5+6=7,8-9", "simple/path_1.2:3@4%5+6=7,8-9"},
+		{"with space", "'with space'"},
+		{"it's quoted", `'it'"'"'s quoted'`},
+		{`dollar$sign"and\slash`, `'dollar$sign"and\slash'`},
+		{"中文路径/测试", "'中文路径/测试'"},
 	}
-	pyOut := mustRunPython(t, `
-import json, shlex, sys
-print(json.dumps([shlex.quote(a) for a in sys.argv[1:]]))
-`, cases...)
-	var want []string
-	if err := json.Unmarshal(pyOut, &want); err != nil {
-		t.Fatalf("unmarshal shlex parity: %v", err)
-	}
-	for i, input := range cases {
-		if got := shlexQuote(input); got != want[i] {
-			t.Fatalf("shlexQuote(%q) = %q, want %q", input, got, want[i])
+	for _, tc := range cases {
+		if got := shlexQuote(tc.in); got != tc.want {
+			t.Fatalf("shlexQuote(%q) = %q, want %q", tc.in, got, tc.want)
 		}
 	}
 }
 
-func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySyncParity(t *testing.T) {
+func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySync(t *testing.T) {
 	base := t.TempDir()
 	ws := filepath.Join(base, "ws")
-	mustRunPython(t, pyInitWorkspaceScript, ws)
+	initTestWorkspace(t, ws)
 
 	directPF := filepath.Join(ws, "preflight", "device-preflight.json")
 	writeJSONFile(t, directPF, map[string]any{
@@ -59,7 +54,10 @@ func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySyncParity(t *testi
 		"hardware":       map[string]any{"platform": "Windows"},
 		"recommendation": map[string]any{"status": "blocked", "reason": "insufficient_vram"},
 	})
-	assertProgressParity(t, "windows-blocked-preflight", InspectOptions{Workspace: ws})
+	winDoc := inspectWorkspaceOK(t, "windows-blocked-preflight", InspectOptions{Workspace: ws})
+	if winDoc["next_action"] != "prepare_candidate" {
+		t.Fatalf("unexpected next_action for blocked Windows preflight: %v", winDoc["next_action"])
+	}
 
 	linuxPF := filepath.Join(ws, "preflight", "device-1", "device-preflight.json")
 	writeJSONFile(t, linuxPF, map[string]any{
@@ -70,7 +68,7 @@ func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySyncParity(t *testi
 	now := time.Now()
 	_ = os.Chtimes(directPF, now.Add(-10*time.Second), now.Add(-10*time.Second))
 	_ = os.Chtimes(linuxPF, now.Add(-5*time.Second), now.Add(-5*time.Second))
-	assertProgressParity(t, "linux-unsupported-preflight", InspectOptions{Workspace: ws})
+	inspectWorkspaceOK(t, "linux-unsupported-preflight", InspectOptions{Workspace: ws})
 
 	darwinPF := filepath.Join(ws, "preflight", "device-2", "device-preflight.json")
 	writeJSONFile(t, darwinPF, map[string]any{
@@ -79,7 +77,10 @@ func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySyncParity(t *testi
 		"recommendation": map[string]any{"status": "recommended"},
 	})
 	_ = os.Chtimes(darwinPF, now, now)
-	assertProgressParity(t, "darwin-recommended-preflight", InspectOptions{Workspace: ws})
+	darwinDoc := inspectWorkspaceOK(t, "darwin-recommended-preflight", InspectOptions{Workspace: ws})
+	if darwinDoc["next_action"] != "prepare_candidate" {
+		t.Fatalf("expected prepare_candidate after Darwin preflight, got %v", darwinDoc["next_action"])
+	}
 
 	coreBundlePath := filepath.Join(ws, "bundles", "zh-core.json")
 	badVerCand := filepath.Join(ws, "candidates", "zh-core-1", "candidate.toml")
@@ -90,7 +91,10 @@ func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySyncParity(t *testi
 		"bundle":         coreBundlePath,
 		"candidate":      badVerCand,
 	})
-	assertProgressParity(t, "mismatched-candidate-version-filtered", InspectOptions{Workspace: ws})
+	mismatchDoc := inspectWorkspaceOK(t, "mismatched-candidate-version-filtered", InspectOptions{Workspace: ws})
+	if b0 := mismatchDoc["bundles"].([]map[string]any)[0]; b0["phase"] != "candidate_missing" {
+		t.Fatalf("expected mismatched candidate version filtered out (candidate_missing), got %v", b0["phase"])
+	}
 
 	rawCand := filepath.Join(ws, "candidates", "zh-core-2", "candidate.toml")
 	writeTextFile(t, rawCand, "not = [valid toml\n")
@@ -100,7 +104,10 @@ func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySyncParity(t *testi
 		"bundle":         coreBundlePath,
 		"candidate":      rawCand,
 	})
-	assertProgressParity(t, "unparseable-toml-candidate-accepted", InspectOptions{Workspace: ws})
+	unparseDoc := inspectWorkspaceOK(t, "unparseable-toml-candidate-accepted", InspectOptions{Workspace: ws})
+	if b0 := unparseDoc["bundles"].([]map[string]any)[0]; b0["phase"] != "bound_missing" {
+		t.Fatalf("expected unparseable TOML candidate accepted (bound_missing), got %v", b0["phase"])
+	}
 
 	boundCfg := filepath.Join(ws, "bound", "zh-core-1", "config.toml")
 	writeTextFile(t, boundCfg, "# bound config placeholder\n")
@@ -110,7 +117,10 @@ func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySyncParity(t *testi
 		"candidate":      rawCand,
 		"config":         boundCfg,
 	})
-	assertProgressParity(t, "bound-config-run-missing", InspectOptions{Workspace: ws})
+	boundDoc := inspectWorkspaceOK(t, "bound-config-run-missing", InspectOptions{Workspace: ws})
+	if b0 := boundDoc["bundles"].([]map[string]any)[0]; b0["phase"] != "run_missing" {
+		t.Fatalf("expected run_missing after binding, got %v", b0["phase"])
+	}
 
 	coreRaw, err := os.ReadFile(coreBundlePath)
 	if err != nil {
@@ -147,21 +157,21 @@ func TestInspectWorkspacePreflightCandidatesBindingsAndLegacySyncParity(t *testi
 	}
 	writeJSONFile(t, prepPath, prepDoc)
 
-	doc := assertProgressParity(t, "legacy-builtin-pending-sync-invalidates-candidate", InspectOptions{Workspace: ws})
+	doc := inspectWorkspaceOK(t, "legacy-builtin-pending-sync-invalidates-candidate", InspectOptions{Workspace: ws})
 	firstBundle := doc["bundles"].([]map[string]any)[0]
 	if firstBundle["phase"] != "candidate_missing" || firstBundle["candidate_path"] != nil {
 		t.Fatalf("expected stale candidate invalidated, got phase=%v candidate_path=%v", firstBundle["phase"], firstBundle["candidate_path"])
 	}
 }
 
-func TestInspectWorkspaceRunsExternalResultsAndReportsParity(t *testing.T) {
+func TestInspectWorkspaceRunsExternalResultsAndReports(t *testing.T) {
 	setupBoundSmokeWS := func(t *testing.T) (string, string, string) {
 		t.Helper()
 		base := t.TempDir()
 		ws := filepath.Join(base, "ws")
 		extRes := filepath.Join(base, "ext-results")
 		extRep := filepath.Join(base, "ext-reports")
-		mustRunPython(t, pyInitWorkspaceScript, ws, "zh-smoke")
+		initTestWorkspace(t, ws, "zh-smoke")
 		writeJSONFile(t, filepath.Join(ws, "preflight", "device-1", "device-preflight.json"), map[string]any{
 			"kind":           "device_preflight.v1",
 			"hardware":       map[string]any{"platform": "Darwin"},
@@ -188,8 +198,8 @@ func TestInspectWorkspaceRunsExternalResultsAndReportsParity(t *testing.T) {
 
 	t.Run("single-partial-unsealed", func(t *testing.T) {
 		ws, extRes, extRep := setupBoundSmokeWS(t)
-		mustRunPython(t, pyBuildRunsFixturesScript, ws, extRes, extRep, "single_partial_unsealed")
-		doc := assertProgressParity(t, "single-partial-unsealed", InspectOptions{Workspace: ws})
+		buildProgressRunFixture(t, ws, extRes, extRep, "single_partial_unsealed")
+		doc := inspectWorkspaceOK(t, "single-partial-unsealed", InspectOptions{Workspace: ws})
 		b := doc["bundles"].([]map[string]any)[0]
 		if b["phase"] != "run_incomplete" || b["blocked_reason"] != "single_run_resume_not_supported" {
 			t.Fatalf("unexpected single partial state: %#v", b)
@@ -198,8 +208,8 @@ func TestInspectWorkspaceRunsExternalResultsAndReportsParity(t *testing.T) {
 
 	t.Run("single-unsealed-fallback-no-events", func(t *testing.T) {
 		ws, extRes, extRep := setupBoundSmokeWS(t)
-		mustRunPython(t, pyBuildRunsFixturesScript, ws, extRes, extRep, "single_unsealed_no_events")
-		doc := assertProgressParity(t, "single-unsealed-no-events", InspectOptions{Workspace: ws})
+		buildProgressRunFixture(t, ws, extRes, extRep, "single_unsealed_no_events")
+		doc := inspectWorkspaceOK(t, "single-unsealed-no-events", InspectOptions{Workspace: ws})
 		b := doc["bundles"].([]map[string]any)[0]
 		runs := b["runs"].([]map[string]any)
 		if len(runs) != 1 || runs[0]["sealed"] != false || runs[0]["complete"] != false {
@@ -209,8 +219,8 @@ func TestInspectWorkspaceRunsExternalResultsAndReportsParity(t *testing.T) {
 
 	t.Run("batch-resumable", func(t *testing.T) {
 		ws, extRes, extRep := setupBoundSmokeWS(t)
-		mustRunPython(t, pyBuildRunsFixturesScript, ws, extRes, extRep, "batch_resumable")
-		doc := assertProgressParity(t, "batch-resumable", InspectOptions{Workspace: ws})
+		buildProgressRunFixture(t, ws, extRes, extRep, "batch_resumable")
+		doc := inspectWorkspaceOK(t, "batch-resumable", InspectOptions{Workspace: ws})
 		b := doc["bundles"].([]map[string]any)[0]
 		if b["next_action"] != "resume" || doc["next_action"] != "run" {
 			t.Fatalf("expected bundle next_action=resume and top next_action=run, got %v / %v", b["next_action"], doc["next_action"])
@@ -219,8 +229,8 @@ func TestInspectWorkspaceRunsExternalResultsAndReportsParity(t *testing.T) {
 
 	t.Run("batch-trial-pending", func(t *testing.T) {
 		ws, extRes, extRep := setupBoundSmokeWS(t)
-		mustRunPython(t, pyBuildRunsFixturesScript, ws, extRes, extRep, "batch_trial_pending")
-		doc := assertProgressParity(t, "batch-trial-pending", InspectOptions{Workspace: ws})
+		buildProgressRunFixture(t, ws, extRes, extRep, "batch_trial_pending")
+		doc := inspectWorkspaceOK(t, "batch-trial-pending", InspectOptions{Workspace: ws})
 		b := doc["bundles"].([]map[string]any)[0]
 		if b["blocked_reason"] != "batch_plan_not_finished" {
 			t.Fatalf("expected batch_plan_not_finished, got %v", b["blocked_reason"])
@@ -229,14 +239,14 @@ func TestInspectWorkspaceRunsExternalResultsAndReportsParity(t *testing.T) {
 
 	t.Run("external-results-and-matching-report", func(t *testing.T) {
 		ws, extRes, extRep := setupBoundSmokeWS(t)
-		mustRunPython(t, pyBuildRunsFixturesScript, ws, extRes, extRep, "complete_external_and_report")
-		before := assertProgressParity(t, "external-results-before-report", InspectOptions{
+		buildProgressRunFixture(t, ws, extRes, extRep, "complete_external_and_report")
+		before := inspectWorkspaceOK(t, "external-results-before-report", InspectOptions{
 			Workspace: ws, Results: extRes,
 		})
 		if before["next_action"] != "report" || before["default_scope_complete"] != false {
 			t.Fatalf("expected next_action=report before report, got %v / %v", before["next_action"], before["default_scope_complete"])
 		}
-		after := assertProgressParity(t, "external-results-with-report", InspectOptions{
+		after := inspectWorkspaceOK(t, "external-results-with-report", InspectOptions{
 			Workspace: ws, Results: extRes, Reports: extRep,
 		})
 		if after["next_action"] != "done" || after["default_scope_complete"] != true {
@@ -249,51 +259,51 @@ func TestInspectWorkspaceCorruptedArtifactsAndCancellation(t *testing.T) {
 	t.Run("broken-preparation-json", func(t *testing.T) {
 		ws := filepath.Join(t.TempDir(), "ws")
 		writeTextFile(t, filepath.Join(ws, "preparation.json"), "{not json")
-		assertProgressBlockedParity(t, "broken-preparation-json", InspectOptions{Workspace: ws})
+		inspectWorkspaceFails(t, "broken-preparation-json", InspectOptions{Workspace: ws})
 	})
 
 	t.Run("invalid-preflight-json", func(t *testing.T) {
 		ws := filepath.Join(t.TempDir(), "ws")
-		mustRunPython(t, pyInitWorkspaceScript, ws, "zh-smoke")
+		initTestWorkspace(t, ws, "zh-smoke")
 		writeJSONFile(t, filepath.Join(ws, "preflight", "device-1", "device-preflight.json"), map[string]any{
 			"kind":     "wrong_kind.v1",
 			"hardware": map[string]any{"platform": "Darwin"},
 		})
-		assertProgressBlockedParity(t, "invalid-preflight-json", InspectOptions{Workspace: ws})
+		inspectWorkspaceFails(t, "invalid-preflight-json", InspectOptions{Workspace: ws})
 	})
 
 	t.Run("missing-candidate-target", func(t *testing.T) {
 		ws := filepath.Join(t.TempDir(), "ws")
-		mustRunPython(t, pyInitWorkspaceScript, ws, "zh-smoke")
+		initTestWorkspace(t, ws, "zh-smoke")
 		writeJSONFile(t, filepath.Join(ws, "candidates", "zh-smoke-1", "preparation.json"), map[string]any{
 			"kind":           "config_candidate.v1",
 			"schema_version": 3,
 			"bundle":         filepath.Join(ws, "bundles", "zh-smoke.json"),
 			"candidate":      filepath.Join(ws, "candidates", "zh-smoke-1", "missing.toml"),
 		})
-		assertProgressBlockedParity(t, "missing-candidate-target", InspectOptions{Workspace: ws})
+		inspectWorkspaceFails(t, "missing-candidate-target", InspectOptions{Workspace: ws})
 	})
 
 	t.Run("corrupt-studio-report", func(t *testing.T) {
 		ws := filepath.Join(t.TempDir(), "ws")
-		mustRunPython(t, pyInitWorkspaceScript, ws, "zh-smoke")
+		initTestWorkspace(t, ws, "zh-smoke")
 		writeTextFile(t, filepath.Join(ws, "reports", "summary-1", "studio.json"), "{broken")
-		assertProgressBlockedParity(t, "corrupt-studio-report", InspectOptions{Workspace: ws})
+		inspectWorkspaceFails(t, "corrupt-studio-report", InspectOptions{Workspace: ws})
 	})
 
 	t.Run("corrupt-batch-json", func(t *testing.T) {
 		ws := filepath.Join(t.TempDir(), "ws")
-		mustRunPython(t, pyInitWorkspaceScript, ws, "zh-smoke")
+		initTestWorkspace(t, ws, "zh-smoke")
 		if err := os.MkdirAll(filepath.Join(ws, "results", "b1", "runs"), 0o755); err != nil {
 			t.Fatal(err)
 		}
 		writeTextFile(t, filepath.Join(ws, "results", "b1", "batch.json"), "{broken")
-		assertProgressBlockedParity(t, "corrupt-batch-json", InspectOptions{Workspace: ws})
+		inspectWorkspaceFails(t, "corrupt-batch-json", InspectOptions{Workspace: ws})
 	})
 
 	t.Run("context-canceled", func(t *testing.T) {
 		ws := filepath.Join(t.TempDir(), "ws")
-		mustRunPython(t, pyInitWorkspaceScript, ws, "zh-smoke")
+		initTestWorkspace(t, ws, "zh-smoke")
 		ctx, cancel := context.WithCancel(context.Background())
 		cancel()
 		_, err := InspectWorkspace(ctx, InspectOptions{Workspace: ws})

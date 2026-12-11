@@ -1,11 +1,9 @@
 package bundles
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"reflect"
 	"runtime"
@@ -24,107 +22,67 @@ func repoRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 }
 
-func runPythonInferyard(t *testing.T, args ...string) map[string]any {
-	t.Helper()
-	root := repoRoot(t)
-	cliDir := filepath.Join(root, "cli")
-	var cmd *exec.Cmd
-	if venvBin := findVenvPython(cliDir); venvBin != "" {
-		fullArgs := append([]string{"-B", "-m", "inferyard"}, args...)
-		cmd = exec.Command(venvBin, fullArgs...)
-	} else {
-		fullArgs := append([]string{"run", "--directory", cliDir, "--frozen", "inferyard"}, args...)
-		cmd = exec.Command("uv", fullArgs...)
-	}
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python inferyard %v failed: %v\nstdout:\n%s\nstderr:\n%s", args, err, stdout.String(), stderr.String())
-	}
-	parsed, err := canonicaljson.ParseStrict(stdout.Bytes())
-	if err != nil {
-		t.Fatalf("parse python CLI output for %v: %v\nraw:\n%s", args, err, stdout.String())
-	}
-	envelope, ok := parsed.(map[string]any)
-	if !ok {
-		t.Fatalf("python CLI output for %v is not a JSON object", args)
-	}
-	details, ok := envelope["details"].(map[string]any)
-	if !ok {
-		t.Fatalf("python CLI output for %v missing details object", args)
-	}
-	return details
-}
-
-func findVenvPython(cliDir string) string {
-	for _, cand := range []string{
-		filepath.Join(cliDir, ".venv", "bin", "python"),
-		filepath.Join(cliDir, ".venv", "Scripts", "python.exe"),
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			return cand
-		}
-	}
-	return ""
-}
-
-func assertCanonicalEqual(t *testing.T, label string, got, want any) {
-	t.Helper()
-	gotBytes, err := canonicaljson.MarshalCompact(got)
-	if err != nil {
-		t.Fatalf("%s: marshal got: %v", label, err)
-	}
-	wantBytes, err := canonicaljson.MarshalCompact(want)
-	if err != nil {
-		t.Fatalf("%s: marshal want: %v", label, err)
-	}
-	if !bytes.Equal(gotBytes, wantBytes) {
-		t.Fatalf("%s mismatch vs Python:\ngot:  %s\nwant: %s", label, string(gotBytes), string(wantBytes))
-	}
-}
-
-func TestParityBundlesList(t *testing.T) {
+func TestBundlesListContract(t *testing.T) {
 	got, err := List()
 	if err != nil {
 		t.Fatalf("List() failed: %v", err)
 	}
-	want := runPythonInferyard(t, "bundles", "list")
-	assertCanonicalEqual(t, "bundles list", got, want)
+	raw, err := canonicaljson.MarshalCompact(got)
+	if err != nil {
+		t.Fatalf("marshal List(): %v", err)
+	}
+	parsed, err := canonicaljson.ParseStrict(raw)
+	if err != nil {
+		t.Fatalf("parse List(): %v", err)
+	}
+	doc := parsed.(map[string]any)
+	arr, ok := doc["items"].([]any)
+	if !ok || len(arr) != 4 {
+		t.Fatalf("List() items = %#v, want 4 entries", doc["items"])
+	}
+	names := make([]string, 0, len(arr))
+	for _, item := range arr {
+		m := item.(map[string]any)
+		names = append(names, m["name"].(string))
+		if m["bundle_id"] == "" || m["sha256"] == "" {
+			t.Errorf("bundle entry missing id/sha256: %#v", m)
+		}
+	}
+	wantNames := []string{"zh-core", "zh-svg-pelican", "zh-context-speed", "zh-smoke"}
+	if !reflect.DeepEqual(names, wantNames) {
+		t.Fatalf("List() names = %v, want %v", names, wantNames)
+	}
 }
 
-func TestParityBundlesVerifyAll(t *testing.T) {
-	got, err := Verify("")
+func TestBundlesVerifyBuiltinAndPaths(t *testing.T) {
+	gotAll, err := Verify("")
 	if err != nil {
 		t.Fatalf("Verify(\"\") failed: %v", err)
 	}
-	want := runPythonInferyard(t, "bundles", "verify")
-	assertCanonicalEqual(t, "bundles verify", got, want)
-}
-
-func TestParityBundlesVerifySingleBuiltinFile(t *testing.T) {
-	target := filepath.Join(repoRoot(t), "benchmarks", "bundles", "zh-smoke.json")
-	got, err := Verify(target)
-	if err != nil {
-		t.Fatalf("Verify(%s) failed: %v", target, err)
+	if gotAll["verified"] != true || len(gotAll["items"].([]map[string]any)) != 4 {
+		t.Fatalf("Verify(\"\") = %#v, want verified=true and 4 items", gotAll)
 	}
-	want := runPythonInferyard(t, "bundles", "verify", target)
-	assertCanonicalEqual(t, "bundles verify single builtin", got, want)
-}
 
-func TestParityBundlesVerifyDirectory(t *testing.T) {
-	target := filepath.Join(repoRoot(t), "benchmarks", "bundles")
-	got, err := Verify(target)
+	singlePath := filepath.Join(repoRoot(t), "benchmarks", "bundles", "zh-smoke.json")
+	gotSingle, err := Verify(singlePath)
 	if err != nil {
-		t.Fatalf("Verify(%s) failed: %v", target, err)
+		t.Fatalf("Verify(%s) failed: %v", singlePath, err)
 	}
-	want := runPythonInferyard(t, "bundles", "verify", target)
-	assertCanonicalEqual(t, "bundles verify dir", got, want)
+	if gotSingle["verified"] != true || len(gotSingle["items"].([]map[string]any)) != 1 {
+		t.Fatalf("Verify(single) = %#v, want verified=true and 1 item", gotSingle)
+	}
+
+	dirPath := filepath.Join(repoRoot(t), "benchmarks", "bundles")
+	gotDir, err := Verify(dirPath)
+	if err != nil {
+		t.Fatalf("Verify(%s) failed: %v", dirPath, err)
+	}
+	if gotDir["verified"] != true || len(gotDir["items"].([]map[string]any)) != 4 {
+		t.Fatalf("Verify(dir) = %#v, want verified=true and 4 items", gotDir)
+	}
 }
 
-func TestParityBundlesVerifyCustomLocalFile(t *testing.T) {
+func TestBundlesVerifyCustomLocalFileDoesNotInheritBuiltinHints(t *testing.T) {
 	tmp := t.TempDir()
 	// Custom bundle named zh-context-speed.json with custom bundle_id must NOT inherit context-speed hints.
 	rawSmoke, err := BundleBytes("zh-smoke")
@@ -154,8 +112,12 @@ func TestParityBundlesVerifyCustomLocalFile(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Verify(custom) failed: %v", err)
 	}
-	want := runPythonInferyard(t, "bundles", "verify", target)
-	assertCanonicalEqual(t, "bundles verify custom", got, want)
+	if got["verified"] != true || len(got["items"].([]map[string]any)) != 1 {
+		t.Fatalf("Verify(custom) = %#v, want verified=true and 1 item", got)
+	}
+	if IsContextSpeedBundle(doc, "") {
+		t.Fatalf("custom bundle must not be classified as context-speed")
+	}
 }
 
 func TestCatalogRegistryHelpers(t *testing.T) {

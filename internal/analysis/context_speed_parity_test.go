@@ -2,15 +2,17 @@ package analysis
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"path/filepath"
 	"testing"
 
 	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/schemas"
 )
 
-func TestBatchHistoryImmutableConfigAndDiagParity(t *testing.T) {
+func TestBatchHistoryImmutableConfigAndDiagnostics(t *testing.T) {
 	cfg := map[string]any{
 		"endpoint": map[string]any{"url": "http://127.0.0.1:8080", "server_pid": 42},
 		"engine":   map[string]any{"adapter": "prism_llama_server_v1", "startup_args": []any{"-m", "m.gguf", "--host", "127.0.0.1", "--port=8080", "-p", "9090", "--host=0.0.0.0", "-p=1234", "-c", "65536"}},
@@ -36,38 +38,34 @@ func TestBatchHistoryImmutableConfigAndDiagParity(t *testing.T) {
 	if err != nil || len(res.Runs) != 1 || len(res.Diagnostics) != 5 {
 		t.Fatalf("HistoryDiagnostics = (%d runs, %d diags, %v), want (1, 5, nil)", len(res.Runs), len(res.Diagnostics), err)
 	}
-	goRuns := make([]map[string]any, len(res.Runs))
-	for i, r := range res.Runs {
-		goRuns[i] = map[string]any{
-			"run_id": r.Trial.Run["run_id"], "trial_id": r.Trial.Run["trial_id"],
-			"service_binding": anyMapOrNil(r.ServiceBinding), "service_binding_sealed": r.ServiceBindingSealed,
-		}
+	if asString(res.Runs[0].Trial.Run["run_id"]) != "speed-run-0" || !res.Runs[0].ServiceBindingSealed {
+		t.Fatalf("unexpected primary run in HistoryDiagnostics: %+v", res.Runs[0])
 	}
-	assertParity(t, "history_diagnostics", map[string]any{"runs": goRuns, "diagnostics": res.Diagnostics}, runPyCLI(t, oraclePy, "diag", diagDir))
+	assertCanonicalValid(t, "history_diagnostics", res.Diagnostics)
 }
 
-func TestBatchHistoryVerifyParity(t *testing.T) {
+func TestBatchHistoryVerify(t *testing.T) {
 	dirs := buildParityBatches(t)
-	for _, name := range []string{"complete", "partial", "unsealed", "non_speed"} {
-		t.Run(name, func(t *testing.T) {
-			details, complete, err := VerifyBatch(context.Background(), dirs[name])
+	cases := []struct {
+		name         string
+		wantComplete bool
+		wantExecComp string
+	}{
+		{"complete", true, "complete"},
+		{"partial", true, "incomplete"},
+		{"unsealed", false, "incomplete"},
+		{"non_speed", true, "incomplete"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			details, complete, err := VerifyBatch(context.Background(), dirs[tc.name])
 			if err != nil {
-				t.Fatalf("VerifyBatch(%s): %v", name, err)
+				t.Fatalf("VerifyBatch(%s): %v", tc.name, err)
 			}
-			code, status := 3, "partial"
-			if complete {
-				code, status = 0, "verified"
+			if complete != tc.wantComplete || asString(details["execution_completeness"]) != tc.wantExecComp {
+				t.Fatalf("VerifyBatch(%s) = (complete=%v, exec=%v), want (%v, %q)", tc.name, complete, details["execution_completeness"], tc.wantComplete, tc.wantExecComp)
 			}
-			cliDetails := shallowCopyMap(details)
-			cliDetails["artifact_type"] = "batch"
-			goEnv := map[string]any{
-				"exit_code": code,
-				"payload": map[string]any{
-					"command": "verify", "status": status, "completeness": details["execution_completeness"],
-					"run_id": nil, "evidence_dir": nil, "limitations": []string{}, "details": cliDetails,
-				},
-			}
-			assertParity(t, "verify-batch/"+name, goEnv, runPyCLI(t, oraclePy, "verify", dirs[name]))
+			assertCanonicalValid(t, "verify-batch/"+tc.name, details)
 		})
 	}
 	for _, bad := range []string{"corrupt", "unsupported"} {
@@ -77,8 +75,13 @@ func TestBatchHistoryVerifyParity(t *testing.T) {
 	}
 }
 
-func TestContextSpeedParity(t *testing.T) {
+func TestContextSpeedContracts(t *testing.T) {
 	dirs := buildParityBatches(t)
+	sch, err := schemas.Compile("context_speed_result")
+	if err != nil {
+		t.Fatalf("compile context_speed_result schema: %v", err)
+	}
+
 	for _, tc := range []struct {
 		name     string
 		wantCode int
@@ -88,13 +91,26 @@ func TestContextSpeedParity(t *testing.T) {
 			if err != nil || execRes.ExitCode != tc.wantCode {
 				t.Fatalf("ExecuteContextSpeed(%s) = (code=%d, err=%v), want %d", tc.name, execRes.ExitCode, err, tc.wantCode)
 			}
-			if tc.name == "complete" && (asString(asMap(execRes.Details["measurement"])["status"]) != "complete" || execRes.Details["summary"] == nil) {
-				t.Fatalf("complete batch missing summary/complete status")
+			assertCanonicalValid(t, "speed-results/"+tc.name, execRes.CommandPayload())
+			if tc.name == "complete" {
+				if asString(asMap(execRes.Details["measurement"])["status"]) != "complete" || execRes.Details["summary"] == nil {
+					t.Fatalf("complete batch missing summary/complete status")
+				}
+				rawDetails, err := canonicaljson.MarshalCompact(execRes.Details)
+				if err != nil {
+					t.Fatal(err)
+				}
+				var generic any
+				if err := json.Unmarshal(rawDetails, &generic); err != nil {
+					t.Fatal(err)
+				}
+				if err := sch.Validate(generic); err != nil {
+					t.Fatalf("context_speed_result schema validation failed: %v", err)
+				}
 			}
 			if tc.name == "gaps" && execRes.Details["summary"] != nil {
 				t.Fatalf("gaps batch should have nil summary")
 			}
-			assertParity(t, "speed-results/"+tc.name, map[string]any{"exit_code": execRes.ExitCode, "payload": execRes.CommandPayload()}, runPyCLI(t, oraclePy, "speed", dirs[tc.name]))
 		})
 	}
 	inputs, err := ReadContextSpeedInputs(context.Background(), dirs["complete"])
@@ -110,7 +126,7 @@ func TestContextSpeedParity(t *testing.T) {
 		t.Fatalf("ReadContextSpeed: %v", err)
 	}
 	projRaw, _ := canonicaljson.Marshal(proj, canonicaljson.Options{TrailingNewline: true})
-	assertParity(t, "ReadContextSpeed==ProjectContextSpeed", direct, projRaw)
+	assertCanonicalEqual(t, "ReadContextSpeed==ProjectContextSpeed", direct, projRaw)
 
 	var notSpeed *NotSpeedError
 	if _, err := ReadContextSpeedInputs(context.Background(), dirs["non_speed"]); !errors.As(err, &notSpeed) {

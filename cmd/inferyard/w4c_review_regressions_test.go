@@ -168,15 +168,6 @@ func TestW4cReviewMatrixFloatContextSizeRejectedInCLIAndMCP(t *testing.T) {
 	}
 	assertMCPFloatError("Go MCP inline", goResps[1])
 	assertMCPFloatError("Go MCP plan_path", goResps[2])
-
-	// 3. Cross-check against Python MCP `matrix_validate` (inline plan and plan_path).
-	pyCmd := w4cPythonMCPCmd(t, root)
-	pyResps := runMCP(pyCmd)
-	if len(pyResps) != 3 {
-		t.Fatalf("expected 3 Python MCP responses, got %d", len(pyResps))
-	}
-	assertMCPFloatError("Python MCP inline", pyResps[1])
-	assertMCPFloatError("Python MCP plan_path", pyResps[2])
 }
 
 func mustJSONString(t *testing.T, s string) string {
@@ -186,13 +177,4 @@ func mustJSONString(t *testing.T, s string) string {
 		t.Fatal(err)
 	}
 	return string(b)
-}
-
-func w4cPythonMCPCmd(t *testing.T, root string) *exec.Cmd {
-	t.Helper()
-	venvPy := filepath.Join(root, "cli", ".venv", "bin", "python")
-	if _, err := os.Stat(venvPy); err == nil {
-		return exec.Command(venvPy, "-m", "inferyard", "mcp")
-	}
-	return exec.Command("uv", "run", "--frozen", "--project", filepath.Join(root, "cli"), "inferyard", "mcp")
 }

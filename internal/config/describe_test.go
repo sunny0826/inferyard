@@ -13,7 +13,7 @@ import (
 )
 
 func TestDescribeCandidateLegacyAndLocalLlamaCpp(t *testing.T) {
-	legacyPath := filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml")
+	legacyPath := validFixturePath(t)
 	desc, err := DescribeCandidate(context.Background(), legacyPath, DescribeOptions{})
 	if err != nil {
 		t.Fatalf("DescribeCandidate(legacy): %v", err)

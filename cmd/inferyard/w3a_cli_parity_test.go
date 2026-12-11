@@ -11,22 +11,17 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-func assertW3aParityMatch(
-	t *testing.T, root, goBin string, env []string, args []string, wantCode int, checkStderr bool,
+func assertGoCLIExpect(
+	t *testing.T, root, goBin string, env []string, args []string, wantCode int, requireStderr bool,
 ) (string, string) {
 	t.Helper()
 	goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, args...)
-	if goCode != wantCode || pyCode != wantCode {
-		t.Fatalf("%v exit codes: go=%d (stderr=%q) py=%d (stderr=%q), want %d", args, goCode, goErr, pyCode, pyErr, wantCode)
+	if goCode != wantCode {
+		t.Fatalf("%v exit=%d (stderr=%q out=%s), want %d", args, goCode, goErr, goOut, wantCode)
 	}
 	goCanon := canonicalizeJSON(t, "go "+strings.Join(args, " "), goOut)
-	pyCanon := canonicalizeJSON(t, "py "+strings.Join(args, " "), pyOut)
-	if goCanon != pyCanon {
-		t.Errorf("%v canonical JSON mismatch:\nGO: %s\nPY: %s", args, goCanon, pyCanon)
-	}
-	if checkStderr && string(goErr) != string(pyErr) {
-		t.Errorf("%v stderr mismatch:\nGO: %q\nPY: %q", args, string(goErr), string(pyErr))
+	if requireStderr && strings.TrimSpace(string(goErr)) == "" {
+		t.Errorf("%v expected non-empty stderr", args)
 	}
 	return goCanon, string(goErr)
 }
@@ -44,7 +39,7 @@ func normalizeInitEnvelope(t *testing.T, label string, raw []byte, outPath strin
 	return strings.ReplaceAll(string(b), outPath, "<OUT>")
 }
 
-func TestW3aMissingSubcommandsAndHelpParity(t *testing.T) {
+func TestW3aMissingSubcommandsAndHelp(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	env := w2bEnvWithOverrides(map[string]string{"INFERYARD_NO_DAEMON": "1"})
@@ -90,9 +85,8 @@ func TestW3aMissingSubcommandsAndHelpParity(t *testing.T) {
 	}
 	for _, args := range badCases {
 		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-		pyCode, _, pyErr := runW2bPythonCLI(t, root, env, args...)
-		if goCode != 2 || pyCode != 2 {
-			t.Errorf("%v codes: go=%d (%s) py=%d (%s), want 2", args, goCode, goErr, pyCode, pyErr)
+		if goCode != 2 {
+			t.Errorf("%v exit=%d (%s), want 2", args, goCode, goErr)
 			continue
 		}
 		var doc struct {
@@ -133,17 +127,16 @@ func TestW3aMissingSubcommandsAndHelpParity(t *testing.T) {
 	}
 	for _, args := range helpCases {
 		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-		pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, args...)
-		if goCode != 0 || pyCode != 0 {
-			t.Errorf("%v help codes: go=%d (%s) py=%d (%s), want 0", args, goCode, goErr, pyCode, pyErr)
+		if goCode != 0 {
+			t.Errorf("%v help exit=%d (%s), want 0", args, goCode, goErr)
 		}
-		if strings.TrimSpace(string(goOut)) == "" || strings.TrimSpace(string(pyOut)) == "" {
-			t.Errorf("%v expected non-empty help stdout: go=%q py=%q", args, goOut, pyOut)
+		if strings.TrimSpace(string(goOut)) == "" {
+			t.Errorf("%v expected non-empty help stdout", args)
 		}
 	}
 }
 
-func TestW3aInitConfigAssetsAndRuntimeCLIParity(t *testing.T) {
+func TestW3aInitConfigAssetsAndRuntimeCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -151,33 +144,34 @@ func TestW3aInitConfigAssetsAndRuntimeCLIParity(t *testing.T) {
 
 	// 1. init with trailing space in output directory (POSIX) + explicit --bundle.
 	goDir := filepath.Join(tmp, "ws-go ")
-	pyDir := filepath.Join(tmp, "ws-py ")
 	if runtime.GOOS == "windows" {
 		goDir = filepath.Join(tmp, "ws-go")
-		pyDir = filepath.Join(tmp, "ws-py")
 	}
 	gCode, gOut, gErr := runCLI(t, root, env, goBin, "init", "--out", goDir, "--bundle", "zh-smoke")
-	pCode, pOut, pErr := runW2bPythonCLI(t, root, env, "init", "--out", pyDir, "--bundle", "zh-smoke")
-	if gCode != 0 || pCode != 0 {
-		t.Fatalf("init codes: go=%d (%s) py=%d (%s)", gCode, gErr, pCode, pErr)
+	if gCode != 0 {
+		t.Fatalf("init exit=%d (%s) out=%s", gCode, gErr, gOut)
 	}
-	if normalizeInitEnvelope(t, "go init", gOut, goDir) != normalizeInitEnvelope(t, "py init", pOut, pyDir) {
-		t.Errorf("init envelope mismatch:\nGO: %s\nPY: %s", gOut, pOut)
+	initDoc := decodeJSONMap(t, "init", gOut)
+	if initDoc["command"] != "init" || initDoc["status"] != "prepared" {
+		t.Fatalf("unexpected init envelope: %s", gOut)
 	}
 	goPrep, err := os.ReadFile(filepath.Join(goDir, "preparation.json"))
 	if err != nil {
-		t.Fatalf("read go preparation.json: %v", err)
+		t.Fatalf("read preparation.json: %v", err)
 	}
-	pyPrep, err := os.ReadFile(filepath.Join(pyDir, "preparation.json"))
-	if err != nil {
-		t.Fatalf("read py preparation.json: %v", err)
+	prepDoc := decodeJSONMap(t, "preparation.json", goPrep)
+	if prepDoc["bundle"] != "zh-smoke" {
+		t.Errorf("unexpected preparation.json bundle: %+v", prepDoc)
 	}
-	if normalizeInitEnvelope(t, "go prep", goPrep, goDir) != normalizeInitEnvelope(t, "py prep", pyPrep, pyDir) {
-		t.Errorf("preparation.json mismatch:\nGO: %s\nPY: %s", goPrep, pyPrep)
+	if _, err := os.Stat(filepath.Join(goDir, "bundles", "zh-smoke.json")); err != nil {
+		t.Errorf("expected zh-smoke.json bundle copied: %v", err)
 	}
 
-	// 2. init on existing directory -> output_exists (exact JSON & stderr parity).
-	assertW3aParityMatch(t, root, goBin, env, []string{"init", "--out", goDir}, 2, true)
+	// 2. init on existing directory -> exit 2 output_exists.
+	dupCanon, _ := assertGoCLIExpect(t, root, goBin, env, []string{"init", "--out", goDir}, 2, true)
+	if !strings.Contains(dupCanon, `"output_exists"`) {
+		t.Errorf("expected output_exists limitation: %s", dupCanon)
+	}
 
 	// 3. init preserves symlink/.. traversal on POSIX.
 	if runtime.GOOS != "windows" {
@@ -191,37 +185,34 @@ func TestW3aInitConfigAssetsAndRuntimeCLIParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		symGo := link + "/../sym-go"
-		symPy := link + "/../sym-py"
 		gc, goS, ge := runCLI(t, root, env, goBin, "init", "--out", symGo, "--bundle", "zh-smoke")
-		pc, pyS, pe := runW2bPythonCLI(t, root, env, "init", "--out", symPy, "--bundle", "zh-smoke")
-		if gc != 0 || pc != 0 {
-			t.Fatalf("init symlink/.. codes: go=%d (%s) py=%d (%s)", gc, ge, pc, pe)
+		if gc != 0 {
+			t.Fatalf("init symlink/.. exit=%d (%s) out=%s", gc, ge, goS)
 		}
 		wantGo := filepath.Join(realParent, "sym-go")
-		wantPy := filepath.Join(realParent, "sym-py")
-		if normalizeInitEnvelope(t, "go sym init", goS, wantGo) != normalizeInitEnvelope(t, "py sym init", pyS, wantPy) {
-			t.Errorf("init symlink/.. mismatch:\nGO: %s\nPY: %s", goS, pyS)
-		}
 		if _, err := os.Stat(filepath.Join(wantGo, "preparation.json")); err != nil {
 			t.Errorf("expected symlink/.. output at %q: %v", wantGo, err)
 		}
+		if _, err := os.Stat(filepath.Join(tmp, "sym-go")); !os.IsNotExist(err) {
+			t.Errorf("must not create collapsed path %q", filepath.Join(tmp, "sym-go"))
+		}
 	}
 
-	// 4. config assets & runtime prepare error/platform parity.
+	// 4. config assets & runtime prepare error/platform checks.
 	dummyModel := filepath.Join(tmp, "m.gguf")
 	dummyEngine := filepath.Join(tmp, "llama-server")
 	_ = os.WriteFile(dummyModel, []byte("not-gguf"), 0o600)
 	_ = os.WriteFile(dummyEngine, []byte("#!/bin/sh\n"), 0o755)
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	assertGoCLIExpect(t, root, goBin, env, []string{
 		"config", "assets", "--model", dummyModel, "--engine", dummyEngine, "--out", filepath.Join(tmp, "assets-out"),
 	}, 2, true)
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	assertGoCLIExpect(t, root, goBin, env, []string{
 		"runtime", "prepare", "--profile", "prism-b10743-adfffbe-win-cpu-x64",
 		"--archive", dummyModel, "--out", filepath.Join(tmp, "rt-out"),
 	}, 2, true)
 }
 
-func TestW3aModelCLIParity(t *testing.T) {
+func TestW3aModelCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -237,10 +228,13 @@ func TestW3aModelCLIParity(t *testing.T) {
 		{"model", "resolve", "--source", "https://huggingface.co/owner/repo/blob/main/a.gguf", "--token-env", "NONEXISTENT_W3A_TOKEN_ENV_999"},
 	}
 	for _, args := range resolveCases {
-		assertW3aParityMatch(t, root, goBin, env, args, 2, true)
+		canon, _ := assertGoCLIExpect(t, root, goBin, env, args, 2, true)
+		if !strings.Contains(canon, `"status":"blocked"`) {
+			t.Errorf("%v expected blocked: %s", args, canon)
+		}
 	}
 
-	// 2. model acquire: RequirePinned=true must reject unpinned URLs identically to Python.
+	// 2. model acquire: RequirePinned=true rejects unpinned URLs and invalid flags.
 	outDir := filepath.Join(tmp, "model-out")
 	acquireCases := [][]string{
 		{"model", "acquire", "--source", "https://huggingface.co/owner/repo/blob/main/a.gguf", "--out", outDir},
@@ -250,10 +244,13 @@ func TestW3aModelCLIParity(t *testing.T) {
 		{"model", "acquire", "--source", "https://huggingface.co/owner/repo/blob/0123456789abcdef0123456789abcdef01234567/a.gguf", "--out", outDir, "--token-env", "NONEXISTENT_W3A_TOKEN_ENV_999"},
 	}
 	for _, args := range acquireCases {
-		assertW3aParityMatch(t, root, goBin, env, args, 2, true)
+		canon, _ := assertGoCLIExpect(t, root, goBin, env, args, 2, true)
+		if !strings.Contains(canon, `"status":"blocked"`) {
+			t.Errorf("%v expected blocked: %s", args, canon)
+		}
 	}
 
-	// 3. model acquire-polystrata error envelopes & dedupe_cause stderr parity.
+	// 3. model acquire-polystrata error envelopes.
 	missingInst := filepath.Join(tmp, "missing-installation.json")
 	psCases := [][]string{
 		{"model", "acquire-polystrata", "--installation", missingInst, "--family", "qwen", "--model", "9b"},
@@ -262,6 +259,9 @@ func TestW3aModelCLIParity(t *testing.T) {
 		{"model", "acquire-polystrata", "--installation", missingInst, "--family", "qwen", "--model", "9b", "--context", "0"},
 	}
 	for _, args := range psCases {
-		assertW3aParityMatch(t, root, goBin, env, args, 2, true)
+		canon, _ := assertGoCLIExpect(t, root, goBin, env, args, 2, true)
+		if !strings.Contains(canon, `"status":"blocked"`) {
+			t.Errorf("%v expected blocked: %s", args, canon)
+		}
 	}
 }

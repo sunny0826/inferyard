@@ -12,7 +12,7 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-func TestW2bEngineCheckCLIParity(t *testing.T) {
+func TestW2bEngineCheckCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -26,9 +26,8 @@ func TestW2bEngineCheckCLIParity(t *testing.T) {
 		{"engine", "check", "--unknown-flag"},
 	} {
 		gCode, gOut, _ := runCLI(t, root, env, goBin, bad...)
-		pCode, _, _ := runW2bPythonCLI(t, root, env, bad...)
-		if gCode != 2 || pCode != 2 {
-			t.Errorf("%v codes: go=%d py=%d want 2", bad, gCode, pCode)
+		if gCode != 2 {
+			t.Errorf("%v exit=%d want 2", bad, gCode)
 		}
 		assertW2bEngineCheckSchema(t, strings.Join(bad, " "), gOut)
 	}
@@ -58,25 +57,32 @@ func TestW2bEngineCheckCLIParity(t *testing.T) {
 	_ = os.WriteFile(secretInst, secretRaw, 0o600)
 
 	instCases := []struct {
-		name     string
-		path     string
-		wantCode int
+		name         string
+		path         string
+		wantCode     int
+		wantEligible bool
+		checkElig    bool
 	}{
-		{"valid_installation", validInst, 0},
-		{"missing_installation", filepath.Join(tmp, "absent.json"), 0},
-		{"secret_env_installation", secretInst, 2},
+		{"valid_installation", validInst, 0, true, true},
+		{"missing_installation", filepath.Join(tmp, "absent.json"), 0, false, true},
+		{"secret_env_installation", secretInst, 2, false, false},
 	}
 	for _, tc := range instCases {
 		t.Run(tc.name, func(t *testing.T) {
-			args := []string{"engine", "check", "--installation", tc.path}
-			gCode, gOut, gErr := runCLI(t, root, env, goBin, args...)
-			pCode, pOut, pErr := runW2bPythonCLI(t, root, env, args...)
-			if gCode != tc.wantCode || pCode != tc.wantCode {
-				t.Fatalf("codes: go=%d (%s) py=%d (%s) want=%d", gCode, gErr, pCode, pErr, tc.wantCode)
+			gCode, gOut, gErr := runCLI(t, root, env, goBin, "engine", "check", "--installation", tc.path)
+			if gCode != tc.wantCode {
+				t.Fatalf("exit=%d want %d (stderr=%s out=%s)", gCode, tc.wantCode, gErr, gOut)
 			}
 			assertW2bEngineCheckSchema(t, tc.name, gOut)
-			if canonicalizeJSON(t, "go "+tc.name, gOut) != canonicalizeJSON(t, "py "+tc.name, pOut) {
-				t.Errorf("%s mismatch:\nGO: %s\nPY: %s", tc.name, gOut, pOut)
+			if strings.Contains(string(gOut)+string(gErr), "sk-secret99999999") {
+				t.Errorf("%s leaked secret in output", tc.name)
+			}
+			doc := decodeJSONMap(t, tc.name, gOut)
+			if tc.checkElig {
+				det, _ := doc["details"].(map[string]any)
+				if det["eligible"] != tc.wantEligible {
+					t.Errorf("%s eligible=%v want %v (out=%s)", tc.name, det["eligible"], tc.wantEligible, gOut)
+				}
 			}
 		})
 	}
@@ -115,15 +121,13 @@ func TestW2bEngineCheckCLIParity(t *testing.T) {
 	}
 	for _, tc := range darwinCases {
 		t.Run(tc.name, func(t *testing.T) {
-			args := []string{"engine", "check", "--engine", tc.path}
-			gCode, gOut, gErr := runCLI(t, root, env, goBin, args...)
-			pCode, pOut, pErr := runW2bPythonCLI(t, root, env, args...)
-			if gCode != tc.wantCode || pCode != tc.wantCode {
-				t.Fatalf("codes: go=%d (%s) py=%d (%s) want=%d", gCode, gErr, pCode, pErr, tc.wantCode)
+			gCode, gOut, gErr := runCLI(t, root, env, goBin, "engine", "check", "--engine", tc.path)
+			if gCode != tc.wantCode {
+				t.Fatalf("exit=%d want %d (stderr=%s out=%s)", gCode, tc.wantCode, gErr, gOut)
 			}
 			assertW2bEngineCheckSchema(t, tc.name, gOut)
-			if canonicalizeJSON(t, "go "+tc.name, gOut) != canonicalizeJSON(t, "py "+tc.name, pOut) {
-				t.Errorf("%s mismatch:\nGO: %s\nPY: %s", tc.name, gOut, pOut)
+			if strings.Contains(string(gOut)+string(gErr), "sk-secret12345678") {
+				t.Errorf("%s leaked secret token", tc.name)
 			}
 			if tc.wantStderr != "" && !strings.Contains(string(gErr), tc.wantStderr) {
 				t.Errorf("%s stderr=%q want substring %q", tc.name, gErr, tc.wantStderr)
@@ -132,7 +136,7 @@ func TestW2bEngineCheckCLIParity(t *testing.T) {
 	}
 }
 
-func TestW2bEngineFitEnginesCLIParity(t *testing.T) {
+func TestW2bEngineFitEnginesCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	stateDir := filepath.Join(canonicalTempDir(t), "node-state")
@@ -142,62 +146,52 @@ func TestW2bEngineFitEnginesCLIParity(t *testing.T) {
 	})
 
 	goCode, goOut, goErr := runCLI(t, root, env, goBin, "engine-fit", "engines")
-	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, "engine-fit", "engines")
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("engine-fit engines codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+	if goCode != 0 {
+		t.Fatalf("engine-fit engines exit=%d (%s)", goCode, goErr)
 	}
 
 	goVal, err := canonicaljson.ParseStrict(goOut)
 	if err != nil {
 		t.Fatalf("go parse: %v\n%s", err, goOut)
 	}
-	pyVal, err := canonicaljson.ParseStrict(pyOut)
-	if err != nil {
-		t.Fatalf("py parse: %v\n%s", err, pyOut)
-	}
 	goDoc := goVal.(map[string]any)
-	pyDoc := pyVal.(map[string]any)
-	goMLX := goDoc["details"].(map[string]any)["engines"].([]any)[2].(map[string]any)
-	pyMLX := pyDoc["details"].(map[string]any)["engines"].([]any)[2].(map[string]any)
+	if goDoc["command"] != "engine-fit engines" || goDoc["status"] != "listed" {
+		t.Fatalf("unexpected envelope: %s", goOut)
+	}
+	enginesList := goDoc["details"].(map[string]any)["engines"].([]any)
+	if len(enginesList) < 3 {
+		t.Fatalf("expected >=3 engines, got %d: %s", len(enginesList), goOut)
+	}
+	goMLX := enginesList[2].(map[string]any)
+	if goMLX["id"] != "mlx-lm" {
+		t.Fatalf("expected engines[2].id=mlx-lm, got %+v", goMLX)
+	}
 	goScript := goMLX["server_script"].(string)
-	pyScript := pyMLX["server_script"].(string)
-
 	if !strings.HasPrefix(goScript, stateDir) {
 		t.Errorf("go server_script %q not materialized under %q", goScript, stateDir)
 	}
 	goScriptRaw, err := os.ReadFile(goScript)
 	if err != nil {
-		t.Fatalf("read go materialized server_script %q: %v", goScript, err)
+		t.Fatalf("read materialized server_script %q: %v", goScript, err)
 	}
-	pyScriptRaw, err := os.ReadFile(pyScript)
+	srcDiagRaw, err := os.ReadFile(filepath.Join(root, "internal", "embedded", "data", "engine_fit", "mlx_server.py"))
 	if err != nil {
-		t.Fatalf("read py server_script %q: %v", pyScript, err)
+		t.Fatalf("read embedded engine_fit/mlx_server.py: %v", err)
 	}
-	if !bytes.Equal(goScriptRaw, pyScriptRaw) {
-		t.Errorf("materialized mlx_server.py bytes differ from Python asset")
+	if !bytes.Equal(goScriptRaw, srcDiagRaw) {
+		t.Errorf("materialized engine_fit/mlx_server.py bytes differ from embedded source")
 	}
 	// Verify sibling local_engine/mlx_server.py was materialized alongside diagnostic script.
 	formalScript := filepath.Join(filepath.Dir(filepath.Dir(goScript)), "local_engine", "mlx_server.py")
-	if st, err := os.Stat(formalScript); err != nil || st.IsDir() {
-		t.Errorf("expected formal MLX script materialized at %q: err=%v", formalScript, err)
+	formalRaw, err := os.ReadFile(formalScript)
+	if err != nil {
+		t.Fatalf("expected formal MLX script materialized at %q: err=%v", formalScript, err)
 	}
-
-	// Verify server_script runs --help with exit 0.
-	pyExe, ok := w2bPythonExe(t, root)
-	if !ok {
-		pyExe = "python3"
+	srcFormalRaw, err := os.ReadFile(filepath.Join(root, "internal", "embedded", "data", "local_engine", "mlx_server.py"))
+	if err != nil {
+		t.Fatalf("read embedded local_engine/mlx_server.py: %v", err)
 	}
-	helpCode, helpOut, helpErr := runCLI(t, root, env, pyExe, goScript, "--help")
-	if helpCode != 0 || strings.TrimSpace(string(helpOut)) == "" {
-		t.Errorf("server_script --help failed: code=%d stdout=%q stderr=%q", helpCode, helpOut, helpErr)
-	}
-
-	// Normalized payload parity.
-	goMLX["server_script"] = "<SCRIPT>"
-	pyMLX["server_script"] = "<SCRIPT>"
-	goNorm, _ := canonicaljson.MarshalCompact(goDoc)
-	pyNorm, _ := canonicaljson.MarshalCompact(pyDoc)
-	if !bytes.Equal(goNorm, pyNorm) {
-		t.Errorf("engine-fit engines canonical mismatch:\nGO: %s\nPY: %s", goNorm, pyNorm)
+	if !bytes.Equal(formalRaw, srcFormalRaw) {
+		t.Errorf("materialized local_engine/mlx_server.py bytes differ from embedded source")
 	}
 }

@@ -1,6 +1,7 @@
 package analysis
 
 import (
+	"slices"
 	"strings"
 	"testing"
 )
@@ -48,7 +49,7 @@ func macSnapshot(lpm int, mode any, supported bool) map[string]any {
 	}
 }
 
-func TestExternalCPUAndEnvironmentParity(t *testing.T) {
+func TestExternalCPUAndEnvironmentContracts(t *testing.T) {
 	ep := map[string]any{"server_pid": 100, "process_start_ticks": 5000}
 	linuxCond := map[string]any{
 		"ac_online": true, "profile": "performance", "governor": "performance", "epp": "performance",
@@ -85,7 +86,7 @@ func TestExternalCPUAndEnvironmentParity(t *testing.T) {
 	macEnd := macSnapshot(1, "unsupported", false)
 	macCond := map[string]any{"ac_online": true, "macos_power_policy": macStart["macos_power_policy"]}
 
-	brokenEnd := linuxSnapshot(1, 0, "powersave", 500000, 400000) // swap activity, gov changed, min>max
+	brokenEnd := linuxSnapshot(1, 0, "powersave", 500000, 400000)
 	brokenCond := map[string]any{"ac_online": true, "governor": "performance", "epp": "balance_performance", "require_epp_match": false}
 
 	fixture := map[string]any{
@@ -109,7 +110,7 @@ func TestExternalCPUAndEnvironmentParity(t *testing.T) {
 		"ref_sched":   map[string]any{"path": "schedule.jsonl", "sha256": strings.Repeat("4", 64)},
 		"ref_ext":     map[string]any{"path": "external-cpu.jsonl", "sha256": strings.Repeat("5", 64)},
 	}
-	parsed, raw := roundtripStrict(t, fixture)
+	parsed, _ := roundtripStrict(t, fixture)
 	pm := parsed.(map[string]any)
 	cfgP := asMap(pm["config"])
 	reqsP := asMapSlice(pm["reqs"])
@@ -130,6 +131,14 @@ func TestExternalCPUAndEnvironmentParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MeasurementContext full: %v", err)
 	}
+	assertCanonicalValid(t, "mc_full", mcFull)
+	if envMap := asMap(mcFull["environment"]); !asBool(envMap["stable_observed_environment"]) {
+		t.Fatalf("expected mc_full environment.stable_observed_environment=true, got %#v", envMap)
+	}
+	if extMap := asMap(mcFull["external_cpu"]); extMap == nil || asInt64(extMap["valid_intervals"]) == 0 {
+		t.Fatalf("unexpected mc_full external_cpu: %#v", extMap)
+	}
+
 	mcPartial, err := MeasurementContext(MeasurementContextInput{
 		Start:          SealedArtifact{Sealed: false},
 		End:            SealedArtifact{Sealed: true, Snapshot: asMap(pm["linux_end"]), EvidenceRef: asMap(pm["ref_end"])},
@@ -142,86 +151,45 @@ func TestExternalCPUAndEnvironmentParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("MeasurementContext partial: %v", err)
 	}
+	assertCanonicalValid(t, "mc_partial", mcPartial)
+	if envMap := asMap(mcPartial["environment"]); asBool(envMap["stable_observed_environment"]) {
+		t.Fatalf("expected mc_partial stable_observed_environment=false, got %#v", envMap)
+	}
+
 	envBroken, err := AssessEnvironment(asMap(pm["linux_start"]), asMap(pm["broken_end"]), envObsP, asMap(pm["broken_cond"]), reqsP)
 	if err != nil {
 		t.Fatalf("AssessEnvironment broken: %v", err)
 	}
+	assertCanonicalValid(t, "env_broken", envBroken)
+	if asBool(envBroken["stable_observed_environment"]) {
+		t.Fatalf("expected broken environment stable_observed_environment=false: %#v", envBroken)
+	}
+	reasons := asStringSlice(envBroken["reasons"])
+	if len(reasons) == 0 || !slices.Contains(reasons, "system_swap_activity:pswpin") || !slices.Contains(reasons, "cpu_policy_changed") {
+		t.Fatalf("expected system_swap_activity:pswpin and cpu_policy_changed in broken reasons, got %v", reasons)
+	}
+
 	envMac, err := AssessEnvironment(asMap(pm["mac_start"]), asMap(pm["mac_end"]), []map[string]any{
 		{"monotonic_ns": int64(1_200_000_000), "snapshot": asMap(pm["mac_start"])},
 	}, asMap(pm["mac_cond"]), reqsP)
 	if err != nil {
 		t.Fatalf("AssessEnvironment mac: %v", err)
 	}
+	assertCanonicalValid(t, "env_mac", envMac)
+	if asBool(envMac["stable_observed_environment"]) {
+		t.Fatalf("expected mac low_power_mode drift stable_observed_environment=false: %#v", envMac)
+	}
+
 	extMacRed, err := ReduceExternalCPU(asMapSlice(pm["ext_mac"]), asMap(cfgP["endpoint"]), 500)
 	if err != nil {
 		t.Fatalf("ReduceExternalCPU mac: %v", err)
 	}
+	assertCanonicalValid(t, "ext_mac", extMacRed)
 	extMacWin := AssessExternalCPUWindows(extMacRed, reqsP, polP)
-
-	goOut := map[string]any{
-		"mc_full":    mcFull,
-		"mc_partial": mcPartial,
-		"env_broken": envBroken,
-		"env_mac":    envMac,
-		"ext_mac":    extMacRed,
-		"ext_mac_w":  extMacWin,
+	assertCanonicalValid(t, "ext_mac_w", extMacWin)
+	if asBool(extMacWin["all_requests_eligible"]) {
+		t.Fatalf("expected mac external cpu window with source_unavailable gap to fail, got %#v", extMacWin)
 	}
-
-	pyScript := `
-import json, sys
-from inferyard.analysis.environment import assess_environment, measurement_context
-from inferyard.platforms.external_cpu import reduce_external_cpu, assess_windows
-from inferyard.contracts.validation import json_bytes
-
-d = json.loads(sys.stdin.read())
-
-class FakeReads:
-    def __init__(self, obs, logs, refs):
-        self.obs, self.logs, self.refs = obs, logs, refs
-    def has_observation(self, name, *, stage=None):
-        return (name, stage) in self.obs
-    def observation(self, name, *, stage=None):
-        return self.obs[(name, stage)]
-    def observation_reference(self, name, *, stage=None, key=None):
-        return self.refs.get((name, stage))
-    def checked_jsonl(self, name):
-        return self.logs[name]
-    def log_reference(self, name):
-        return self.refs[name]
-    def observation_member_sealed(self, name, manifest, *, stage=None):
-        return f"environment.{stage}.json" in manifest
-    def observation_file(self, name, *, stage=None):
-        return f"environment.{stage}.json"
-
-# Note: observation_sealed checks reads.layout_version == 2 or file in manifest_files
-full_reads = FakeReads(
-    {("environment", "start"): d["linux_start"], ("environment", "end"): d["linux_end"]},
-    {"environment.jsonl": (d["env_obs"], []), "schedule.jsonl": (d["sched"], []), "external-cpu.jsonl": (d["ext_linux"], [])},
-    {("environment", "start"): d["ref_start"], ("environment", "end"): d["ref_end"], "environment.jsonl": d["ref_env"], "schedule.jsonl": d["ref_sched"], "external-cpu.jsonl": d["ref_ext"]},
-)
-full_reads.layout_version = 1
-full_manifest = {"environment.start.json": "1", "environment.end.json": "2", "environment.jsonl": "3", "schedule.jsonl": "4", "external-cpu.jsonl": "5"}
-
-part_reads = FakeReads(
-    {("environment", "end"): d["linux_end"]},
-    {"environment.jsonl": (d["env_obs"], ["truncated_tail"])},
-    {("environment", "end"): d["ref_end"], "environment.jsonl": d["ref_env"]},
-)
-part_reads.layout_version = 1
-part_manifest = {"environment.end.json": "2", "environment.jsonl": "3"}
-
-ext_mac = reduce_external_cpu(d["ext_mac"], d["config"]["endpoint"], 500)
-out = {
-    "mc_full": measurement_context(None, full_manifest, d["config"], d["reqs"], performance_policy=d["policy"], reads=full_reads),
-    "mc_partial": measurement_context(None, part_manifest, d["config"], d["reqs"], performance_policy=None, reads=part_reads),
-    "env_broken": assess_environment(d["linux_start"], d["broken_end"], d["env_obs"], d["broken_cond"], d["reqs"]),
-    "env_mac": assess_environment(d["mac_start"], d["mac_end"], [{"monotonic_ns": 1_200_000_000, "snapshot": d["mac_start"]}], d["mac_cond"], d["reqs"]),
-    "ext_mac": ext_mac,
-    "ext_mac_w": assess_windows(ext_mac, d["reqs"], d["policy"]),
-}
-sys.stdout.buffer.write(json_bytes(out))
-`
-	assertParity(t, "external_cpu_and_environment", goOut, runPython(t, pyScript, raw))
 
 	// Verify exact EvidenceError codes on malformed offline artifacts.
 	if _, err := AssessEnvironment(linuxSnapshot(0, 0, "performance", 400, 800), linuxSnapshot(0, 0, "performance", 400, 800), []map[string]any{

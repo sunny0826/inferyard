@@ -99,7 +99,7 @@ class CheckTerminologyTests(unittest.TestCase):
                     "AGENTS.md": "Use 评测 everywhere.\n",
                     "report/sample-report.md": "侧车 MTP 掉 2 题，速度 10 token/s，共 192 tokens。\n",
                     "report/glossary.md": "64k / 128k 逐题基准测试 输出内部推理过程\n",
-                    "cli/src/inferyard/data/metrics.json": json.dumps(
+                    "internal/embedded/data/metrics.json": json.dumps(
                         [
                             {"id": "L04", "unit": "token/s", "aggregation": "ok tok/s"},
                             {"id": "N04", "unit": "token/s", "aggregation": "bad token/s 评测"},
@@ -107,7 +107,7 @@ class CheckTerminologyTests(unittest.TestCase):
                         ensure_ascii=False,
                     ),
                     "README.zh-CN.md": "这里允许显式豁免：评测 <!-- terminology-ok -->\n",
-                    "cli/scripts/sample_probe.py": '"""测试夹具。"""\n',
+                    "studio/internal/pages/sample_probe.go": 'package pages\n// 测试夹具。\n',
                 },
             )
             violations = ct.check_repo(root)
@@ -117,7 +117,7 @@ class CheckTerminologyTests(unittest.TestCase):
             self.assertIn("AGENTS.md:1: [no-pingce]", joined)
             self.assertIn("polystrata-pack-name", joined)
             self.assertIn("no-colloquial-slang", joined)
-            self.assertIn("sample_probe.py:1: [no-colloquial-slang] matched '夹具'", joined)
+            self.assertIn("sample_probe.go:2: [no-colloquial-slang] matched '夹具'", joined)
             self.assertIn("rate-unit-no-singular-token-per-sec", joined)
             self.assertIn("zh-singular-token", joined)
             self.assertIn("glossary-self-consistency", joined)

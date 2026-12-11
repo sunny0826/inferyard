@@ -10,9 +10,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +19,7 @@ import (
 
 	"inferyard/internal/evidence"
 	"inferyard/internal/platforms"
+	"inferyard/internal/reporting"
 )
 
 type efFakeServer struct {
@@ -261,41 +260,12 @@ func efFakeTempFn(system string) func(context.Context) ([]map[string]any, any) {
 
 func efVerifyWithPythonIfAvailable(t *testing.T, targetPath string) {
 	t.Helper()
-	wd, err := os.Getwd()
+	res, err := reporting.VerifyEngineFit(context.Background(), targetPath)
 	if err != nil {
-		return
+		t.Fatalf("reporting.VerifyEngineFit(%s) failed: %v", targetPath, err)
 	}
-	cliDir := filepath.Clean(filepath.Join(wd, "..", "..", "cli"))
-	venvPy := filepath.Join(cliDir, ".venv", "bin", "python")
-	if runtime.GOOS == "windows" {
-		venvPy = filepath.Join(cliDir, ".venv", "Scripts", "python.exe")
-	}
-	const script = `
-import json, sys
-from pathlib import Path
-from inferyard.application.types import CommandRequest
-from inferyard.application.engine_fit import execute
-code, res = execute(CommandRequest("engine-fit verify", run=Path(sys.argv[1])))
-print(json.dumps({"code": code, "status": res.status, "completeness": res.completeness, "kind": res.details.get("kind")}))
-`
-	var cmd *exec.Cmd
-	if _, err := os.Stat(venvPy); err == nil {
-		cmd = exec.Command(venvPy, "-B", "-c", script, targetPath)
-	} else if uv, err := exec.LookPath("uv"); err == nil {
-		cmd = exec.Command(uv, "run", "--frozen", "--project", cliDir, "python", "-B", "-c", script, targetPath)
-	} else {
-		return
-	}
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("Python engine-fit verify failed on %s: %v\noutput=%s", targetPath, err, out)
-	}
-	var parsed map[string]any
-	if err := json.Unmarshal(bytes.TrimSpace(out), &parsed); err != nil {
-		t.Fatalf("unmarshal python verify output: %v\n%s", err, out)
-	}
-	if int(parsed["code"].(float64)) != 0 || parsed["status"] != "verified" {
-		t.Fatalf("Python engine-fit verify rejected %s: %v", targetPath, parsed)
+	if res == nil || res.ExitCode != 0 || res.Status != "verified" {
+		t.Fatalf("reporting.VerifyEngineFit(%s) rejected: %+v", targetPath, res)
 	}
 }
 

@@ -52,7 +52,7 @@ jobs:
           fi
 
   cli-tests:
-    name: cli suite (${{ matrix.os }})
+    name: go cli suite (${{ matrix.os }})
     needs: gate
     if: needs.gate.outputs.should_run == 'true'
     runs-on: ${{ matrix.os }}
@@ -62,48 +62,41 @@ jobs:
       matrix:
         os: [ubuntu-24.04, windows-2025]
     env:
-      MISE_DISABLE_TOOLS: go
-    defaults:
-      run:
-        working-directory: cli
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: python,uv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-      - name: Cache uv
+      - name: Cache Go modules and build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
-            ~/.cache/uv
-            ~/AppData/Local/uv/cache
-          key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/AppData/Local/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
-            uv-${{ runner.os }}-
-      - run: mise exec -- uv sync --frozen
-      - name: Run full CLI pytest suite
+            go-${{ runner.os }}-
+      - name: Run Go core and CLI test suite
         shell: bash
         run: |
-          echo "Repro: mise run test"
-          mise exec -- uv run --frozen pytest -n auto -q
-      - name: Build and smoke-test wheel
+          echo "Repro: mise run test:go-core"
+          mise exec -- go vet ./internal/... ./cmd/...
+          mise exec -- go run ./cmd/export-schemas --check
+          mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
+      - name: Build and smoke-test standalone Go inferyard binary
         shell: bash
         run: |
-          echo "Repro: cd cli && mise exec -- uv build --out-dir dist/cli"
-          mise exec -- uv build --out-dir dist/cli
-          smoke_venv="$RUNNER_TEMP/inferyard-nightly-smoke"
-          mise exec -- uv venv "$smoke_venv"
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            py="$smoke_venv/Scripts/python.exe"
-            bin="$smoke_venv/Scripts/inferyard.exe"
-          else
-            py="$smoke_venv/bin/python"
-            bin="$smoke_venv/bin/inferyard"
-          fi
-          mise exec -- uv pip install --python "$py" dist/cli/*.whl
+          bin="$RUNNER_TEMP/inferyard"
+          if [ "${{ runner.os }}" = "Windows" ]; then bin="$bin.exe"; fi
+          mise exec -- go build -o "$bin" ./cmd/inferyard
           "$bin" --help > /dev/null
           "$bin" --versions > /dev/null
           "$bin" --schema studio_report > /dev/null
+          "$bin" bundles verify > /dev/null
+          "$bin" catalog verify > /dev/null
 
   studio-tests:
     name: studio unit & preview (${{ matrix.os }})
@@ -156,6 +149,7 @@ jobs:
         os: [ubuntu-24.04, windows-2025]
     env:
       CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: python,uv
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -171,18 +165,6 @@ jobs:
           key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
             go-${{ runner.os }}-
-      - name: Cache uv
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: |
-            ~/.cache/uv
-            ~/AppData/Local/uv/cache
-          key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
-          restore-keys: |
-            uv-${{ runner.os }}-
-      - name: Sync CLI dependencies
-        working-directory: cli
-        run: mise exec -- uv sync --frozen
       - name: Run Studio boundary e2e
         working-directory: studio
         shell: bash
@@ -205,38 +187,36 @@ jobs:
             engine_name: llama-prism-b12232-f702476-bin-ubuntu-x64.tar.gz
             archive_file: engine.tar.gz
           - os: windows-2025
-            # Pinned to CLI community profile prism-b10743-adfffbe-win-cpu-x64
+            # Pinned to community profile prism-b10743-adfffbe-win-cpu-x64
             engine_base: https://github.com/PrismML-Eng/llama.cpp/releases/download/prism-b10743-adfffbe
             engine_name: llama-prism-b10743-adfffbe-bin-win-cpu-x64.zip
             archive_file: engine.zip
     env:
-      MISE_DISABLE_TOOLS: go
+      CGO_ENABLED: "0"
+      MISE_DISABLE_TOOLS: uv
       MODEL_URL: https://huggingface.co/unsloth/SmolLM2-135M-Instruct-GGUF/resolve/main/SmolLM2-135M-Instruct-Q4_K_M.gguf
       ENGINE_BASE: ${{ matrix.engine_base }}
       ENGINE_NAME: ${{ matrix.engine_name }}
       ARCHIVE_FILE: ${{ matrix.archive_file }}
-    defaults:
-      run:
-        working-directory: cli
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           persist-credentials: false
       - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-      - name: Cache uv
+      - name: Cache Go modules and build cache
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
           path: |
-            ~/.cache/uv
-            ~/AppData/Local/uv/cache
-          key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
+            ~/go/pkg/mod
+            ~/.cache/go-build
+            ~/AppData/Local/go-build
+          key: go-${{ runner.os }}-${{ hashFiles('go.sum') }}
           restore-keys: |
-            uv-${{ runner.os }}-
-      - run: mise exec -- uv sync --frozen
+            go-${{ runner.os }}-
       - name: Cache downloaded assets
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
         with:
-          path: cli/e2e-assets
+          path: e2e-assets
           key: model-e2e-${{ matrix.os }}-${{ env.ENGINE_NAME }}-${{ env.MODEL_URL }}
       - name: Download assets
         shell: bash
@@ -248,11 +228,16 @@ jobs:
           if [ ! -f "e2e-assets/$ARCHIVE_FILE" ]; then
             curl -sSL --fail -o "e2e-assets/$ARCHIVE_FILE" "$ENGINE_BASE/$ENGINE_NAME"
           fi
-      - name: Run model e2e (balanced 6-case smoke + SVG)
+      - name: Build standalone Go inferyard binary and run model e2e
         shell: bash
         run: |
-          echo "Repro: cd cli && mise exec -- uv run --frozen python tests/packaging/ci_model_e2e.py --model e2e-assets/model.gguf --engine-archive e2e-assets/$ARCHIVE_FILE --smoke-cases 6 --out /tmp/inferyard-e2e"
-          mise exec -- uv run --frozen python tests/packaging/ci_model_e2e.py \
+          cli_bin="$RUNNER_TEMP/inferyard-e2e-bin/inferyard"
+          if [ "${{ runner.os }}" = "Windows" ]; then cli_bin="$cli_bin.exe"; fi
+          mkdir -p "$(dirname "$cli_bin")"
+          mise exec -- go build -o "$cli_bin" ./cmd/inferyard
+          echo "Repro: mise exec -- python tools/model_e2e/ci_model_e2e.py --cli $cli_bin --model e2e-assets/model.gguf --engine-archive e2e-assets/$ARCHIVE_FILE --smoke-cases 6 --out /tmp/inferyard-e2e"
+          mise exec -- python tools/model_e2e/ci_model_e2e.py \
+            --cli "$cli_bin" \
             --model e2e-assets/model.gguf \
             --engine-archive "e2e-assets/$ARCHIVE_FILE" \
             --smoke-cases 6 \
@@ -272,7 +257,7 @@ jobs:
         if: always()
         with:
           name: model-e2e-${{ matrix.os }}
-          path: cli/e2e-output
+          path: e2e-output
           if-no-files-found: warn
           retention-days: 7
 

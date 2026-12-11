@@ -1,107 +1,186 @@
 package reporting
 
 import (
-	"encoding/json"
+	"context"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
 	"testing"
+
+	"inferyard/internal/bundles"
+	"inferyard/internal/config"
+	"inferyard/internal/evidence"
 )
 
 type engineV2Fixtures struct {
-	EligiblePlan  string `json:"eligible_plan"`
-	EligibleBatch string `json:"eligible_batch"`
-	BlockedPlan   string `json:"blocked_plan"`
-	BlockedBatch  string `json:"blocked_batch"`
+	EligiblePlan  string
+	EligibleBatch string
+	BlockedPlan   string
+	BlockedBatch  string
 }
 
-const pyEngineV2SetupPart = `
-import hashlib, json, sys
-from pathlib import Path
-from inferyard.adapters.local_engines.protocol import queue as parse_queue, service as parse_service
-from inferyard.adapters.requests import request_body
-from inferyard.analysis.scoring import ScoringContext
-from inferyard.bundles.registry import bundle_bytes
-from inferyard.config.comparison_plan import freeze
-from inferyard.config.loader import load_config
-from inferyard.config.local_engines.launch import startup
-from inferyard.config.plan_inputs import read_frozen_plan
-from inferyard.config.toml_writer import render
-from inferyard.contracts.json_digest import digest
-from inferyard.contracts.validation import json_bytes
-from inferyard.evidence.journal import TrialJournal
-from inferyard.platforms.identity import hash_file
+type engineV2SideMeta struct {
+	runtime map[string]any
+	exePath string
+	exeID   config.FileIdentity
+	rtID    config.FileIdentity
+}
 
-root = Path(sys.argv[1]).resolve()
+func buildEngineV2Case(t *testing.T, root, name string, eligible bool) (string, string) {
+	t.Helper()
+	tmp := filepath.Join(root, name)
+	if err := os.MkdirAll(tmp, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	smokeRaw, err := bundles.BundleBytes("zh-smoke")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bnd, err := bundles.ValidateBundleBytes(smokeRaw)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := bnd["cases"].([]any)
+	bnd["cases"] = cases[:1]
+	firstCase := cases[0].(map[string]any)
+	cid := asString(firstCase["case_id"])
+	delete(bnd, "review_records")
+	cHash, err := bundles.ContentHash(bnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bnd["review_records"] = []any{
+		map[string]any{"reviewer": "fixture", "reviewed_at": "2026-12-08", "content_sha256": cHash, "conclusion": "approved"},
+	}
+	bndPath := filepath.Join(tmp, "bundle.json")
+	writeCanonicalFile(t, bndPath, bnd)
 
-def build_v2_case(name, eligible):
-    tmp = root / name
-    tmp.mkdir(parents=True)
-    bundle = json.loads(bundle_bytes("zh-smoke").decode("utf-8"))
-    bundle["cases"] = bundle["cases"][:1]
-    case = bundle["cases"][0]
-    cid = case["case_id"]
-    bundle_path = tmp / "bundle.json"
-    bundle_path.write_bytes(json_bytes(bundle))
+	modelDir := filepath.Join(tmp, "model-dir")
+	if err := os.MkdirAll(modelDir, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(filepath.Join(modelDir, "config.json"), []byte("{}"), 0o600)
+	_ = os.WriteFile(filepath.Join(modelDir, "weights.safetensors"), []byte("weights"), 0o600)
+	tmplPath := filepath.Join(modelDir, "chat_template.jinja")
+	_ = os.WriteFile(tmplPath, []byte("{{ messages }}"), 0o600)
+	tmplID, err := config.HashFile(context.Background(), tmplPath, "")
+	if err != nil {
+		t.Fatal(err)
+	}
 
-    model_dir = tmp / "model-dir"
-    model_dir.mkdir()
-    (model_dir / "config.json").write_text("{}")
-    (model_dir / "weights.safetensors").write_bytes(b"weights")
-    tmpl = model_dir / "chat_template.jinja"
-    tmpl.write_text("{{ messages }}")
-    tmpl_id = hash_file(tmpl)
+	sideMeta := map[string]engineV2SideMeta{}
+	writeCfg := func(sideName, family string) string {
+		rtDir := filepath.Join(tmp, "rt-"+family)
+		_ = os.MkdirAll(rtDir, 0o755)
+		exePath := filepath.Join(rtDir, "server")
+		_ = os.WriteFile(exePath, []byte("exe-"+family), 0o755)
+		exeID, err := config.HashFile(context.Background(), exePath, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg, _ := loadValidReportingConfig(t, bndPath, asString(bnd["version"]))
+		cfg["definition"] = config.LocalConfigDefinition
+		cfg["bundle"] = map[string]any{"path": bndPath, "version": bnd["version"]}
+		served := filepath.Base(modelDir)
+		var args []string
+		if family == "mlx-lm" {
+			args = []string{"-m", "mlx_lm.server", "--model", modelDir, "--host", "127.0.0.1", "--port", "8080", "--max-model-len", fmt.Sprint(asMap(cfg["conditions"])["context_size"])}
+		} else {
+			args = []string{"serve", "--model-dir", modelDir, "--host", "127.0.0.1", "--port", "8080"}
+		}
+		decl := map[string]any{
+			"schema_version": evidence.SchemaVersion, "definition": "local-engine-installation.v1",
+			"family": family, "executable": exePath, "working_directory": tmp,
+			"runtime_roots": []any{rtDir}, "environment": map[string]any{"PYTHONDONTWRITEBYTECODE": "1"},
+		}
+		rtDoc := map[string]any{
+			"schema_version": evidence.SchemaVersion, "definition": "local-engine-runtime.v1",
+			"installation": decl, "python": nil,
+			"roots": []any{map[string]any{
+				"path":    exePath,
+				"entries": []any{map[string]any{"path": filepath.Base(exePath), "sha256": exeID.SHA256, "size": exeID.Size, "symlink": nil}},
+			}},
+			"unresolved_libraries": []any{},
+		}
+		rtPath := filepath.Join(tmp, "runtime-"+family+".json")
+		writeCanonicalFile(t, rtPath, rtDoc)
+		rtID, err := config.HashFile(context.Background(), rtPath, "")
+		if err != nil {
+			t.Fatal(err)
+		}
+		cfg["model"] = map[string]any{
+			"display_name": "Local model", "repo": "local", "revision": "frozen",
+			"kind": "directory", "local_path": modelDir, "packing": "4bit",
+			"template_path": tmplPath, "template_sha256": tmplID.SHA256,
+		}
+		cfg["engine"] = map[string]any{
+			"adapter": "local_openai_v1", "family": family, "backend": "metal",
+			"installation_path": rtPath, "installation_sha256": rtID.SHA256,
+			"startup_args": args, "working_directory": tmp,
+			"environment": map[string]any{"PYTHONDONTWRITEBYTECODE": "1"}, "served_model": served,
+		}
+		cfg["generation"] = map[string]any{"temperature": int64(0), "max_tokens": int64(16)}
+		cond := asMap(cfg["conditions"])
+		delete(cond, "threads")
+		delete(cond, "threads_batch")
+		delete(cond, "slots")
+		cond["cache_policy"] = "unknown"
+		cond["ac_online"] = true
+		cond["model_loaded"] = true
+		execMap := asMap(cfg["execution"])
+		execMap["require_fresh_process"] = true
+		execMap["warmup_count"] = int64(0)
+		cfg["safety"] = map[string]any{"interval_seconds": 0.5, "check_environment": true}
+		sideMeta[family] = engineV2SideMeta{runtime: rtDoc, exePath: exePath, exeID: exeID, rtID: rtID}
+		rendered, err := config.RenderTOML(cfg)
+		if err != nil {
+			t.Fatalf("RenderTOML(%s): %v", sideName, err)
+		}
+		out := filepath.Join(tmp, sideName+".toml")
+		if err := os.WriteFile(out, []byte(rendered), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return out
+	}
 
-    side_meta = {}
-    def write_cfg(side_name, family):
-        rt_dir = tmp / f"rt-{family}"
-        rt_dir.mkdir()
-        exe = rt_dir / "server"
-        exe.write_bytes(f"exe-{family}".encode())
-        exe_id = hash_file(exe)
-        cfg = load_config(Path("cli/tests/fixtures/config/valid.toml")).config.to_dict()
-        cfg["definition"] = "local-engine-config.v1"
-        cfg["bundle"] = {"path": str(bundle_path), "version": bundle["version"]}
-        served = model_dir.name
-        args, _ = startup({"family": family, "executable": str(exe), "working_directory": str(tmp)}, model_dir, served, cfg["conditions"]["context_size"], 8080)
-        decl = {"schema_version": 3, "definition": "local-engine-installation.v1", "family": family, "executable": str(exe), "working_directory": str(tmp), "runtime_roots": [str(rt_dir)], "environment": {"PYTHONDONTWRITEBYTECODE": "1"}}
-        runtime = {"schema_version": 3, "definition": "local-engine-runtime.v1", "installation": decl, "python": None, "roots": [{"path": str(exe.resolve()), "entries": [{"path": exe.name, "sha256": exe_id.sha256, "size": exe_id.size, "symlink": None}]}], "unresolved_libraries": []}
-        rt_path = tmp / f"runtime-{family}.json"
-        rt_path.write_bytes(json_bytes(runtime))
-        rt_id = hash_file(rt_path)
-        cfg["model"] = {"display_name": "Local model", "repo": "local", "revision": "frozen", "kind": "directory", "local_path": str(model_dir), "packing": "4bit", "template_path": str(tmpl), "template_sha256": tmpl_id.sha256}
-        cfg["engine"] = {"adapter": "local_openai_v1", "family": family, "backend": "metal", "installation_path": str(rt_path), "installation_sha256": rt_id.sha256, "startup_args": args, "working_directory": str(tmp), "environment": {"PYTHONDONTWRITEBYTECODE": "1"}, "served_model": served}
-        cfg["generation"] = {"temperature": 0, "max_tokens": 16}
-        for field in ("threads", "threads_batch", "slots"):
-            cfg["conditions"].pop(field, None)
-        cfg["conditions"].update(cache_policy="unknown", ac_online=True, model_loaded=True)
-        cfg["execution"]["require_fresh_process"] = True
-        cfg["execution"]["warmup_count"] = 0
-        cfg["safety"] = {"interval_seconds": 0.5, "check_environment": True}
-        side_meta[family] = (runtime, exe, exe_id, rt_id)
-        p = tmp / f"{side_name}.toml"
-        p.write_text(render(cfg), encoding="utf-8")
-        return p
-
-    left_cfg = write_cfg("left", "mlx-lm")
-    right_cfg = write_cfg("right", "omlx")
-    plan_dir = tmp / "plan"
-    plan = freeze((left_cfg,), (right_cfg,), (str(bundle_path),), experiment_id=f"exp-v2-{name}", destination=plan_dir)
-
-    batch = tmp / "batch"
-    runs_dir = batch / "runs"
-    runs_dir.mkdir(parents=True)
-    (batch / "batch.json").write_bytes(json_bytes({
-        "schema_version": 3, "plan_sha256": plan["plan_sha256"],
-        "diagnostic": False, "tool_source_sha256": "9" * 64,
-    }))
-    write_v2_trials(tmp, plan, plan_dir, runs_dir, bundle, case, cid, model_dir, tmpl_id, side_meta, eligible)
-    return str(plan_dir / "plan.json"), str(batch)
-`
+	leftCfg := writeCfg("left", "mlx-lm")
+	rightCfg := writeCfg("right", "omlx")
+	planDir := filepath.Join(tmp, "plan")
+	plan, err := config.FreezeComparisonPlan(config.ComparisonPlanOptions{
+		LeftConfigs:     []string{leftCfg},
+		RightConfigs:    []string{rightCfg},
+		Bundles:         []string{bndPath},
+		ExperimentID:    "exp-v2-" + name,
+		HasExperimentID: true,
+		Destination:     planDir,
+	})
+	if err != nil {
+		t.Fatalf("FreezeComparisonPlan: %v", err)
+	}
+	batch := filepath.Join(tmp, "batch")
+	runsDir := filepath.Join(batch, "runs")
+	_ = os.MkdirAll(runsDir, 0o755)
+	writeCanonicalFile(t, filepath.Join(batch, "batch.json"), map[string]any{
+		"schema_version": evidence.SchemaVersion, "plan_sha256": plan["plan_sha256"],
+		"diagnostic": false, "tool_source_sha256": strings.Repeat("9", 64),
+	})
+	emitEngineV2Trials(t, tmp, plan, planDir, runsDir, firstCase, cid, modelDir, tmplID, sideMeta, eligible)
+	return filepath.Join(planDir, "plan.json"), batch
+}
 
 func buildEngineV2Fixtures(t *testing.T) engineV2Fixtures {
 	t.Helper()
-	out := runPython(t, pyEngineV2SetupPart+"\n"+pyEngineV2TrialPart, nil, t.TempDir())
-	var f engineV2Fixtures
-	if err := json.Unmarshal(out, &f); err != nil {
-		t.Fatalf("parse engine v2 fixtures: %v\nraw: %s", err, string(out))
+	root, err := evidence.ResolvePath(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
 	}
-	return f
+	ep, eb := buildEngineV2Case(t, root, "eligible", true)
+	bp, bb := buildEngineV2Case(t, root, "blocked", false)
+	return engineV2Fixtures{
+		EligiblePlan:  ep,
+		EligibleBatch: eb,
+		BlockedPlan:   bp,
+		BlockedBatch:  bb,
+	}
 }

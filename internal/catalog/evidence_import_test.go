@@ -1,7 +1,6 @@
 package catalog
 
 import (
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,20 +11,6 @@ import (
 
 	"inferyard/internal/evidence"
 )
-
-const pyImportEvidenceParityDriver = `
-import json, sys
-from pathlib import Path
-from inferyard.catalog.evidence_import import import_evidence
-
-req = json.loads(sys.stdin.read())
-res = import_evidence(
-    Path(req["report"]),
-    models_dir=Path(req["models_dir"]),
-    artifact_id=req.get("artifact_id") or None,
-)
-sys.stdout.write(json.dumps(res))
-`
 
 func copyRepoCatalogToTemp(t *testing.T, repoModelsDir, dstDir string) string {
 	t.Helper()
@@ -62,12 +47,11 @@ func stripMeasuredAtFromEvidence(t *testing.T, path string) map[string]any {
 	return doc
 }
 
-func TestImportEvidenceMatrixSummaryAndCompanionParity(t *testing.T) {
+func TestImportEvidenceMatrixSummaryAndCompanion(t *testing.T) {
 	repoModelsDir := FindRepoModelsDir()
 	if repoModelsDir == "" {
 		t.Skip("repo models/ directory not found")
 	}
-	repoRoot := filepath.Dir(repoModelsDir)
 	tmp := t.TempDir()
 
 	// Cross-machine matrix-summary with Windows remote paths + sibling report/studio.json + matrix-plan.json.
@@ -153,38 +137,34 @@ func TestImportEvidenceMatrixSummaryAndCompanionParity(t *testing.T) {
 	})
 
 	goModels := copyRepoCatalogToTemp(t, repoModelsDir, filepath.Join(tmp, "go"))
-	pyModels := copyRepoCatalogToTemp(t, repoModelsDir, filepath.Join(tmp, "py"))
-
 	fixedNow := func() time.Time { return time.Date(2026, 12, 10, 12, 0, 0, 0, time.UTC) }
 	goRes, err := ImportEvidence(summaryPath, ImportEvidenceOptions{ModelsDir: goModels, Now: fixedNow})
 	if err != nil {
-		t.Fatalf("Go ImportEvidence: %v", err)
+		t.Fatalf("ImportEvidence: %v", err)
 	}
 
-	pyReq, _ := json.Marshal(map[string]any{"report": summaryPath, "models_dir": pyModels})
-	pyOut := runPythonCLI(t, repoRoot, pyReq, "-c", pyImportEvidenceParityDriver)
-	var pyRes ImportEvidenceResult
-	if err := json.Unmarshal(pyOut, &pyRes); err != nil {
-		t.Fatalf("decode python import_evidence: %v", err)
+	wantImported := []string{"model-qwen3-4b-q4km", "model-smollm2-135m"}
+	if !reflect.DeepEqual(goRes.Imported, wantImported) {
+		t.Fatalf("imported = %v, want %v", goRes.Imported, wantImported)
+	}
+	if len(goRes.Rejected) != 4 {
+		t.Fatalf("expected 4 rejected trials, got %+v", goRes.Rejected)
 	}
 
-	if !reflect.DeepEqual(goRes.Imported, pyRes.Imported) {
-		t.Fatalf("imported mismatch:\n got=%v\nwant=%v", goRes.Imported, pyRes.Imported)
+	qwenDoc := stripMeasuredAtFromEvidence(t, filepath.Join(goModels, "evidence", "model-qwen3-4b-q4km.json"))
+	qwenEntries := mapSlice(qwenDoc["entries"])
+	if len(qwenEntries) != 1 || asString(qwenEntries[0]["engine"]) != "llama-cpp" || !reflect.DeepEqual(qwenEntries[0]["backends"], []any{"cuda"}) {
+		t.Fatalf("unexpected qwen evidence entries: %#v", qwenEntries)
 	}
-	if !reflect.DeepEqual(goRes.Rejected, pyRes.Rejected) {
-		t.Fatalf("rejected mismatch:\n got=%+v\nwant=%+v", goRes.Rejected, pyRes.Rejected)
-	}
-	for _, aid := range goRes.Imported {
-		goDoc := stripMeasuredAtFromEvidence(t, filepath.Join(goModels, "evidence", aid+".json"))
-		pyDoc := stripMeasuredAtFromEvidence(t, filepath.Join(pyModels, "evidence", aid+".json"))
-		if !reflect.DeepEqual(goDoc, pyDoc) {
-			t.Fatalf("evidence doc mismatch for %s:\n got=%#v\nwant=%#v", aid, goDoc, pyDoc)
-		}
+	smolDoc := stripMeasuredAtFromEvidence(t, filepath.Join(goModels, "evidence", "model-smollm2-135m.json"))
+	smolEntries := mapSlice(smolDoc["entries"])
+	if len(smolEntries) != 1 || !reflect.DeepEqual(smolEntries[0]["backends"], []any{"hip"}) || asString(smolEntries[0]["scorer_version"]) != "phase2.v3" {
+		t.Fatalf("unexpected smollm evidence entries: %#v", smolEntries)
 	}
 
 	ver, err := VerifyModelsDir(goModels)
 	if err != nil || len(ver.Errors) != 0 {
-		t.Fatalf("VerifyModelsDir after Go import failed: err=%v errors=%v", err, ver.Errors)
+		t.Fatalf("VerifyModelsDir after import failed: err=%v errors=%v", err, ver.Errors)
 	}
 
 	// Upsert same (engine, backends, suite) replaces in-place; different backend appends.
@@ -214,12 +194,11 @@ func TestImportEvidenceMatrixSummaryAndCompanionParity(t *testing.T) {
 	}
 }
 
-func TestImportEvidenceStudioReportAndErrorsParity(t *testing.T) {
+func TestImportEvidenceStudioReportAndErrors(t *testing.T) {
 	repoModelsDir := FindRepoModelsDir()
 	if repoModelsDir == "" {
 		t.Skip("repo models/ directory not found")
 	}
-	repoRoot := filepath.Dir(repoModelsDir)
 	tmp := t.TempDir()
 
 	studioReport := filepath.Join(tmp, "studio.json")
@@ -245,30 +224,23 @@ func TestImportEvidenceStudioReportAndErrorsParity(t *testing.T) {
 	})
 
 	goModels := copyRepoCatalogToTemp(t, repoModelsDir, filepath.Join(tmp, "go"))
-	pyModels := copyRepoCatalogToTemp(t, repoModelsDir, filepath.Join(tmp, "py"))
-
 	goRes, err := ImportEvidence(studioReport, ImportEvidenceOptions{
 		ModelsDir:  goModels,
 		ArtifactID: "model-qwen3-4b-q4km",
 	})
 	if err != nil {
-		t.Fatalf("Go ImportEvidence studio: %v", err)
+		t.Fatalf("ImportEvidence studio: %v", err)
 	}
-	pyReq, _ := json.Marshal(map[string]any{
-		"report": studioReport, "models_dir": pyModels, "artifact_id": "model-qwen3-4b-q4km",
-	})
-	pyOut := runPythonCLI(t, repoRoot, pyReq, "-c", pyImportEvidenceParityDriver)
-	var pyRes ImportEvidenceResult
-	if err := json.Unmarshal(pyOut, &pyRes); err != nil {
-		t.Fatalf("decode python studio import: %v", err)
-	}
-	if !reflect.DeepEqual(goRes.Imported, pyRes.Imported) || !reflect.DeepEqual(goRes.Rejected, pyRes.Rejected) {
-		t.Fatalf("studio import mismatch:\n got=%+v\nwant=%+v", goRes, pyRes)
+	if !reflect.DeepEqual(goRes.Imported, []string{"model-qwen3-4b-q4km"}) || len(goRes.Rejected) != 0 {
+		t.Fatalf("unexpected studio import result: %+v", goRes)
 	}
 	goDoc := stripMeasuredAtFromEvidence(t, filepath.Join(goModels, "evidence", "model-qwen3-4b-q4km.json"))
-	pyDoc := stripMeasuredAtFromEvidence(t, filepath.Join(pyModels, "evidence", "model-qwen3-4b-q4km.json"))
-	if !reflect.DeepEqual(goDoc, pyDoc) {
-		t.Fatalf("studio evidence mismatch:\n got=%#v\nwant=%#v", goDoc, pyDoc)
+	entries := mapSlice(goDoc["entries"])
+	if len(entries) != 1 || asString(entries[0]["engine"]) != "llama-cpp" || !reflect.DeepEqual(entries[0]["backends"], []any{"hip"}) {
+		t.Fatalf("unexpected studio evidence entry: %#v", entries)
+	}
+	if ver, err := VerifyModelsDir(goModels); err != nil || len(ver.Errors) != 0 {
+		t.Fatalf("VerifyModelsDir studio import: err=%v errors=%v", err, ver.Errors)
 	}
 
 	// Missing reportPath returns ContractError("report", ...).

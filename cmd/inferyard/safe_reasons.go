@@ -2,11 +2,11 @@ package main
 
 import "strings"
 
-// safeReasons mirrors cli/src/inferyard/contracts/error_reasons.py:SAFE_REASONS.
+// safeReasons lists every structured limitation/error reason allowed in CLI JSON envelopes.
 var safeReasons = buildSafeReasons()
 
 // safeReason returns raw when it (or its colon-delimited prefix) is in safeReasons;
-// otherwise it returns fallback, matching cli/src/inferyard/contracts/error_reasons.py:safe_reason.
+// otherwise it returns fallback.
 func safeReason(raw, fallback string) string {
 	if _, ok := safeReasons[raw]; ok {
 		return raw

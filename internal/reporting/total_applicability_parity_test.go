@@ -2,52 +2,16 @@ package reporting
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
+	"reflect"
 	"testing"
 
 	"inferyard/internal/analysis"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
 
-const pyTotalApplicabilityScript = `
-import json, sys
-from pathlib import Path
-from inferyard.analysis.comparison_input import comparison_input
-from inferyard.contracts.validation import json_bytes
-from inferyard.reporting.total_applicability import (
-    clock_span, config_domain, load_performance_evidence_v3,
-    load_total_applicability, workload_domain,
-)
-
-mode = sys.argv[1]
-if mode == "clock_span":
-    res = clock_span(Path(sys.argv[2]))
-elif mode == "domains":
-    data, _ = comparison_input(Path(sys.argv[2]))
-    res = {"config_domain": config_domain(data["config"]), "workload_domain": workload_domain(data)}
-elif mode == "applicability":
-    overhead, target = Path(sys.argv[2]), Path(sys.argv[3])
-    remaps = json.loads(sys.argv[4])
-    source_roots = tuple((Path(a).resolve(), Path(b).resolve()) for a, b in remaps)
-    data, _ = comparison_input(target)
-    res = load_total_applicability(overhead, target, data=data, source_roots=source_roots)
-elif mode == "perf_v3":
-    overhead, target = Path(sys.argv[2]), Path(sys.argv[3])
-    remaps = json.loads(sys.argv[4])
-    source_roots = tuple((Path(a).resolve(), Path(b).resolve()) for a, b in remaps)
-    data, ref = comparison_input(target)
-    res = load_performance_evidence_v3(
-        overhead, target, data=data, reference=ref, source_roots=source_roots,
-    )
-else:
-    raise ValueError(mode)
-sys.stdout.buffer.write(json_bytes(res))
-`
-
-func TestTotalApplicabilityParity(t *testing.T) {
+func TestTotalApplicabilityContracts(t *testing.T) {
 	f := buildExtOverheadFixtures(t)
 	ctx := context.Background()
 
@@ -61,17 +25,32 @@ func TestTotalApplicabilityParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ClockSpan: %v", err)
 		}
-		pySpan := runPython(t, pyTotalApplicabilityScript, nil, "clock_span", f.TargetRun)
-		assertJSONParity(t, "ClockSpan", gotSpan, pySpan)
-
-		gotDomains := map[string]any{
-			"config_domain":   ConfigDomain(targetData.Config),
-			"workload_domain": WorkloadDomain(targetData),
+		assertCanonicalValid(t, "ClockSpan", gotSpan)
+		if asString(gotSpan["boot_id"]) != extBootID {
+			t.Fatalf("boot_id=%v, want %s", gotSpan["boot_id"], extBootID)
 		}
-		pyDomains := runPython(t, pyTotalApplicabilityScript, nil, "domains", f.TargetRun)
-		assertJSONParity(t, "ConfigDomain_WorkloadDomain", gotDomains, pyDomains)
+		startNS, okS := strictInt(gotSpan["start_ns"])
+		endNS, okE := strictInt(gotSpan["end_ns"])
+		if !okS || !okE || startNS <= 0 || endNS <= startNS {
+			t.Fatalf("unexpected clock span bounds: %v", gotSpan)
+		}
 
-		// Verify startup_args locator stripping and <bound-asset> replacement parity.
+		cfgDom := ConfigDomain(targetData.Config)
+		wkDom := WorkloadDomain(targetData)
+		assertCanonicalValid(t, "ConfigDomain", cfgDom)
+		assertCanonicalValid(t, "WorkloadDomain", wkDom)
+		if asMap(cfgDom["model"]) == nil || asMap(cfgDom["generation"]) == nil {
+			t.Fatalf("ConfigDomain missing model/generation: %v", cfgDom)
+		}
+		wk := asMap(wkDom["workload"])
+		if wk == nil || wk["config"] != nil || wk["bundle"] != nil {
+			t.Fatalf("WorkloadDomain expected stripped config/bundle, got %v", wkDom)
+		}
+		if len(toAnySliceTest(asMap(wk["protocol"])["case_ids"])) != 2 {
+			t.Fatalf("WorkloadDomain expected 2 case_ids, got %v", wk["protocol"])
+		}
+
+		// Verify startup_args locator stripping and <bound-asset> replacement.
 		cfgWithArgs := deepCopyMap(targetData.Config)
 		asMap(cfgWithArgs["model"])["local_path"] = "/opt/models/m.gguf"
 		asMap(cfgWithArgs["model"])["template_path"] = "/opt/models/chat.jinja"
@@ -79,17 +58,18 @@ func TestTotalApplicabilityParity(t *testing.T) {
 			"-m", "/opt/models/m.gguf", "--host", "127.0.0.1", "--port=8080",
 			"--chat-template-file=/opt/models/chat.jinja", "/opt/models/chat.jinja", "--ctx-size", "4096",
 		}
-		cfgJSON, err := canonicaljson.MarshalCompact(cfgWithArgs)
-		if err != nil {
-			t.Fatal(err)
+		domWithArgs := ConfigDomain(cfgWithArgs)
+		gotArgs, ok := toStringSlice(asMap(domWithArgs["engine"])["startup_args"])
+		if !ok {
+			t.Fatalf("expected string slice startup_args, got %#v", domWithArgs["engine"])
 		}
-		pyCfgDom := runPython(t, `
-import json, sys
-from inferyard.contracts.validation import json_bytes
-from inferyard.reporting.total_applicability import config_domain
-sys.stdout.buffer.write(json_bytes(config_domain(json.loads(sys.stdin.read()))))
-`, cfgJSON)
-		assertJSONParity(t, "ConfigDomain_bound_assets", ConfigDomain(cfgWithArgs), pyCfgDom)
+		wantArgs := []string{
+			"--chat-template-file=<bound-asset>", "<bound-asset>",
+			"--ctx-size", "4096",
+		}
+		if !reflect.DeepEqual(gotArgs, wantArgs) {
+			t.Fatalf("startup_args normalized=%v, want %v", gotArgs, wantArgs)
+		}
 	})
 
 	t.Run("load_total_applicability_eligible", func(t *testing.T) {
@@ -97,11 +77,13 @@ sys.stdout.buffer.write(json_bytes(config_domain(json.loads(sys.stdin.read()))))
 		if err != nil {
 			t.Fatalf("LoadTotalApplicability: %v", err)
 		}
+		assertCanonicalValid(t, "LoadTotalApplicability_eligible", got)
 		if !asBool(got["eligible"]) {
 			t.Fatalf("expected eligible=true, got reasons=%v", got["reasons"])
 		}
-		pyBytes := runPython(t, pyTotalApplicabilityScript, nil, "applicability", f.OverheadV3, f.TargetRun, "[]")
-		assertJSONParity(t, "LoadTotalApplicability_eligible", got, pyBytes)
+		if reasons := toAnySliceTest(got["reasons"]); len(reasons) != 0 {
+			t.Fatalf("expected empty reasons when eligible, got %v", reasons)
+		}
 	})
 
 	t.Run("load_total_applicability_missing_binding", func(t *testing.T) {
@@ -109,12 +91,16 @@ sys.stdout.buffer.write(json_bytes(config_domain(json.loads(sys.stdin.read()))))
 		if err != nil {
 			t.Fatalf("LoadTotalApplicability(missing): %v", err)
 		}
-		pyBytes := runPython(t, pyTotalApplicabilityScript, nil, "applicability", f.OverheadV3NoBind, f.TargetRun, "[]")
-		assertJSONParity(t, "LoadTotalApplicability_missing", got, pyBytes)
+		assertCanonicalValid(t, "LoadTotalApplicability_missing", got)
+		if asBool(got["eligible"]) {
+			t.Fatalf("expected eligible=false when binding missing, got %v", got)
+		}
+		if len(toAnySliceTest(got["reasons"])) == 0 {
+			t.Fatalf("expected non-empty reasons when binding missing, got %v", got)
+		}
 	})
 
 	t.Run("load_total_applicability_source_root_remap", func(t *testing.T) {
-		// Copy the live total-control packet to a new root and remap old->new while keeping the binding file unchanged.
 		relocatedBase := t.TempDir()
 		relocatedExt := filepath.Join(relocatedBase, filepath.Base(f.ExtLiveTotalV2))
 		copied := copyDirForMutation(t, f.ExtLiveTotalV2)
@@ -127,22 +113,22 @@ sys.stdout.buffer.write(json_bytes(config_domain(json.loads(sys.stdin.read()))))
 		if err != nil {
 			t.Fatalf("LoadTotalApplicability(remap): %v", err)
 		}
+		assertCanonicalValid(t, "LoadTotalApplicability_remapped", got)
 		if !asBool(got["eligible"]) {
 			t.Fatalf("expected remapped eligible=true, got reasons=%v", got["reasons"])
 		}
-		remapJSON := `[[` + quoteJSON(oldParent) + `,` + quoteJSON(relocatedBase) + `]]`
-		pyBytes := runPython(t, pyTotalApplicabilityScript, nil, "applicability", f.OverheadV3, f.TargetRun, remapJSON)
-		assertJSONParity(t, "LoadTotalApplicability_remapped", got, pyBytes)
 	})
 
 	t.Run("load_performance_evidence_v3_with_and_without_incremental", func(t *testing.T) {
 		for _, tc := range []struct {
-			name     string
-			overhead string
+			name         string
+			overhead     string
+			wantEligible bool
+			wantIncr     bool
 		}{
-			{"with_incremental_protocol", f.OverheadV3},
-			{"total_observer_only", f.OverheadTotal},
-			{"missing_binding_with_incremental", f.OverheadV3NoBind},
+			{"with_incremental_protocol", f.OverheadV3, true, true},
+			{"total_observer_only", f.OverheadTotal, true, false},
+			{"missing_binding_with_incremental", f.OverheadV3NoBind, false, true},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
 				got, err := LoadPerformanceEvidenceV3(
@@ -151,8 +137,18 @@ sys.stdout.buffer.write(json_bytes(config_domain(json.loads(sys.stdin.read()))))
 				if err != nil {
 					t.Fatalf("LoadPerformanceEvidenceV3(%s): %v", tc.name, err)
 				}
-				pyBytes := runPython(t, pyTotalApplicabilityScript, nil, "perf_v3", tc.overhead, f.TargetRun, "[]")
-				assertJSONParity(t, "LoadPerformanceEvidenceV3_"+tc.name, got, pyBytes)
+				assertCanonicalValid(t, "LoadPerformanceEvidenceV3_"+tc.name, got)
+				if asBool(got["eligible"]) != tc.wantEligible {
+					t.Fatalf("%s: eligible=%v, want %v (reasons=%v)", tc.name, got["eligible"], tc.wantEligible, got["reasons"])
+				}
+				incStatus := asString(asMap(got["incremental_diagnostic"])["status"])
+				wantIncrStatus := "not_supplied"
+				if tc.wantIncr {
+					wantIncrStatus = "passed"
+				}
+				if incStatus != wantIncrStatus {
+					t.Fatalf("%s: incremental_diagnostic.status=%q, want %q", tc.name, incStatus, wantIncrStatus)
+				}
 			})
 		}
 	})
@@ -167,7 +163,7 @@ sys.stdout.buffer.write(json_bytes(config_domain(json.loads(sys.stdin.read()))))
 	})
 }
 
-func quoteJSON(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
+func toAnySliceTest(v any) []any {
+	s, _ := anySlice(v)
+	return s
 }

@@ -214,17 +214,6 @@ func TestOverheadABBAv1v2v3AndParity(t *testing.T) {
 					}
 				}
 			}
-
-			// Verify Go/Python parity via `inferyard verify --path <outDir>`.
-			py := runPythonVerifyCLI(t, *res.EvidenceDir)
-			if asString(py["status"]) != "passed" || asString(py["completeness"]) != "complete" {
-				t.Fatalf("python verify(%s) failed: %#v", tc.name, py)
-			}
-			pyDetails := compactCopyMap(asMap(py["details"]))
-			delete(pyDetails, "artifact_type")
-			if !evidence.ValuesEqual(replayed, pyDetails) {
-				t.Fatalf("Go/Python ReadOverhead parity mismatch (%s):\nGO: %#v\nPY: %#v", tc.name, replayed, pyDetails)
-			}
 		})
 	}
 }

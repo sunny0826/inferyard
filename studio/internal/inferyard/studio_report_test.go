@@ -134,7 +134,7 @@ func TestStudioReportParserMatchesExportedSchema(t *testing.T) {
 
 func compileStudioSchema(t *testing.T) *jsonschema.Schema {
 	t.Helper()
-	raw, err := os.ReadFile("../../../cli/schemas/studio_report.schema.json")
+	raw, err := os.ReadFile("../../../schemas/studio_report.schema.json")
 	if os.IsNotExist(err) {
 		if os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") == "true" {
 			t.Fatalf("CI precondition missing: repository schema not available (%v)", err)

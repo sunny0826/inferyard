@@ -2,7 +2,7 @@ package analysis
 
 import "testing"
 
-func TestResourcesStabilityAndCohortsParity(t *testing.T) {
+func TestResourcesStabilityAndCohortsContracts(t *testing.T) {
 	endpoint := map[string]any{"server_pid": 4242, "process_start_ticks": 99999}
 	config := map[string]any{"endpoint": endpoint, "telemetry": map[string]any{"interval_ms": 100}}
 	requests := []map[string]any{
@@ -67,14 +67,13 @@ func TestResourcesStabilityAndCohortsParity(t *testing.T) {
 			}},
 		},
 	}
-	casesMap := map[string]any{"c1": map[string]any{"case_id": "c1", "category": "qa"}}
 
 	fixture := map[string]any{
 		"run": sampleRun("phase2.v1"), "evidence": sampleEvidence(),
 		"config": config, "requests": requests, "samples": samples,
-		"events": events, "duration": duration, "cases_map": casesMap,
+		"events": events, "duration": duration,
 	}
-	parsed, raw := roundtripStrict(t, fixture)
+	parsed, _ := roundtripStrict(t, fixture)
 	pm := parsed.(map[string]any)
 	run, ev, cfg := asMap(pm["run"]), asMapSlice(pm["evidence"]), asMap(pm["config"])
 	reqs, samps, evs := asMapSlice(pm["requests"]), asMapSlice(pm["samples"]), asMapSlice(pm["events"])
@@ -83,53 +82,48 @@ func TestResourcesStabilityAndCohortsParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BuildResourceObservations: %v", err)
 	}
+	assertCanonicalValid(t, "reduced", reduced)
+	assertCanonicalValid(t, "res_obs", resObs)
+	if v, ok := strictFiniteFloat(reduced["baseline_rss_bytes"]); !ok || v != 1500.0 {
+		t.Fatalf("expected baseline_rss_bytes=1500, got %#v", reduced["baseline_rss_bytes"])
+	}
+	if len(resObs) == 0 {
+		t.Fatal("expected non-empty resource observations")
+	}
+
+	outcome := OutcomeCohort(reqs)
+	resCohort := ResourceCohort(reqs, resObs)
+	assertCanonicalValid(t, "outcome", outcome)
+	assertCanonicalValid(t, "res_cohort", resCohort)
+	termCounts := asMap(outcome["terminal_counts"])
+	if asInt64(termCounts["completed"]) != 1 || asInt64(termCounts["failed"]) != 1 || asInt64(termCounts["cancelled"]) != 1 {
+		t.Fatalf("unexpected OutcomeCohort terminal_counts: %#v", outcome)
+	}
+
 	s01, err := LatencyDriftObservations(run, "wl-1", asMap(pm["duration"]), map[string]map[string]any{"c1": {"case_id": "c1", "category": "qa"}}, ev, false)
-	if err != nil {
-		t.Fatalf("LatencyDriftObservations: %v", err)
+	if err != nil || len(s01) == 0 {
+		t.Fatalf("LatencyDriftObservations: len=%d err=%v", len(s01), err)
 	}
+	assertCanonicalValid(t, "s01", s01)
+
 	idleSum, idleObs, err := IdleRSSObservations(run, "wl-1", []string{"c1"}, reqs, samps, evs, cfg, ev, false)
-	if err != nil {
-		t.Fatalf("IdleRSSObservations: %v", err)
+	if err != nil || len(idleObs) == 0 {
+		t.Fatalf("IdleRSSObservations: len=%d err=%v", len(idleObs), err)
 	}
+	assertCanonicalValid(t, "idle_sum", idleSum)
+
 	idleEmptySum, idleEmptyObs, err := IdleRSSObservations(run, "wl-1", []string{"c1", "c2", "c3", "c4"}, reqs, samps, evs, cfg, ev, false)
 	if err != nil {
 		t.Fatalf("IdleRSSObservations empty: %v", err)
 	}
+	assertCanonicalValid(t, "idle_empty_sum", idleEmptySum)
+	assertCanonicalValid(t, "idle_empty_obs", idleEmptyObs)
+
 	interObs, err := InterTokenObservations(run, "wl-1", reqs, ev, true)
-	if err != nil {
-		t.Fatalf("InterTokenObservations: %v", err)
+	if err != nil || len(interObs) == 0 {
+		t.Fatalf("InterTokenObservations: len=%d err=%v", len(interObs), err)
 	}
-	goOut := map[string]any{
-		"reduced": reduced, "res_obs": resObs,
-		"outcome": OutcomeCohort(reqs), "res_cohort": ResourceCohort(reqs, resObs),
-		"s01": s01, "idle_sum": idleSum, "idle_obs": idleObs,
-		"idle_empty_sum": idleEmptySum, "idle_empty_obs": idleEmptyObs, "inter_obs": interObs,
-	}
-
-	pyScript := `
-import json, sys
-from inferyard.analysis.resource_observations import build_resource_observations
-from inferyard.analysis.input_lengths import outcome_cohort, resource_cohort
-from inferyard.analysis.stability_observations import latency_drift_observations, idle_rss_observations, inter_token_observations
-from inferyard.contracts.validation import json_bytes
-
-d = json.loads(sys.stdin.read())
-reduced, res_obs = build_resource_observations(d["run"], "wl-1", d["requests"], d["samples"], d["config"], d["evidence"], complete=True)
-s01 = latency_drift_observations(d["run"], "wl-1", d["duration"], d["cases_map"], d["evidence"], complete=False)
-idle_sum, idle_obs = idle_rss_observations(d["run"], "wl-1", ["c1"], d["requests"], d["samples"], d["events"], d["config"], d["evidence"], complete=False)
-idle_e_sum, idle_e_obs = idle_rss_observations(d["run"], "wl-1", ["c1", "c2", "c3", "c4"], d["requests"], d["samples"], d["events"], d["config"], d["evidence"], complete=False)
-inter = inter_token_observations(d["run"], "wl-1", d["requests"], d["evidence"], complete=True)
-out = {
-    "reduced": reduced, "res_obs": res_obs,
-    "outcome": outcome_cohort(d["requests"]),
-    "res_cohort": resource_cohort(d["requests"], res_obs),
-    "s01": s01, "idle_sum": idle_sum, "idle_obs": idle_obs,
-    "idle_empty_sum": idle_e_sum, "idle_empty_obs": idle_e_obs,
-    "inter_obs": inter,
-}
-sys.stdout.buffer.write(json_bytes(out))
-`
-	assertParity(t, "resources_stability_cohorts", goOut, runPython(t, pyScript, raw))
+	assertCanonicalValid(t, "inter_obs", interObs)
 
 	oddRed, oddObs, err := BuildResourceObservations(
 		sampleRun("phase2.v1"), "wl-1",

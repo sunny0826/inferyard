@@ -53,8 +53,7 @@ type Credentials struct {
 	CAPEM     []byte
 }
 
-// DefaultStateDir returns INFERYARD_NODE_STATE_DIR if set, otherwise ~/.inferyard/node,
-// matching cli/src/inferyard/node/credentials.py.
+// DefaultStateDir returns INFERYARD_NODE_STATE_DIR if set, otherwise ~/.inferyard/node.
 func DefaultStateDir() (string, error) {
 	if configured := strings.TrimSpace(os.Getenv(StateDirEnvVar)); configured != "" {
 		return expandUserPath(configured)
@@ -200,7 +199,7 @@ func validateHostPort(addr string) error {
 
 // BuildClientTLSConfig builds a TLS 1.3 client config that presents the node's
 // client certificate and strictly verifies the Hub's certificate chain against
-// caPEM without hostname matching (matching cli/src/inferyard/node/tls.py).
+// caPEM without hostname matching.
 func BuildClientTLSConfig(caPEM, clientCertPEM, clientKeyPEM []byte) (*tls.Config, error) {
 	roots := x509.NewCertPool()
 	if !roots.AppendCertsFromPEM(caPEM) {

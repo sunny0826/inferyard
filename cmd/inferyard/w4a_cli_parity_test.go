@@ -6,7 +6,7 @@ import (
 	"testing"
 )
 
-func TestW4aFlagsAndHelpParity(t *testing.T) {
+func TestW4aFlagsAndHelp(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	env := w2bEnvWithOverrides(map[string]string{"INFERYARD_NO_DAEMON": "1"})
@@ -66,9 +66,8 @@ func TestW4aFlagsAndHelpParity(t *testing.T) {
 	}
 	for _, args := range badCases {
 		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-		pyCode, _, pyErr := runW2bPythonCLI(t, root, env, args...)
-		if goCode != 2 || pyCode != 2 {
-			t.Errorf("%v codes: go=%d (%s) py=%d (%s), want 2", args, goCode, goErr, pyCode, pyErr)
+		if goCode != 2 {
+			t.Errorf("%v exit=%d (%s), want 2", args, goCode, goErr)
 			continue
 		}
 		var doc struct {
@@ -94,7 +93,10 @@ func TestW4aFlagsAndHelpParity(t *testing.T) {
 		{"resume", "--from-run", "r", "--endpoint-url", "http://127.0.0.1:8080", "--server-pid", "0"},
 	}
 	for _, args := range contractCases {
-		assertW3aParityMatch(t, root, goBin, env, args, 2, true)
+		canon, _ := assertGoCLIExpect(t, root, goBin, env, args, 2, true)
+		if !strings.Contains(canon, `"status":"blocked"`) {
+			t.Errorf("%v expected blocked: %s", args, canon)
+		}
 	}
 
 	helpCases := [][]string{
@@ -105,12 +107,11 @@ func TestW4aFlagsAndHelpParity(t *testing.T) {
 	}
 	for _, args := range helpCases {
 		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-		pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, args...)
-		if goCode != 0 || pyCode != 0 {
-			t.Errorf("%v help codes: go=%d (%s) py=%d (%s), want 0", args, goCode, goErr, pyCode, pyErr)
+		if goCode != 0 {
+			t.Errorf("%v help exit=%d (%s), want 0", args, goCode, goErr)
 		}
-		if strings.TrimSpace(string(goOut)) == "" || strings.TrimSpace(string(pyOut)) == "" {
-			t.Errorf("%v expected non-empty help stdout: go=%q py=%q", args, goOut, pyOut)
+		if strings.TrimSpace(string(goOut)) == "" {
+			t.Errorf("%v expected non-empty help stdout", args)
 		}
 	}
 }

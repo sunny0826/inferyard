@@ -1,12 +1,7 @@
 package catalogue
 
 import (
-	"bytes"
 	"errors"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"runtime"
 	"strings"
 	"testing"
 
@@ -14,90 +9,38 @@ import (
 	"inferyard/internal/scoring"
 )
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot resolve caller path")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
-}
-
-func runPythonCatalogue(t *testing.T, kind string) map[string]any {
-	t.Helper()
-	root := repoRoot(t)
-	cliDir := filepath.Join(root, "cli")
-	var cmd *exec.Cmd
-	if venvBin := findVenvPython(cliDir); venvBin != "" {
-		cmd = exec.Command(venvBin, "-B", "-m", "inferyard", "catalogue", "--kind", kind)
-	} else {
-		cmd = exec.Command("uv", "run", "--directory", cliDir, "--frozen", "inferyard", "catalogue", "--kind", kind)
-	}
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python catalogue --kind %s failed: %v\nstdout:\n%s\nstderr:\n%s", kind, err, stdout.String(), stderr.String())
-	}
-	parsed, err := canonicaljson.ParseStrict(stdout.Bytes())
-	if err != nil {
-		t.Fatalf("parse python output: %v", err)
-	}
-	envelope := parsed.(map[string]any)
-	return envelope["details"].(map[string]any)
-}
-
-func findVenvPython(cliDir string) string {
-	for _, cand := range []string{
-		filepath.Join(cliDir, ".venv", "bin", "python"),
-		filepath.Join(cliDir, ".venv", "Scripts", "python.exe"),
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			return cand
-		}
-	}
-	return ""
-}
-
-func assertCanonicalEqual(t *testing.T, label string, got, want any) {
-	t.Helper()
-	gotBytes, err := canonicaljson.MarshalCompact(got)
-	if err != nil {
-		t.Fatalf("%s: marshal got: %v", label, err)
-	}
-	wantBytes, err := canonicaljson.MarshalCompact(want)
-	if err != nil {
-		t.Fatalf("%s: marshal want: %v", label, err)
-	}
-	if !bytes.Equal(gotBytes, wantBytes) {
-		t.Fatalf("%s mismatch vs Python:\ngot:  %s\nwant: %s", label, string(gotBytes), string(wantBytes))
-	}
-}
-
-func TestParityCatalogueMethods(t *testing.T) {
-	got, err := Methods()
+func TestCatalogueMethodsMetricsAndComponents(t *testing.T) {
+	methods, err := Methods()
 	if err != nil {
 		t.Fatalf("Methods() failed: %v", err)
 	}
-	want := runPythonCatalogue(t, "methods")
-	assertCanonicalEqual(t, "catalogue methods", got, want)
-}
+	items, ok := methods["items"].([]any)
+	if !ok || len(items) == 0 {
+		t.Fatalf("Methods() missing non-empty items: %#v", methods)
+	}
+	if _, err := canonicaljson.MarshalCompact(methods); err != nil {
+		t.Fatalf("Methods() canonical marshal failed: %v", err)
+	}
 
-func TestParityCatalogueMetrics(t *testing.T) {
-	got, err := Metrics()
+	metrics, err := Metrics()
 	if err != nil {
 		t.Fatalf("Metrics() failed: %v", err)
 	}
-	want := runPythonCatalogue(t, "metrics")
-	assertCanonicalEqual(t, "catalogue metrics", got, want)
-}
+	metricItems, ok := metrics["items"].([]any)
+	if !ok || len(metricItems) == 0 {
+		t.Fatalf("Metrics() missing non-empty items: %#v", metrics)
+	}
+	if _, err := canonicaljson.MarshalCompact(metrics); err != nil {
+		t.Fatalf("Metrics() canonical marshal failed: %v", err)
+	}
 
-func TestParityCatalogueComponents(t *testing.T) {
-	got := Components()
-	want := runPythonCatalogue(t, "components")
-	assertCanonicalEqual(t, "catalogue components", got, want)
+	components := Components()
+	if len(components) == 0 {
+		t.Fatal("Components() returned empty map")
+	}
+	if _, err := canonicaljson.MarshalCompact(components); err != nil {
+		t.Fatalf("Components() canonical marshal failed: %v", err)
+	}
 }
 
 func TestByKindAndValidationNegatives(t *testing.T) {

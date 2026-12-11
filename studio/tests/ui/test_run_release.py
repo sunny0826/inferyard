@@ -136,12 +136,22 @@ class TestReleaseRunner(unittest.TestCase):
             command = launch.call_args.args[0]
             self.assertEqual(command[:2], ["xcodebuild", "build-for-testing"])
 
+    def test_legacy_cli_flag_is_rejected(self) -> None:
+        with (
+            patch.object(sys, "argv", ["run_release.py", "--cli", "/tmp/inferyard"]),
+            contextlib.redirect_stderr(io.StringIO()),
+            self.assertRaises(SystemExit) as ctx,
+        ):
+            run_release.main()
+        self.assertEqual(ctx.exception.code, 2)
+
 
 _TEST_METHODS = (
     TestReleaseRunner.test_release_runner_isolates_home_and_binds_e2e_report,
     TestReleaseRunner.test_missing_pass_receipt_is_rejected,
     TestReleaseRunner.test_release_runner_supports_test_without_building,
     TestReleaseRunner.test_release_runner_supports_build_only,
+    TestReleaseRunner.test_legacy_cli_flag_is_rejected,
 )
 
 

@@ -85,23 +85,17 @@ func TestFreezeExtensionAllProtocolsAndParity(t *testing.T) {
 			if res.ExitCode != 0 || res.Status != "frozen" || res.Command != "extension freeze" {
 				t.Fatalf("FreezeExtension(%s) failed: %+v", name, res)
 			}
-			pyOut := filepath.Join(t.TempDir(), "py-plan")
-			pyCode, pyPayload := runPyExtCLI(t, "extension", "freeze", "--spec", specPath, "--config", fx.ConfigPath, "--out", pyOut)
-			if pyCode != 0 {
-				t.Fatalf("python freeze(%s) failed: code=%d payload=%v", name, pyCode, pyPayload)
-			}
-			pyPlanBytes, err := os.ReadFile(filepath.Join(pyOut, "plan.json"))
-			if err != nil {
-				t.Fatal(err)
-			}
 			goPlanBytes, err := os.ReadFile(filepath.Join(goOut, "plan.json"))
 			if err != nil {
 				t.Fatal(err)
 			}
-			if string(goPlanBytes) != string(pyPlanBytes) {
-				t.Fatalf("plan.json mismatch for %s:\nGO: %s\nPY: %s", name, string(goPlanBytes), string(pyPlanBytes))
+			detailsBytes, err := canonicaljson.MarshalCompact(res.Details)
+			if err != nil {
+				t.Fatal(err)
 			}
-			assertJSONParity(t, name+" details", res.Details, pyPlanBytes)
+			if string(detailsBytes) != string(goPlanBytes) {
+				t.Fatalf("plan.json mismatch vs details for %s:\nDETAILS: %s\nFILE:    %s", name, string(detailsBytes), string(goPlanBytes))
+			}
 		})
 	}
 }

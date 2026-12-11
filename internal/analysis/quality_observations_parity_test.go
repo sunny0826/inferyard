@@ -2,7 +2,7 @@ package analysis
 
 import "testing"
 
-func TestQualityAndCoreObservationsParity(t *testing.T) {
+func TestQualityAndCoreObservationsContracts(t *testing.T) {
 	cases := []map[string]any{
 		{"case_id": "inst-1", "category": "instruction", "rules": map[string]any{
 			"literal_contains": []any{"alpha"}, "literal_forbidden": []any{"beta"},
@@ -139,7 +139,7 @@ func TestQualityAndCoreObservationsParity(t *testing.T) {
 		"evidence": sampleEvidence(), "cases": cases, "requests": requests,
 		"cases_inc": casesInc, "requests_inc": reqsInc,
 	}
-	parsed, raw := roundtripStrict(t, fixture)
+	parsed, _ := roundtripStrict(t, fixture)
 	pm := parsed.(map[string]any)
 	run, runDiff := asMap(pm["run"]), asMap(pm["run_ver_diff"])
 	ev := asMapSlice(pm["evidence"])
@@ -150,36 +150,45 @@ func TestQualityAndCoreObservationsParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("SummarizeQuality full: %v", err)
 	}
+	assertCanonicalValid(t, "q_full", qFull)
+	byCat := asMap(qFull["Q01"])
+	for _, cat := range []string{"instruction", "extraction", "structured", "qa", "math", "classification"} {
+		if _, ok := byCat[cat]; !ok {
+			t.Fatalf("missing category %q in SummarizeQuality Q01: %#v", cat, byCat)
+		}
+	}
+	if q06 := asMap(qFull["Q06"]); asInt64(q06["numerator"]) != 1 || asInt64(q06["denominator"]) != 2 {
+		t.Fatalf("unexpected qFull Q06: %#v", q06)
+	}
+	if q07 := asMap(qFull["Q07"]); asInt64(q07["numerator"]) != 1 || asInt64(q07["denominator"]) != 1 {
+		t.Fatalf("unexpected qFull Q07: %#v", q07)
+	}
+
 	qInc, err := SummarizeQuality(cInc, rInc, false)
 	if err != nil {
 		t.Fatalf("SummarizeQuality inc: %v", err)
 	}
+	assertCanonicalValid(t, "q_inc", qInc)
+	if incInst := asMap(asMap(qInc["Q01"])["instruction"]); asInt64(incInst["unscorable"]) != 1 || asInt64(incInst["passed"]) != 0 {
+		t.Fatalf("unexpected qInc instruction: %#v", incInst)
+	}
+
 	obsFull, err := BuildObservations(run, "wl-1", cSlice, rSlice, ev, true, false)
 	if err != nil {
 		t.Fatalf("BuildObservations full: %v", err)
+	}
+	assertCanonicalValid(t, "obs_full", obsFull)
+	if len(obsFull) == 0 {
+		t.Fatal("expected non-empty BuildObservations full")
 	}
 	obsRep, err := BuildObservations(runDiff, "wl-1", cSlice, rSlice, ev, false, true)
 	if err != nil {
 		t.Fatalf("BuildObservations repeated: %v", err)
 	}
-	goOut := map[string]any{"q_full": qFull, "q_inc": qInc, "obs_full": obsFull, "obs_rep": obsRep}
-
-	pyScript := `
-import json, sys
-from inferyard.analysis.quality import summarize_quality
-from inferyard.analysis.observations import build_observations
-from inferyard.contracts.validation import json_bytes
-
-d = json.loads(sys.stdin.read())
-out = {
-    "q_full": summarize_quality(d["cases"], d["requests"], complete=True),
-    "q_inc": summarize_quality(d["cases_inc"], d["requests_inc"], complete=False),
-    "obs_full": build_observations(d["run"], "wl-1", d["cases"], d["requests"], d["evidence"], complete=True, repeated=False),
-    "obs_rep": build_observations(d["run_ver_diff"], "wl-1", d["cases"], d["requests"], d["evidence"], complete=False, repeated=True),
-}
-sys.stdout.buffer.write(json_bytes(out))
-`
-	assertParity(t, "quality_and_observations", goOut, runPython(t, pyScript, raw))
+	assertCanonicalValid(t, "obs_rep", obsRep)
+	if len(obsRep) == 0 {
+		t.Fatal("expected non-empty BuildObservations repeated")
+	}
 
 	badScoreReq := []map[string]any{{
 		"case_id": "qa-1", "category": "qa", "execution_state": "completed",

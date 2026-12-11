@@ -6,7 +6,6 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
-	"strings"
 	"testing"
 
 	"inferyard/internal/bundles"
@@ -102,47 +101,30 @@ func w4bWriteCompareConfig(t *testing.T, dir, family, modelDir, tplPath, tplSHA,
 	return p
 }
 
-func normalizeComparePlanDoc(t *testing.T, raw []byte, outDir string) string {
+func validateComparePlanDoc(t *testing.T, label string, raw []byte) {
 	t.Helper()
 	val, err := canonicaljson.ParseStrict(raw)
 	if err != nil {
-		t.Fatalf("invalid JSON: %v\nraw=%s", err, raw)
+		t.Fatalf("%s invalid JSON: %v\nraw=%s", label, err, raw)
 	}
 	rootMap, ok := val.(map[string]any)
 	if !ok {
-		t.Fatalf("expected JSON object: %s", raw)
+		t.Fatalf("%s expected JSON object: %s", label, raw)
 	}
-	normPlanObj := func(plan map[string]any) {
-		sha, _ := plan["plan_sha256"].(string)
-		if len(sha) != 64 {
-			t.Fatalf("expected 64-char plan_sha256, got %q", sha)
-		}
-		plan["plan_sha256"] = "<PLAN_SHA>"
-		if rbs, ok := plan["runtime_bindings"].([]any); ok {
-			for _, item := range rbs {
-				if rb, ok := item.(map[string]any); ok {
-					rb["source_directory"] = "<TMP_SRC>"
-				}
-			}
-		}
-	}
+	planObj := rootMap
 	if det, ok := rootMap["details"].(map[string]any); ok {
-		normPlanObj(det)
-	} else if _, hasExp := rootMap["experiment"]; hasExp {
-		normPlanObj(rootMap)
+		planObj = det
 	}
-	b, err := canonicaljson.MarshalCompact(rootMap)
-	if err != nil {
-		t.Fatal(err)
+	sha, _ := planObj["plan_sha256"].(string)
+	if len(sha) != 64 {
+		t.Fatalf("%s expected 64-char plan_sha256, got %q", label, sha)
 	}
-	out := string(b)
-	if outDir != "" {
-		out = strings.ReplaceAll(out, outDir, "<OUT>")
+	if want, err := config.PlanHash(planObj); err != nil || want != sha {
+		t.Fatalf("%s plan_sha256 mismatch: got=%q want=%q err=%v", label, sha, want, err)
 	}
-	return out
 }
 
-func TestW4bComparePlanParity(t *testing.T) {
+func TestW4bComparePlan(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	env := w2bEnvWithOverrides(map[string]string{"INFERYARD_NO_DAEMON": "1"})
@@ -188,13 +170,10 @@ func TestW4bComparePlanParity(t *testing.T) {
 		"--dry-run",
 	}
 	goDryCode, goDryOut, goDryErr := runCLI(t, root, env, goBin, dryArgs...)
-	pyDryCode, pyDryOut, pyDryErr := runW2bPythonCLI(t, root, env, dryArgs...)
-	if goDryCode != 0 || pyDryCode != 0 {
-		t.Fatalf("compare-plan --dry-run failed: go=%d (%s) py=%d (%s)", goDryCode, goDryErr, pyDryCode, pyDryErr)
+	if goDryCode != 0 {
+		t.Fatalf("compare-plan --dry-run failed: code=%d (%s) out=%s", goDryCode, goDryErr, goDryOut)
 	}
-	if normalizeComparePlanDoc(t, goDryOut, "") != normalizeComparePlanDoc(t, pyDryOut, "") {
-		t.Fatalf("compare-plan --dry-run mismatch:\nGO: %s\nPY: %s", goDryOut, pyDryOut)
-	}
+	validateComparePlanDoc(t, "compare-plan --dry-run", goDryOut)
 
 	linkTarget := filepath.Join(tmp, "deep", "nest")
 	if err := os.MkdirAll(linkTarget, 0o755); err != nil {
@@ -207,36 +186,25 @@ func TestW4bComparePlanParity(t *testing.T) {
 		}
 	}
 	goOut := filepath.Join(tmp, "deep", "go-plan ")
-	pyOut := filepath.Join(tmp, "deep", "py-plan ")
-	goOutArg, pyOutArg := goOut, pyOut
+	goOutArg := goOut
 	if runtime.GOOS != "windows" {
 		goOutArg = symLink + "/../go-plan "
-		pyOutArg = symLink + "/../py-plan "
 	}
 	goCode, goStdout, goStderr := runCLI(t, root, env, goBin,
 		"compare-plan", "--left-config", leftCfg, "--right-config", rightCfg, "--bundle", bndPath, "--out", goOutArg)
-	pyCode, pyStdout, pyStderr := runW2bPythonCLI(t, root, env,
-		"compare-plan", "--left-config", leftCfg, "--right-config", rightCfg, "--bundle", bndPath, "--out", pyOutArg)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("compare-plan --out failed: go=%d (%s) py=%d (%s)", goCode, goStderr, pyCode, pyStderr)
+	if goCode != 0 {
+		t.Fatalf("compare-plan --out failed: code=%d (%s) out=%s", goCode, goStderr, goStdout)
 	}
-	if normalizeComparePlanDoc(t, goStdout, goOut) != normalizeComparePlanDoc(t, pyStdout, pyOut) {
-		t.Fatalf("compare-plan --out envelope mismatch:\nGO: %s\nPY: %s", goStdout, pyStdout)
-	}
+	validateComparePlanDoc(t, "compare-plan --out", goStdout)
 	goPlanRaw, err := os.ReadFile(filepath.Join(goOut, "plan.json"))
 	if err != nil {
-		t.Fatalf("read go plan.json in %q: %v", goOut, err)
+		t.Fatalf("read plan.json in %q: %v", goOut, err)
 	}
-	pyPlanRaw, err := os.ReadFile(filepath.Join(pyOut, "plan.json"))
-	if err != nil {
-		t.Fatalf("read py plan.json in %q: %v", pyOut, err)
-	}
-	if normalizeComparePlanDoc(t, goPlanRaw, "") != normalizeComparePlanDoc(t, pyPlanRaw, "") {
-		t.Fatalf("frozen plan.json mismatch:\nGO: %s\nPY: %s", goPlanRaw, pyPlanRaw)
-	}
-	assertW4aVerifyBoth(t, root, goBin, env, goOut, "validated")
+	validateComparePlanDoc(t, "disk plan.json", goPlanRaw)
+	assertW4aVerify(t, root, goBin, env, goOut, "validated")
 
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	// Existing output directory must be rejected with exit 2.
+	assertGoCLIExpect(t, root, goBin, env, []string{
 		"compare-plan", "--left-config", leftCfg, "--right-config", rightCfg, "--bundle", bndPath, "--out", goOut,
 	}, 2, true)
 }

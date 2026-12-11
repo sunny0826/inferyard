@@ -24,21 +24,6 @@ description = "Export Studio Go design tokens to CSS and HTML prototype showcase
 dir = "studio"
 run = "go run ./cmd/design-tokens"
 
-[tasks."cli:sync"]
-description = "Sync locked CLI dependencies into cli/.venv"
-dir = "cli"
-run = "uv sync --frozen"
-
-[tasks.test]
-description = "Run full CLI test suite in parallel"
-dir = "cli"
-run = "uv run --frozen pytest -n auto -q"
-
-[tasks."test:unit"]
-description = "Run fast CLI unit tests"
-dir = "cli"
-run = "uv run --frozen pytest tests/unit -q"
-
 [tasks."test:studio"]
 description = "Run Studio Go unit tests across all packages"
 dir = "studio"
@@ -53,39 +38,34 @@ run = "python scripts/run_go_test_parallel.py --package ./internal/pages --also-
 description = "Run Studio Go race-detector unit tests across core, design, pages, and backend packages"
 dir = "studio"
 env = { CGO_ENABLED = "1" }
-run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/design --also-test ./internal/mcp --also-test ./internal/remote --also-test ../internal/evidence --also-test ./internal/inferyard --also-test ./internal/desktop --also-test ./internal/l10n"
+run = "python scripts/run_go_test_parallel.py --package ./internal/pages --race --also-test . --also-test ./internal/core/... --also-test ./internal/design --also-test ./internal/mcp --also-test ./internal/remote ../internal/evidence --also-test ./internal/inferyard --also-test ./internal/desktop --also-test ./internal/l10n"
 
 [tasks."test:studio:e2e"]
-description = "Run Studio Go e2e tests (ensures CLI environment is synced first)"
-depends = ["cli:sync"]
+description = "Run Studio Go e2e tests"
 dir = "studio"
 run = "go test ./tests/e2e/ -count=1"
 
 [tasks."test:studio:e2e:polystrata"]
 description = "Run real-machine Studio PolyStrata e2e lifecycle using existing local assets"
-depends = ["cli:sync"]
 dir = "studio"
 env = { INFERYARD_POLYSTRATA_E2E = "1" }
 run = "go test -v -timeout 45m ./tests/e2e/ -run TestPolystrataRealLifecycle -count=1"
 
 [tasks."test:studio:e2e:bonsai"]
 description = "Run real-machine Studio Bonsai 2.5 27B e2e lifecycle using existing local assets"
-depends = ["cli:sync"]
 dir = "studio"
 env = { INFERYARD_BONSAI_E2E = "1" }
 run = "go test -v -timeout 25m ./tests/e2e/ -run TestBonsaiRealLifecycle -count=1"
 
 [tasks."test:studio:e2e:lan"]
 description = "Run real-machine cross-host LAN zero-IP broadcast & Hyper-V interface E2E"
-depends = ["cli:sync"]
 dir = "studio"
 env = { INFERYARD_LAN_E2E = "1" }
 run = 'go test -v -timeout 10m ./tests/e2e/ -run "TestRemoteNodeHostInterfacesAndHyperVFilter|TestRemoteNodeLANRealBroadcast" -count=1'
 
 [tasks.lint]
-description = "Run CLI and repo-wide Python static/type lint"
-dir = "cli"
-run = "uv run --frozen ruff check src tests scripts hatch_build.py ../tools ../studio/scripts ../studio/tests/ui ../studio/tests/e2e && uv run --frozen ty check"
+description = "Run repository Python tooling static lint (Ruff)"
+run = "uvx ruff==0.17.3 check --target-version py315 --line-length 100 --select E9,F403,F63,F7,F811,F82,B006,B012,B023,PLE scripts tools studio/scripts studio/tests/ui"
 
 [tasks."lint:studio"]
 description = "Run fast Studio Go vet and i18n/release boundary gates"
@@ -101,22 +81,18 @@ description = "Run Pluvy architecture, test integrity, and incremental productio
 run = [
   "uvx --python 3.13 --from pluvy==0.0.5 pluvy --all",
   "uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/production-incremental.json --base origin/main",
-  "uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python-types.json --base origin/main",
 ]
 
 [tasks."check:benchmarks"]
 description = "Verify root benchmarks/ catalog and all bundle schemas/semantics"
-dir = "cli"
-run = "uv run --frozen inferyard bundles verify"
+run = "go run ./cmd/inferyard bundles verify"
 
 [tasks."check:models"]
 description = "Verify root models/ catalog schema, pinned revisions, and evidence refs"
-dir = "cli"
-run = "uv run --frozen inferyard catalog verify"
+run = "go run ./cmd/inferyard catalog verify"
 
 [tasks."test:go-core"]
-description = "Run root Go core vet, schema export check, boundary, and cross-language golden parity tests"
-depends = ["cli:sync"]
+description = "Run root Go core vet, schema export check, boundary, and unit tests"
 run = [
   "go vet ./internal/... ./cmd/...",
   "go run ./cmd/export-schemas --check",
@@ -124,13 +100,14 @@ run = [
 ]
 
 [tasks."check:fast"]
-description = "Run PR-equivalent fast compile, lint, copy/terminology, architecture, schema, benchmark, Go core parity, and file-length checks"
+description = "Run PR-equivalent fast compile, lint, copy/terminology, architecture, schema, benchmark, Go core, and file-length checks"
 depends = ["lint", "lint:copy", "lint:arch", "schemas", "check:benchmarks", "check:models", "lint:studio", "test:go-core"]
 run = "python tools/check_file_length.py --base origin/main"
 
 [tasks."test:tools"]
-description = "Run repository tooling, Studio packaging/UI runner, terminology, and INV-* regression manifest self-tests"
+description = "Run repository tooling, install scripts, Studio packaging/UI runner, terminology, and INV-* regression manifest self-tests"
 run = [
+  "python -m unittest discover -s scripts -p 'test_*.py'",
   "python -m unittest discover -s tools",
   "python -m unittest discover -s studio/scripts -p 'test_*.py'",
   "python -m unittest discover -s studio/tests/ui -p 'test_*.py'",
@@ -141,10 +118,9 @@ description = "Run L0 fast regression gate (PR checks + tooling and INV-* manife
 depends = ["check:fast", "test:tools"]
 
 [tasks."regress:local"]
-description = "Run L1 local cross-stack regression (L0 gate, CLI pytest, Studio unit+headless UI, Studio real-CLI E2E)"
+description = "Run L1 local cross-stack regression (L0 gate, Studio unit+headless UI, Studio real-CLI E2E)"
 depends = ["regress:fast"]
 run = [
-  "mise run test",
   "mise run test:studio:all",
   "mise run test:studio:e2e",
 ]
@@ -154,36 +130,31 @@ description = "Run opt-in L2 real-hardware regression suites (pass --list, --dry
 run = "python tools/regress_hardware.py"
 
 [tasks.schemas]
-dir = "cli"
-run = "uv run --frozen python scripts/export_schemas.py --check"
+description = "Validate root schemas/*.schema.json file set, JSON format, Draft 2020-12 compilation, and embedded parity"
+run = "go run ./cmd/export-schemas --check"
 
 [tasks."test:studio-ui:polystrata"]
 description = "Run local-only real macOS window UI e2e with local PolyStrata assets (not run in CI)"
-depends = ["cli:sync"]
 dir = "studio"
 run = "python tests/ui/run_polystrata.py"
 
 [tasks."test:studio-ui:bonsai"]
 description = "Run local-only real macOS window UI e2e with local Bonsai 2.5 27B assets (not run in CI)"
-depends = ["cli:sync"]
 dir = "studio"
 run = "python tests/ui/run_bonsai.py"
 
 [tasks."test:studio-ui:engines"]
 description = "Run real macOS window UI e2e verifying one-click upgrade and execution across all local engines"
-depends = ["cli:sync"]
 dir = "studio"
 run = "python tests/ui/run_engines.py"
 
 [tasks."test:studio-ui:engines:ci"]
 description = "Run lightweight 3-engine (llama-cpp, mlx-lm, vllm) real macOS window UI e2e with SmolLM2-135M"
-depends = ["cli:sync"]
 dir = "studio"
 run = "python tests/ui/run_engines.py --lightweight"
 
 [tasks."test:studio-ui:pairing-expiry"]
 description = "Run local-only real macOS window UI e2e observing 5-minute idle pairing expiry (not run in CI)"
-depends = ["cli:sync"]
 dir = "studio"
 run = "python tests/ui/run_pairing_expiry.py"
 

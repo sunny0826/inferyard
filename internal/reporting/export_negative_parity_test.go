@@ -1,7 +1,6 @@
 package reporting
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"strings"
@@ -11,47 +10,23 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestParityExportAndCSVFormulaEscaping(t *testing.T) {
+func TestExportAndCSVFormulaEscaping(t *testing.T) {
 	fx := generateParityFixtures(t)
 	tmp := t.TempDir()
 
 	// 1. Export from sealed v2 run.
 	goExpDir := filepath.Join(tmp, "go-export-run")
-	pyExpDir := filepath.Join(tmp, "py-export-run")
 	goManifest, err := WriteExport(fx.V2Sealed, "", goExpDir, fx.ToolVersion)
 	if err != nil {
 		t.Fatalf("WriteExport(run): %v", err)
 	}
-	runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.reporting.export import write_export
-write_export(Path(sys.argv[1]), run=Path(sys.argv[2]))
-`, nil, pyExpDir, fx.V2Sealed)
-
-	for _, fname := range []string{"analysis.json", "metrics.csv", "metrics.md", "export.json"} {
-		goBytes, err := os.ReadFile(filepath.Join(goExpDir, fname))
-		if err != nil {
-			t.Fatalf("read go export %s: %v", fname, err)
-		}
-		pyBytes, err := os.ReadFile(filepath.Join(pyExpDir, fname))
-		if err != nil {
-			t.Fatalf("read py export %s: %v", fname, err)
-		}
-		assertBytesParity(t, "WriteExport/run/"+fname, goBytes, pyBytes)
+	if err := RequireOnlyFiles(goExpDir, []string{"analysis.json", "metrics.csv", "metrics.md", "export.json"}); err != nil {
+		t.Fatalf("RequireOnlyFiles(export): %v", err)
 	}
 	goVer, err := VerifyExport(goExpDir, "", nil)
 	if err != nil {
 		t.Fatalf("VerifyExport(run): %v", err)
 	}
-	pyVer := runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.reporting.export import verify_export
-from inferyard.contracts.validation import json_bytes
-sys.stdout.buffer.write(json_bytes(verify_export(Path(sys.argv[1]))))
-`, nil, goExpDir)
-	assertJSONParity(t, "VerifyExport/run", goVer, pyVer)
 	if goManifest["analysis_id"] != goVer["analysis_id"] {
 		t.Fatalf("export analysis_id mismatch")
 	}
@@ -66,20 +41,11 @@ sys.stdout.buffer.write(json_bytes(verify_export(Path(sys.argv[1]))))
 	}
 	analysisPath := filepath.Join(rescoreDir, "analysis.json")
 	goExpA := filepath.Join(tmp, "go-export-analysis")
-	pyExpA := filepath.Join(tmp, "py-export-analysis")
 	if _, err := WriteExport("", analysisPath, goExpA, fx.ToolVersion); err != nil {
 		t.Fatalf("WriteExport(analysis): %v", err)
 	}
-	runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.reporting.export import write_export
-write_export(Path(sys.argv[1]), analysis_path=Path(sys.argv[2]))
-`, nil, pyExpA, analysisPath)
-	for _, fname := range []string{"analysis.json", "metrics.csv", "metrics.md", "export.json"} {
-		goBytes, _ := os.ReadFile(filepath.Join(goExpA, fname))
-		pyBytes, _ := os.ReadFile(filepath.Join(pyExpA, fname))
-		assertBytesParity(t, "WriteExport/analysis/"+fname, goBytes, pyBytes)
+	if err := RequireOnlyFiles(goExpA, []string{"analysis.json", "metrics.csv", "metrics.md", "export.json"}); err != nil {
+		t.Fatalf("RequireOnlyFiles(export-analysis): %v", err)
 	}
 	if _, err := VerifyExport(goExpA, "", nil); err != nil {
 		t.Fatalf("VerifyExport(analysis): %v", err)
@@ -88,7 +54,7 @@ write_export(Path(sys.argv[1]), analysis_path=Path(sys.argv[2]))
 		t.Fatalf("VerifyExport(analysis) with dir override: %v", err)
 	}
 
-	// 3. Exhaustive CSV formula-escaping and Markdown escaping parity.
+	// 3. Exhaustive CSV formula-escaping and Markdown escaping checks.
 	syntheticAnalysis := map[string]any{
 		"analysis_id": "test_id![1]|*`()",
 		"metrics": []map[string]any{
@@ -115,25 +81,20 @@ write_export(Path(sys.argv[1]), analysis_path=Path(sys.argv[2]))
 	if err != nil {
 		t.Fatalf("FormattedFiles(formula): %v", err)
 	}
-	rawIn, _ := canonicaljson.MarshalCompact(syntheticAnalysis)
-	pyOut := runPython(t, `
-import json, sys
-from inferyard.reporting.export import formatted_files
-files = formatted_files(json.loads(sys.stdin.read()))
-sys.stdout.write(json.dumps({k: v.decode("utf-8") for k, v in files.items()}))
-`, rawIn)
-	var pyFiles map[string]string
-	if err := json.Unmarshal(pyOut, &pyFiles); err != nil {
-		t.Fatal(err)
-	}
 	for _, name := range []string{"analysis.json", "metrics.csv", "metrics.md"} {
-		assertBytesParity(t, "FormattedFiles/formula/"+name, goFiles[name], []byte(pyFiles[name]))
+		if len(goFiles[name]) == 0 {
+			t.Fatalf("FormattedFiles missing %s", name)
+		}
 	}
 	csvText := string(goFiles["metrics.csv"])
 	for _, want := range []string{"'=SUM(A1:A2)", "'  +cmd", "'-1+1", "'@evil", "'\tleading_tab", "-42.5"} {
 		if !strings.Contains(csvText, want) {
 			t.Fatalf("metrics.csv missing expected escaped cell %q:\n%s", want, csvText)
 		}
+	}
+	mdText := string(goFiles["metrics.md"])
+	if strings.Contains(mdText, "<tag>") {
+		t.Fatalf("metrics.md failed to escape HTML tag:\n%s", mdText)
 	}
 }
 

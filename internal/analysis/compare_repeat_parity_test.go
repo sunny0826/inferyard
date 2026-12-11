@@ -1,38 +1,14 @@
 package analysis
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-func runPyCompareTrials(t *testing.T, left, right *TrialData, opts CompareTrialsOptions) []byte {
-	t.Helper()
-	def := "phase2.v4"
-	if opts.LegacyV5 {
-		def = "phase2.v3"
-	}
-	payload := map[string]any{
-		"left": left.ComparisonMap(), "right": right.ComparisonMap(),
-		"mode": opts.Mode, "performance_evidence": opts.PerformanceEvidence, "definition": def,
-	}
-	if opts.Mode == "" {
-		payload["mode"] = nil
-	}
-	_, stdin := roundtripStrict(t, payload)
-	script := `
-import json, sys
-from inferyard.analysis.comparison import compare_trials
-from inferyard.contracts.validation import json_bytes
-p = json.loads(sys.stdin.read())
-res = compare_trials(p["left"], p["right"], mode=p["mode"], performance_evidence=p["performance_evidence"], definition=p["definition"])
-sys.stdout.buffer.write(json_bytes(res))
-`
-	return runPython(t, script, stdin)
-}
-
-func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
+func TestCompareTrialsModesAndEdgeCases(t *testing.T) {
 	t.Run("model_mode_with_perf_and_contextual_eligible", func(t *testing.T) {
 		left, right := makeCompareTrial(0, "model", nil), makeCompareTrial(1, "model", nil)
 		right.Config["model"].(map[string]any)["repo"] = "org/model-b"
@@ -42,7 +18,10 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials: %v", err)
 		}
-		assertParity(t, "model_mode_perf", got, runPyCompareTrials(t, left, right, opts))
+		assertCanonicalValid(t, "model_mode_perf", got)
+		if len(asStringSlice(got["blockers"])) != 0 {
+			t.Fatalf("expected no blockers, blockers=%v", got["blockers"])
+		}
 
 		obs := asMapSlice(right.Summary["metric_observations"])
 		if !ContextualMetricEligible(got, obs[2], "") {
@@ -65,7 +44,10 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials: %v", err)
 		}
-		assertParity(t, "tokenizer_diff", got, runPyCompareTrials(t, left, right, opts))
+		assertCanonicalValid(t, "tokenizer_diff", got)
+		if len(asStringSlice(got["blockers"])) != 0 {
+			t.Fatalf("expected no blockers despite tokenizer diff, blockers=%v", got["blockers"])
+		}
 	})
 
 	t.Run("config_threads_and_unchanged_factor", func(t *testing.T) {
@@ -76,7 +58,10 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials: %v", err)
 		}
-		assertParity(t, "config_threads", got, runPyCompareTrials(t, left, right, CompareTrialsOptions{}))
+		assertCanonicalValid(t, "config_threads", got)
+		if len(asStringSlice(got["blockers"])) != 0 {
+			t.Fatalf("expected no blockers for config threads, blockers=%v", got["blockers"])
+		}
 		if len(ComparableArguments([]string{"-m", "a", "--threads", "4", "-c", "2048"}, "-t", "--threads")) != 2 {
 			t.Fatal("unexpected ComparableArguments output")
 		}
@@ -99,7 +84,10 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials: %v", err)
 		}
-		assertParity(t, "config_quantization", got, runPyCompareTrials(t, left, right, opts))
+		assertCanonicalValid(t, "config_quantization", got)
+		if len(asStringSlice(got["blockers"])) != 0 {
+			t.Fatalf("expected no blockers for quantization lineage, blockers=%v", got["blockers"])
+		}
 	})
 
 	t.Run("side_by_side_unknown_and_isclose", func(t *testing.T) {
@@ -113,7 +101,10 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials: %v", err)
 		}
-		assertParity(t, "side_by_side_unknown_isclose", got, runPyCompareTrials(t, left, right, CompareTrialsOptions{}))
+		assertCanonicalValid(t, "side_by_side_unknown_isclose", got)
+		if len(asStringSlice(got["blockers"])) == 0 {
+			t.Fatal("expected blockers for mismatched modes / unknown cache policy / top_p diff")
+		}
 	})
 
 	t.Run("darwin_power_policy_normalization", func(t *testing.T) {
@@ -136,7 +127,14 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials: %v", err)
 		}
-		assertParity(t, "darwin_power_policy", got, runPyCompareTrials(t, left, right, CompareTrialsOptions{}))
+		assertCanonicalValid(t, "darwin_power_policy", got)
+		// On Darwin, Linux-only governor differences are normalized away.
+		blockers := asStringSlice(got["blockers"])
+		for _, b := range blockers {
+			if strings.Contains(b, "governor") {
+				t.Fatalf("Darwin power policy should ignore Linux governor diff, blockers=%v", blockers)
+			}
+		}
 	})
 
 	t.Run("engine_mode_and_local_profile_blocker", func(t *testing.T) {
@@ -146,13 +144,19 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials engine: %v", err)
 		}
-		assertParity(t, "engine_mode_cross_format", gotEng, runPyCompareTrials(t, left, right, CompareTrialsOptions{Mode: "engine"}))
+		assertCanonicalValid(t, "engine_mode_cross_format", gotEng)
+		if !slices.Contains(asStringSlice(gotEng["blockers"]), "engine_verdict_requires_block_comparison") {
+			t.Fatalf("expected engine_verdict_requires_block_comparison blocker for single-pair engine compare, got %v", gotEng["blockers"])
+		}
 
 		gotModel, err := CompareTrials(left, right, CompareTrialsOptions{Mode: "model"})
 		if err != nil {
 			t.Fatalf("CompareTrials local model: %v", err)
 		}
-		assertParity(t, "local_profile_non_engine", gotModel, runPyCompareTrials(t, left, right, CompareTrialsOptions{Mode: "model"}))
+		assertCanonicalValid(t, "local_profile_non_engine", gotModel)
+		if len(asStringSlice(gotModel["blockers"])) == 0 {
+			t.Fatal("expected local profile in model mode to be blocked")
+		}
 	})
 
 	t.Run("legacy_v5_implementation_identity", func(t *testing.T) {
@@ -164,7 +168,7 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials v5: %v", err)
 		}
-		assertParity(t, "legacy_v5_impl_identity", got, runPyCompareTrials(t, left, right, opts))
+		assertCanonicalValid(t, "legacy_v5_impl_identity", got)
 	})
 
 	t.Run("perf_engine_rate_and_resource_windows", func(t *testing.T) {
@@ -181,7 +185,7 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials engine_rate: %v", err)
 		}
-		assertParity(t, "perf_engine_rate", gotRate, runPyCompareTrials(t, left, right, opts))
+		assertCanonicalValid(t, "perf_engine_rate", gotRate)
 
 		leftR, rightR := makeCompareTrial(0, "model", nil), makeCompareTrial(1, "model", nil)
 		addResourceWindowFixture(leftR, 1_000_000, 10_000_000)
@@ -191,11 +195,11 @@ func TestCompareTrialsParityModesAndEdgeCases(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials resource: %v", err)
 		}
-		assertParity(t, "perf_resource_windows", gotRes, runPyCompareTrials(t, leftR, rightR, optsR))
+		assertCanonicalValid(t, "perf_resource_windows", gotRes)
 	})
 }
 
-func TestFirstBodyParity(t *testing.T) {
+func TestFirstBodyContracts(t *testing.T) {
 	events := []map[string]any{
 		{"request_id": "r1", "event_type": "content", "monotonic_ns": int64(10), "data": map[string]any{"text": "  <think>"}},
 		{"request_id": "r1", "event_type": "content", "monotonic_ns": int64(20), "data": map[string]any{"text": "\n</think>\n"}},
@@ -209,39 +213,38 @@ func TestFirstBodyParity(t *testing.T) {
 			{"request_id": "r1"}, {"request_id": "r2"}, {"request_id": "r3"}, {"request_id": "r4"}, {"request_id": "r5"},
 		},
 	}
-	_, stdin := roundtripStrict(t, map[string]any{"requests": td.Requests, "events": events})
 	AttachFirstBody(td, events)
-	script := `
-import json, sys
-from inferyard.analysis.first_body import attach_first_body
-from inferyard.contracts.validation import json_bytes
-p = json.loads(sys.stdin.read())
-data = {"requests": p["requests"]}
-attach_first_body(data, p["events"])
-sys.stdout.buffer.write(json_bytes(data["requests"]))
-`
-	assertParity(t, "attach_first_body", td.Requests, runPython(t, script, stdin))
+	assertCanonicalValid(t, "attach_first_body", td.Requests)
+	if v, ok := strictInt(td.Requests[0]["t_first_body_ns"]); !ok || v != 30 {
+		t.Fatalf("r1 t_first_body_ns = %v, want 30", td.Requests[0]["t_first_body_ns"])
+	}
+	if v, ok := strictInt(td.Requests[1]["t_first_body_ns"]); !ok || v != 40 {
+		t.Fatalf("r2 t_first_body_ns = %v, want 40", td.Requests[1]["t_first_body_ns"])
+	}
+	if td.Requests[2]["t_first_body_ns"] != nil {
+		t.Fatalf("r3 empty body after think should have nil t_first_body_ns, got %v", td.Requests[2]["t_first_body_ns"])
+	}
+	if v, ok := strictInt(td.Requests[3]["t_first_body_ns"]); !ok || v != 60 {
+		t.Fatalf("r4 unclosed think reasoning t_first_body_ns = %v, want 60", td.Requests[3]["t_first_body_ns"])
+	}
+	if td.Requests[4]["t_first_body_ns"] != nil {
+		t.Fatalf("r5 without events should have nil t_first_body_ns, got %v", td.Requests[4]["t_first_body_ns"])
+	}
 }
 
-func TestRepetitionMetricsParity(t *testing.T) {
-	plan, trials, pyRuns := makeRepetitionFixture(t)
+func TestRepetitionMetricsContracts(t *testing.T) {
+	plan, trials, _ := makeRepetitionFixture(t)
 	gotGroups, err := ComputeRepetitionMetrics(plan, trials)
 	if err != nil {
 		t.Fatalf("ComputeRepetitionMetrics: %v", err)
 	}
-	_, stdin := roundtripStrict(t, map[string]any{"plan": plan, "runs": pyRuns})
-	script := `
-import json, sys
-from pathlib import Path
-from inferyard.analysis.repetition_metrics import repetition_metrics
-from inferyard.contracts.validation import json_bytes
-p = json.loads(sys.stdin.read())
-for r in p["runs"]:
-    if "path" in r:
-        r["path"] = Path(r["path"])
-sys.stdout.buffer.write(json_bytes(repetition_metrics(p["plan"], p["runs"])))
-`
-	assertParity(t, "repetition_metrics", gotGroups, runPython(t, script, stdin))
+	assertCanonicalValid(t, "repetition_metrics", gotGroups)
+	if len(gotGroups) != 1 {
+		t.Fatalf("expected 1 repetition group, got %d", len(gotGroups))
+	}
+	if gotGroups[0]["S03"] == nil || gotGroups[0]["S04"] == nil {
+		t.Fatalf("expected S03 and S04 in repetition group, got %#v", gotGroups[0])
+	}
 
 	versions := asMap(asMap(plan["experiment"])["definition_versions"])
 	evRefs := []map[string]any{{"path": "plan.json", "sha256": strings.Repeat("e", 64)}}
@@ -250,22 +253,14 @@ sys.stdout.buffer.write(json_bytes(repetition_metrics(p["plan"], p["runs"])))
 	if err != nil {
 		t.Fatalf("MakeRepetitionAnalysis: %v", err)
 	}
-	_, stdinA := roundtripStrict(t, map[string]any{
-		"group": gotGroups[0], "runs": pyRuns, "versions": versions, "evidence": evRefs, "producer": producer,
-	})
-	scriptA := `
-import json, sys
-from pathlib import Path
-from inferyard.analysis.repetition_metrics import make_analysis
-from inferyard.contracts.validation import json_bytes
-p = json.loads(sys.stdin.read())
-for r in p["runs"]:
-    if "path" in r:
-        r["path"] = Path(r["path"])
-res = make_analysis(p["group"], p["runs"], p["versions"], p["evidence"], producer=p["producer"])
-sys.stdout.buffer.write(json_bytes(res))
-`
-	assertParity(t, "make_repetition_analysis", gotAnalysis, runPython(t, scriptA, stdinA))
+	assertCanonicalValid(t, "make_repetition_analysis", gotAnalysis)
+	var mids []string
+	for _, m := range asMapSlice(gotAnalysis["metrics"]) {
+		mids = append(mids, asString(m["metric_id"]))
+	}
+	if !slices.Contains(mids, "S03") || !slices.Contains(mids, "S04") {
+		t.Fatalf("expected S03/S04 in repetition analysis metrics, got %v", mids)
+	}
 
 	// Error edge case: case order mismatch
 	trials[0].Requests[0]["case_id"], trials[0].Requests[1]["case_id"] = "c-qa-2", "c-qa-1"

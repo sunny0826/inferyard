@@ -122,18 +122,10 @@ func TestRealV2AndV1TrialEvidenceEndToEnd(t *testing.T) {
 		t.Fatalf("v2 ReadTokenBudgets: %q %v %v", name, budgets != nil, err)
 	}
 
-	// Build matching real v1 run and confirm BOTH Go and Python TrialEvidence read it cleanly
+	// Build matching real v1 run and confirm Go TrialEvidence verifies and reads it cleanly.
 	v1Dir := generateRealV1RunFromV2(t, v2Dir, filepath.Join(tmp, "go-real-v1"))
-	pyOut := runPythonHelper(t, `
-import sys
-from inferyard.evidence.trial_evidence import TrialEvidence
-ev = TrialEvidence(sys.argv[1])
-assert ev.layout_version == 1
-assert ev.input("run")["run_id"] == "go-real-v2"
-print("v1-ok")
-`, v1Dir)
-	if pyOut != "v1-ok" {
-		t.Fatalf("python TrialEvidence v1 check = %q", pyOut)
+	if lims, err := VerifyManifest(v1Dir); err != nil || len(lims) != 0 {
+		t.Fatalf("VerifyManifest(v1) = %v, %v; want nil, nil", lims, err)
 	}
 	ev1, err := LoadTrialEvidence(v1Dir, LoadOptions{})
 	if err != nil {

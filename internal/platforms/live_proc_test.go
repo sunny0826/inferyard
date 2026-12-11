@@ -113,19 +113,8 @@ func TestLiveProcStartTicks(t *testing.T) {
 	if err != nil || childTicks <= 0 {
 		t.Fatalf("child ticks=%d err=%v", childTicks, err)
 	}
-	if runtime.GOOS == "darwin" {
-		if cliDir := findRepoCLIDir(t); cliDir != "" {
-			if uv, uErr := exec.LookPath("uv"); uErr == nil {
-				py := exec.Command(uv, "run", "--frozen", "python", "-c",
-					fmt.Sprintf("from inferyard.platforms.identity import process_start_ticks; print(process_start_ticks(%d))", childPID))
-				py.Dir = cliDir
-				if out, pErr := py.Output(); pErr == nil {
-					if pyTicks, e := strconv.ParseInt(strings.TrimSpace(string(out)), 10, 64); e == nil && pyTicks != childTicks {
-						t.Fatalf("parity mismatch: go=%d py=%d", childTicks, pyTicks)
-					}
-				}
-			}
-		}
+	if childTicks2, err := ProcessStartTicks(childPID); err != nil || childTicks2 != childTicks {
+		t.Fatalf("unstable child ticks: %d vs %d (%v)", childTicks, childTicks2, err)
 	}
 	_ = stdin.Close()
 	_ = cmd.Wait()

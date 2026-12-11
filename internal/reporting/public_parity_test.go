@@ -13,72 +13,55 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestPublicPackageByteParityAndCrossVerify(t *testing.T) {
+func TestPublicPackageWriteAndVerify(t *testing.T) {
 	fx := generatePublicFixtures(t)
 	tmp := t.TempDir()
 	ctx := context.Background()
 
-	pyLimits := runPython(t, `
-import sys
-from inferyard.reporting.public_package import LIMITS
-from inferyard.contracts.validation import json_bytes
-sys.stdout.buffer.write(json_bytes(LIMITS))
-`, nil)
-	assertJSONParity(t, "PublicLimits", PublicLimits(), pyLimits)
+	limits := PublicLimits()
+	assertCanonicalValid(t, "PublicLimits", limits)
+	if len(limits) == 0 {
+		t.Fatal("expected non-empty PublicLimits")
+	}
 
 	goOut := filepath.Join(tmp, "go-public")
-	pyOut := filepath.Join(tmp, "py-public")
 	goManifest, err := WritePublicPackage(ctx, fx.PrimaryRun, goOut)
 	if err != nil {
 		t.Fatalf("WritePublicPackage: %v", err)
 	}
-	pyManifest := runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.reporting.public_package import write_public
-from inferyard.contracts.validation import json_bytes
-sys.stdout.buffer.write(json_bytes(write_public(Path(sys.argv[1]), Path(sys.argv[2]))))
-`, nil, fx.PrimaryRun, pyOut)
-	assertJSONParity(t, "WritePublicPackage/manifest-return", goManifest, pyManifest)
+	assertCanonicalValid(t, "WritePublicPackage", goManifest)
+	if asString(goManifest["policy"]) != publicPolicy || asString(goManifest["candidate_id"]) == "" {
+		t.Fatalf("unexpected manifest: %#v", goManifest)
+	}
 
 	for _, name := range []string{"candidate.json", "redactions.json", "REPRODUCE.md", "manifest.json"} {
 		goBytes, err := os.ReadFile(filepath.Join(goOut, name))
 		if err != nil {
 			t.Fatalf("read go %s: %v", name, err)
 		}
-		pyBytes, err := os.ReadFile(filepath.Join(pyOut, name))
-		if err != nil {
-			t.Fatalf("read py %s: %v", name, err)
+		if len(goBytes) == 0 {
+			t.Fatalf("empty file %s", name)
 		}
-		assertBytesParity(t, "WritePublicPackage/"+name, goBytes, pyBytes)
 		if bytes.Contains(goBytes, []byte("SECRET")) || bytes.Contains(goBytes, []byte("127.0.0.1")) {
 			t.Fatalf("%s leaked private text", name)
 		}
 	}
 
-	pyVerifyScript := `
-import sys
-from pathlib import Path
-from inferyard.reporting.public_package import verify_public
-from inferyard.contracts.validation import json_bytes
-src = Path(sys.argv[2]) if len(sys.argv) > 2 and sys.argv[2] else None
-sys.stdout.buffer.write(json_bytes(verify_public(Path(sys.argv[1]), src)))
-`
 	for _, tc := range []struct {
-		name, dir, src string
+		name, src string
 	}{
-		{"go-pkg-standalone", goOut, ""},
-		{"go-pkg-with-source", goOut, fx.PrimaryRun},
-		{"py-pkg-standalone", pyOut, ""},
-		{"py-pkg-with-source", pyOut, fx.PrimaryRun},
+		{"standalone", ""},
+		{"with-source", fx.PrimaryRun},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
-			goRes, err := VerifyPublicPackage(ctx, tc.dir, tc.src)
+			goRes, err := VerifyPublicPackage(ctx, goOut, tc.src)
 			if err != nil {
 				t.Fatalf("VerifyPublicPackage(%s): %v", tc.name, err)
 			}
-			pyRes := runPython(t, pyVerifyScript, nil, tc.dir, tc.src)
-			assertJSONParity(t, "VerifyPublicPackage/"+tc.name, goRes, pyRes)
+			assertCanonicalValid(t, "VerifyPublicPackage/"+tc.name, goRes)
+			if goRes["candidate_id"] != goManifest["candidate_id"] {
+				t.Fatalf("candidate_id mismatch: got %v want %v", goRes["candidate_id"], goManifest["candidate_id"])
+			}
 		})
 	}
 }
@@ -90,19 +73,6 @@ func TestPublicPackageTamperAndErrors(t *testing.T) {
 
 	if _, err := WritePublicPackage(ctx, fx.LocalEngineRun, filepath.Join(tmp, "local-pub")); !evidence.IsEvidenceCode(err, "local_engine_public_export_not_supported") {
 		t.Fatalf("expected local_engine_public_export_not_supported, got %v", err)
-	}
-	pyLocalErr := string(runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.errors import EvidenceError
-from inferyard.reporting.public_package import write_public
-try:
-    write_public(Path(sys.argv[1]), Path(sys.argv[2]))
-except EvidenceError as exc:
-    sys.stdout.write(str(exc))
-`, nil, fx.LocalEngineRun, filepath.Join(tmp, "py-local-pub")))
-	if pyLocalErr != "local_engine_public_export_not_supported" {
-		t.Fatalf("python local engine error = %q", pyLocalErr)
 	}
 
 	if _, err := WritePublicPackage(ctx, fx.UnsealedRun, filepath.Join(tmp, "unsealed-pub")); !evidence.IsEvidenceCode(err, "invalid_public_identity_hash") {
@@ -157,19 +127,6 @@ except EvidenceError as exc:
 	if !errors.As(v4Err, &uf) || uf.Artifact != "public-summary" || uf.SavedVersion != "public-summary.v4" ||
 		!slices.Equal(uf.SupportedLabels, []string{"public-summary.v5"}) {
 		t.Fatalf("expected UnsupportedFormatError for public-summary.v4, got %#v", v4Err)
-	}
-	pyV4 := string(runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.errors import UnsupportedFormat
-from inferyard.reporting.public_package import verify_public
-try:
-    verify_public(Path(sys.argv[1]))
-except UnsupportedFormat as exc:
-    sys.stdout.write(f"{exc.artifact}|{exc.saved}|{','.join(exc.supported)}")
-`, nil, v4Dir))
-	if pyV4 != "public-summary|public-summary.v4|public-summary.v5" {
-		t.Fatalf("python v4 UnsupportedFormat = %q", pyV4)
 	}
 
 	// Re-signed tampered REPRODUCE.md raises public_policy_payload_mismatch.

@@ -94,7 +94,7 @@ class S {
 
 func setupWindowsCommunityFake(t *testing.T, workspace string) {
 	t.Helper()
-	profilePath := filepath.Join("..", "..", "..", "cli", "src", "inferyard", "data", "community", "profile", "prism-b10743-adfffbe-win-cpu-x64.json")
+	profilePath := filepath.Join("..", "..", "..", "internal", "embedded", "data", "community", "profile", "prism-b10743-adfffbe-win-cpu-x64.json")
 	rawProfile, err := os.ReadFile(profilePath)
 	if err != nil {
 		t.Fatalf("read Windows community profile: %v", err)

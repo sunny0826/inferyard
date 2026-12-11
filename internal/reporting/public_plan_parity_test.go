@@ -2,7 +2,6 @@ package reporting
 
 import (
 	"context"
-	"os"
 	"path/filepath"
 	"testing"
 
@@ -10,7 +9,7 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestPublicConfigCheckAndStartupParity(t *testing.T) {
+func TestPublicConfigCheckAndStartup(t *testing.T) {
 	fx := generatePublicFixtures(t)
 	tmp := t.TempDir()
 	ctx := context.Background()
@@ -20,24 +19,6 @@ func TestPublicConfigCheckAndStartupParity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pyVerifyCfgScript := `
-import sys
-from pathlib import Path
-from inferyard.application.types import CommandRequest
-from inferyard.application.verification import execute
-from inferyard.config.loader import load_config
-from inferyard.contracts.validation import json_bytes
-
-loaded = load_config(Path(sys.argv[2]))
-code, res = execute(CommandRequest("verify", run=Path(sys.argv[1]), config=loaded))
-details = {k: v for k, v in res.details.items() if k != "artifact_type"}
-sys.stdout.buffer.write(json_bytes({
-    "exit_code": code,
-    "matched": details["declared_configuration_matches"],
-    "limitations": list(res.limitations),
-    "details": details,
-}))
-`
 	for _, tc := range []struct {
 		name     string
 		cfgPath  string
@@ -67,13 +48,7 @@ sys.stdout.buffer.write(json_bytes({
 			if exitCode != tc.wantCode {
 				t.Fatalf("exitCode=%d want %d", exitCode, tc.wantCode)
 			}
-			pyOut := runPython(t, pyVerifyCfgScript, nil, pubDir, tc.cfgPath)
-			assertJSONParity(t, "CheckPublicConfig/"+tc.name, map[string]any{
-				"exit_code":   exitCode,
-				"matched":     matched,
-				"limitations": lims,
-				"details":     details,
-			}, pyOut)
+			assertCanonicalValid(t, "CheckPublicConfig/"+tc.name, map[string]any{"details": details, "limitations": lims})
 		})
 	}
 
@@ -116,7 +91,7 @@ sys.stdout.buffer.write(json_bytes({
 	}
 }
 
-func TestPublicPlanByteParityAndErrors(t *testing.T) {
+func TestPublicPlanWriteAndErrors(t *testing.T) {
 	fx := generatePublicFixtures(t)
 	tmp := t.TempDir()
 	ctx := context.Background()
@@ -126,22 +101,6 @@ func TestPublicPlanByteParityAndErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pyPlanScript := `
-import sys
-from pathlib import Path
-from inferyard.application.reporting import execute
-from inferyard.application.types import CommandRequest
-from inferyard.config.loader import load_config
-from inferyard.contracts.validation import json_bytes
-
-loaded = load_config(Path(sys.argv[2]))
-code, res = execute(CommandRequest("public-plan", run=Path(sys.argv[1]), config=loaded, out=Path(sys.argv[3])))
-assert code == 0, code
-sys.stdout.buffer.write(json_bytes({
-    "details": res.details,
-    "limitations": list(res.limitations),
-}))
-`
 	for _, tc := range []struct {
 		name    string
 		cfgPath string
@@ -155,28 +114,9 @@ sys.stdout.buffer.write(json_bytes({
 			if err != nil {
 				t.Fatalf("WritePublicPlan(%s): %v", tc.name, err)
 			}
+			assertCanonicalValid(t, "WritePublicPlan/"+tc.name, map[string]any{"details": goLineage, "limitations": goLims})
+
 			goSnap := snapshotDirBytes(t, planOut)
-			if err := os.RemoveAll(planOut); err != nil {
-				t.Fatal(err)
-			}
-			pyOut := runPython(t, pyPlanScript, nil, pubDir, tc.cfgPath, planOut)
-			pySnap := snapshotDirBytes(t, planOut)
-
-			assertJSONParity(t, "WritePublicPlan/return/"+tc.name, map[string]any{
-				"details":     goLineage,
-				"limitations": goLims,
-			}, pyOut)
-
-			if len(goSnap) != len(pySnap) {
-				t.Fatalf("%s file count mismatch: go=%d py=%d", tc.name, len(goSnap), len(pySnap))
-			}
-			for rel, pyBytes := range pySnap {
-				goBytes, ok := goSnap[rel]
-				if !ok {
-					t.Fatalf("%s missing file in Go output: %s", tc.name, rel)
-				}
-				assertBytesParity(t, "WritePublicPlan/"+tc.name+"/"+rel, goBytes, pyBytes)
-			}
 			for _, mustExist := range []string{
 				"reproduction.json",
 				"input/config.json", "input/bundle.json", "input/experiment.json",
@@ -185,6 +125,9 @@ sys.stdout.buffer.write(json_bytes({
 				if _, ok := goSnap[mustExist]; !ok {
 					t.Fatalf("%s missing expected artifact %s", tc.name, mustExist)
 				}
+			}
+			if _, err := config.ReadFrozenPlan(filepath.Join(planOut, "frozen", "plan.json")); err != nil {
+				t.Fatalf("%s frozen/plan.json invalid: %v", tc.name, err)
 			}
 		})
 	}

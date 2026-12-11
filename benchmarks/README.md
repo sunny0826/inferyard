@@ -1,7 +1,7 @@
 # InferYard Task Sets (`benchmarks/`)
 
 This directory is the single source of truth for all benchmark task sets shipped with InferYard (CLI commands and JSON Schema fields retain `bundle`).
-The CLI (`cli/`) and Studio (`studio/`) load task set metadata and execution hints dynamically
+The CLI (`cmd/inferyard`) and Studio (`studio/`) load task set metadata and execution hints dynamically
 from this catalog rather than hardcoding IDs in source code.
 
 ## Layout
@@ -9,7 +9,7 @@ from this catalog rather than hardcoding IDs in source code.
 - `catalog.json`: Declares built-in task set names, file paths, default `init` selection,
   display metadata, and default `execution_hints`.
 - `bundles/*.json`: Individual task set documents conforming to
-  `cli/schemas/bundle.schema.json`.
+  [schemas/bundle.schema.json](../schemas/bundle.schema.json).
 
 ## Testing a New Task Set Locally
 
@@ -30,5 +30,6 @@ inside the JSON document.
 3. Run `mise run check:benchmarks` (or `inferyard bundles verify`) to verify schema, semantics,
    and catalog consistency.
 
-During Python packaging (`wheel` and `sdist`), `cli/hatch_build.py` bundles this directory into
-`inferyard/data/benchmarks` so installed packages remain self-contained and offline-ready.
+During Go compilation, [assets_embed.go](../assets_embed.go) embeds this directory directly into
+`inferyard`, `inferyardd`, and `InferYard Studio` via `//go:embed` so every shipped binary remains
+self-contained and offline-ready.

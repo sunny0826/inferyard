@@ -5,12 +5,12 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"inferyard/internal/bundles"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
@@ -24,66 +24,66 @@ func repoRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 }
 
-func runPython(t *testing.T, script string, stdin []byte, args ...string) []byte {
+// validFixturePath stages internal/config/testdata/valid.toml alongside a matching
+// ../contracts/bundle.valid.json in t.TempDir() so relative bundle paths resolve cleanly.
+func validFixturePath(t *testing.T) string {
 	t.Helper()
-	root := repoRoot(t)
-	cliDir := filepath.Join(root, "cli")
-	var pyExe string
-	for _, cand := range []string{
-		filepath.Join(cliDir, ".venv", "bin", "python"),
-		filepath.Join(cliDir, ".venv", "Scripts", "python.exe"),
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			pyExe = cand
-			break
-		}
+	base := t.TempDir()
+	cfgDir := filepath.Join(base, "config")
+	contractsDir := filepath.Join(base, "contracts")
+	if err := os.MkdirAll(cfgDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	var cmd *exec.Cmd
-	if pyExe != "" {
-		cmdArgs := append([]string{"-B", "-c", script}, args...)
-		cmd = exec.Command(pyExe, cmdArgs...)
-	} else if uvPath, err := exec.LookPath("uv"); err == nil {
-		cmdArgs := append([]string{"run", "--frozen", "--project", cliDir, "python", "-B", "-c", script}, args...)
-		cmd = exec.Command(uvPath, cmdArgs...)
-	} else {
-		t.Skip("neither cli/.venv nor uv available for Python parity check")
+	if err := os.MkdirAll(contractsDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"))
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
+	_, bndRaw := writeTestBundle(t, contractsDir)
+	if err := os.WriteFile(filepath.Join(contractsDir, "bundle.valid.json"), bndRaw, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python helper failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
-	}
-	return stdout.Bytes()
-}
-
-func assertJSONParity(t *testing.T, label string, goVal any, pyBytes []byte) {
-	t.Helper()
-	goBytes, err := canonicaljson.MarshalCompact(goVal)
+	srcTOML := filepath.Join(repoRoot(t), "internal", "config", "testdata", "valid.toml")
+	rawTOML, err := os.ReadFile(srcTOML)
 	if err != nil {
-		t.Fatalf("%s: marshal go value: %v", label, err)
+		t.Fatalf("read testdata valid.toml: %v", err)
 	}
-	if bytes.Equal(goBytes, pyBytes) {
-		return
+	dstTOML := filepath.Join(cfgDir, "valid.toml")
+	if err := os.WriteFile(dstTOML, rawTOML, 0o644); err != nil {
+		t.Fatal(err)
 	}
-	var goPretty, pyPretty bytes.Buffer
-	_ = json.Indent(&goPretty, goBytes, "", "  ")
-	_ = json.Indent(&pyPretty, pyBytes, "", "  ")
-	t.Fatalf("%s: canonical JSON mismatch (go %d bytes vs py %d bytes)\n--- GO ---\n%s\n--- PY ---\n%s",
-		label, len(goBytes), len(pyBytes), goPretty.String(), pyPretty.String())
+	return dstTOML
 }
 
 func writeTestBundle(t *testing.T, dir string) (string, []byte) {
 	t.Helper()
-	src := filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "contracts", "bundle.valid.json")
-	raw, err := os.ReadFile(src)
+	smokeBytes, err := bundles.BundleBytes("zh-smoke")
 	if err != nil {
-		t.Fatalf("read fixture bundle: %v", err)
+		t.Fatalf("BundleBytes(zh-smoke): %v", err)
+	}
+	doc, err := bundles.ValidateBundleBytes(smokeBytes)
+	if err != nil {
+		t.Fatalf("ValidateBundleBytes(zh-smoke): %v", err)
+	}
+	doc["bundle_id"] = "fixture-bundle-v1"
+	doc["version"] = "fixture-v1"
+	delete(doc, "review_records")
+	if cases, ok := doc["cases"].([]any); ok && len(cases) > 4 {
+		doc["cases"] = cases[:4]
+	}
+	h, err := bundles.ContentHash(doc)
+	if err != nil {
+		t.Fatalf("ContentHash: %v", err)
+	}
+	doc["review_records"] = []any{
+		map[string]any{
+			"reviewer":       "fixture",
+			"reviewed_at":    "2026-12-08",
+			"content_sha256": h,
+			"conclusion":     "approved",
+		},
+	}
+	raw, err := canonicaljson.MarshalCompact(doc)
+	if err != nil {
+		t.Fatalf("marshal fixture bundle: %v", err)
 	}
 	dst := filepath.Join(dir, "bundle.json")
 	if err := os.WriteFile(dst, raw, 0o644); err != nil {

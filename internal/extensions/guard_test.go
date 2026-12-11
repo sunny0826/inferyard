@@ -11,18 +11,18 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestDefaultGuardPolicyParityWithPython(t *testing.T) {
-	pyHash := string(runPython(t, `
-from inferyard.contracts.json_digest import digest
-from inferyard.extensions.workflow import POLICY
-print(digest(POLICY), end="")
-`))
-	goHash, err := canonicalDigest(DefaultGuardPolicy())
-	if err != nil {
-		t.Fatal(err)
+func TestDefaultGuardPolicyContract(t *testing.T) {
+	pol := DefaultGuardPolicy()
+	if len(pol) == 0 || pol["check_environment"] != true {
+		t.Fatalf("unexpected DefaultGuardPolicy: %+v", pol)
 	}
-	if goHash != pyHash {
-		t.Fatalf("POLICY digest mismatch: go=%s py=%s", goHash, pyHash)
+	h1, err := canonicalDigest(pol)
+	if err != nil || len(h1) != 64 {
+		t.Fatalf("canonicalDigest(DefaultGuardPolicy): %q err=%v", h1, err)
+	}
+	h2, err := canonicalDigest(DefaultGuardPolicy())
+	if err != nil || h1 != h2 {
+		t.Fatalf("DefaultGuardPolicy digest not deterministic: %s vs %s", h1, h2)
 	}
 }
 

@@ -58,7 +58,7 @@ func TestCompilePlanWriteAndReadFrozenPlan(t *testing.T) {
 	srcDir := t.TempDir()
 	bndPath, bndRaw := writeTestBundle(t, srcDir)
 	bndSHA := evidence.SHA256Bytes(bndRaw)
-	fixtureTOML, err := os.ReadFile(filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml"))
+	fixtureTOML, err := os.ReadFile(validFixturePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -153,7 +153,7 @@ func TestValidateWorkloadInputsPositionUnicodeAndLineage(t *testing.T) {
 			},
 		},
 	}
-	fixture := filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml")
+	fixture := validFixturePath(t)
 	cfg, err := LoadConfig(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +205,7 @@ func TestClassifyContextSpeedProfileRealBundle(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ValidateBundleBytes: %v", err)
 	}
-	fixture := filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml")
+	fixture := validFixturePath(t)
 	cfg, err := LoadConfig(fixture)
 	if err != nil {
 		t.Fatal(err)

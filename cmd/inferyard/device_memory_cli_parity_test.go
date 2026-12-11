@@ -6,7 +6,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strconv"
 	"strings"
@@ -42,10 +41,10 @@ func buildBinary(t *testing.T, root, name, pkg string) string {
 	return bin
 }
 
-func TestDeviceCheckCLIParityAndBehavior(t *testing.T) {
+func TestDeviceCheckCLIBehaviorAndContracts(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
-	env := append(os.Environ(), "PYTHONPATH="+filepath.Join(root, "cli", "src"), "INFERYARD_NO_DAEMON=1")
+	env := append(os.Environ(), "INFERYARD_NO_DAEMON=1")
 
 	// 1. --help (including trailing --help before --) exits 0.
 	for _, args := range [][]string{{"device-check", "--help"}, {"device-check", "--json", "--help"}} {
@@ -112,49 +111,34 @@ func TestDeviceCheckCLIParityAndBehavior(t *testing.T) {
 		t.Fatalf("existing --out status=%v want error", dupDoc["status"])
 	}
 
-	// 5. Real macOS host Go vs Python CLI parity on --json --no-models-roots.
-	if runtime.GOOS != "darwin" {
-		return
-	}
+	// 5. Real host JSON contract check on --json --no-models-roots --disk-path.
 	diskDir := t.TempDir()
-	parityArgs := []string{"device-check", "--json", "--no-models-roots", "--disk-path", diskDir}
-	goCode, goOut, goErr := runCLI(t, root, env, goBin, parityArgs...)
-	pyCode, pyOut, pyErr := runPyInferyard(t, root, env, parityArgs...)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("parity exit codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+	goCode, goOut, goErr := runCLI(t, root, env, goBin, "device-check", "--json", "--no-models-roots", "--disk-path", diskDir)
+	if goCode != 0 {
+		t.Fatalf("device-check --json exit=%d stderr=%s", goCode, goErr)
 	}
 	goDoc := decodeJSONMap(t, "go device-check", goOut)
-	pyDoc := decodeJSONMap(t, "py device-check", pyOut)
-	for _, k := range []string{"command", "status", "completeness", "limitations"} {
-		if !reflect.DeepEqual(goDoc[k], pyDoc[k]) {
-			t.Errorf("envelope.%s mismatch: go=%#v py=%#v", k, goDoc[k], pyDoc[k])
-		}
+	if goDoc["command"] != "device-check" || goDoc["completeness"] != "complete" {
+		t.Fatalf("unexpected envelope: %+v", goDoc)
 	}
 	goDet := goDoc["details"].(map[string]any)
-	pyDet := pyDoc["details"].(map[string]any)
-	for _, k := range []string{"kind", "platform_capabilities", "recommendation"} {
-		if !reflect.DeepEqual(goDet[k], pyDet[k]) {
-			t.Errorf("details.%s mismatch:\n  go=%#v\n  py=%#v", k, goDet[k], pyDet[k])
+	for _, k := range []string{"kind", "platform_capabilities", "recommendation", "starter_recommendation", "hardware"} {
+		if goDet[k] == nil {
+			t.Errorf("details missing required field %q", k)
 		}
-	}
-	goStarter := cloneTopMap(goDet["starter_recommendation"].(map[string]any))
-	pyStarter := cloneTopMap(pyDet["starter_recommendation"].(map[string]any))
-	delete(goStarter, "disk_free_bytes")
-	delete(pyStarter, "disk_free_bytes")
-	if !reflect.DeepEqual(goStarter, pyStarter) {
-		t.Errorf("details.starter_recommendation mismatch:\n  go=%#v\n  py=%#v", goStarter, pyStarter)
 	}
 	goHW := goDet["hardware"].(map[string]any)
-	pyHW := pyDet["hardware"].(map[string]any)
-	for _, k := range []string{"platform", "architecture", "cpu_model", "logical_cpus", "physical_cpus", "memory_total_bytes", "apple_silicon"} {
-		if !reflect.DeepEqual(goHW[k], pyHW[k]) {
-			t.Errorf("hardware.%s mismatch: go=%#v py=%#v", k, goHW[k], pyHW[k])
-		}
+	if plat, _ := goHW["platform"].(string); plat == "" {
+		t.Errorf("expected non-empty hardware.platform: %+v", goHW)
 	}
-	goGPU := goHW["gpu"].(map[string]any)
-	pyGPU := pyHW["gpu"].(map[string]any)
-	if goGPU["status"] != pyGPU["status"] {
-		t.Errorf("gpu.status mismatch: go=%v py=%v", goGPU["status"], pyGPU["status"])
+	if cpus, ok := jsonInt64(goHW["logical_cpus"]); !ok || cpus <= 0 {
+		t.Errorf("expected positive hardware.logical_cpus, got %v", goHW["logical_cpus"])
+	}
+	if mem, ok := jsonInt64(goHW["memory_total_bytes"]); !ok || mem <= 0 {
+		t.Errorf("expected positive hardware.memory_total_bytes, got %v", goHW["memory_total_bytes"])
+	}
+	if goGPU, ok := goHW["gpu"].(map[string]any); !ok || goGPU["status"] == "" {
+		t.Errorf("expected hardware.gpu.status, got %v", goHW["gpu"])
 	}
 }
 

@@ -2,7 +2,6 @@ package reporting
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -11,32 +10,6 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
-
-const pyCandidateFilterScript = `
-import json, sys
-from pathlib import Path
-from types import SimpleNamespace
-from inferyard.application.candidates import execute
-from inferyard.contracts.validation import json_bytes
-
-payload = json.loads(sys.stdin.read())
-req = SimpleNamespace(
-    command="filter-candidates",
-    filter_spec=Path(payload["spec"]).resolve(),
-    out=Path(payload["out"]).resolve(),
-)
-_, result = execute(req)
-sys.stdout.buffer.write(json_bytes(result.details))
-`
-
-func runPyFilterCandidates(t *testing.T, specPath, outDir string) []byte {
-	t.Helper()
-	stdin, err := json.Marshal(map[string]string{"spec": specPath, "out": outDir})
-	if err != nil {
-		t.Fatal(err)
-	}
-	return runPython(t, pyCandidateFilterScript, stdin)
-}
 
 func writeSpecFile(t *testing.T, path string, spec any) {
 	t.Helper()
@@ -49,12 +22,12 @@ func writeSpecFile(t *testing.T, path string, spec any) {
 	}
 }
 
-func TestCandidateFilterParity(t *testing.T) {
+func TestCandidateFilterContracts(t *testing.T) {
 	fx := buildCompareReportsFixtures(t)
 	ctx := context.Background()
 
 	// Build a verified overhead-backed comparison (left -> right) so performance_analysis
-	// qualifies trial-level L03 and all_requests C01 constraints.
+	// qualifies trial-level L03 and all_requests C02 constraints.
 	tmp := t.TempDir()
 	linkedCmpDir := filepath.Join(tmp, "linked-cmp")
 	if _, err := WriteComparison(ctx, fx.LeftRun, fx.RightRun, linkedCmpDir, BuildComparisonOptions{
@@ -144,23 +117,17 @@ func TestCandidateFilterParity(t *testing.T) {
 		writeSpecFile(t, specPath, spec)
 
 		goOut := filepath.Join(tmp, "go-cands")
-		pyOut := filepath.Join(tmp, "py-cands")
 		goRes, err := WriteFilteredCandidates(ctx, specPath, goOut)
 		if err != nil {
 			t.Fatalf("WriteFilteredCandidates: %v", err)
 		}
-		pyRes := runPyFilterCandidates(t, specPath, pyOut)
-		assertJSONParity(t, "WriteFilteredCandidates result", goRes, pyRes)
+		assertCanonicalValid(t, "WriteFilteredCandidates result", goRes)
 
 		goDisk, err := os.ReadFile(filepath.Join(goOut, "candidates.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
-		pyDisk, err := os.ReadFile(filepath.Join(pyOut, "candidates.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertBytesParity(t, "candidates.json on-disk", goDisk, pyDisk)
+		assertCanonicalEqual(t, "candidates.json matches returned result", goRes, goDisk)
 
 		// right (linked overhead comparison) passes R01/L03/C02; fail (unlinked) & incomplete are unknown.
 		cands := asMapSlice(goRes["candidates"])
@@ -177,7 +144,7 @@ func TestCandidateFilterParity(t *testing.T) {
 			t.Fatalf("expected incomplete candidate unknown, got status=%v", cands[2]["status"])
 		}
 
-		// Also verify trial-level fail (R01 <= 0.5) + Q01 unknown + all_requests fail (<=) and pass (>=) across all categories.
+		// Also verify trial-level fail (R01 <= 0.5) + Q01 pass + all_requests fail (<=) and pass (>=) across all categories.
 		c02All := cloneMap(pickSelector("C02", "observed_peak", "qa", true))
 		c02All["category"] = nil
 		specAllReq := map[string]any{
@@ -198,11 +165,17 @@ func TestCandidateFilterParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("WriteFilteredCandidates(all_requests): %v", err)
 		}
-		pyAllRes := runPyFilterCandidates(t, specAllPath, filepath.Join(tmp, "py-allreq"))
-		assertJSONParity(t, "WriteFilteredCandidates all_requests min/max + trial fail", goAllRes, pyAllRes)
+		assertCanonicalValid(t, "WriteFilteredCandidates all_requests", goAllRes)
 		allCands := asMapSlice(goAllRes["candidates"])
 		if asString(allCands[0]["status"]) != "fail" {
 			t.Fatalf("expected all_requests fail status, got %v", allCands[0]["status"])
+		}
+		allConstraints := asMapSlice(allCands[0]["constraints"])
+		if len(allConstraints) != 4 ||
+			asString(allConstraints[1]["status"]) != "fail" ||
+			asString(allConstraints[2]["status"]) != "fail" ||
+			asString(allConstraints[3]["status"]) != "pass" {
+			t.Fatalf("unexpected constraint statuses: %v", allConstraints)
 		}
 
 		// Writing inside a protected input (performance_evidence overhead dir) must fail.

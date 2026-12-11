@@ -4,6 +4,7 @@ package community
 
 import (
 	"bufio"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -12,41 +13,59 @@ import (
 	"time"
 )
 
-func TestParityCrossProcessAuthLockUnix(t *testing.T) {
-	uvPath := requireUV(t)
-	root := repoRootForTest(t)
-	cliDir := filepath.Join(root, "cli")
+const communityLockHelperEnv = "INFERYARD_COMMUNITY_LOCK_HELPER"
+
+func TestCommunityAuthLockSubprocessHelper(t *testing.T) {
+	mode := os.Getenv(communityLockHelperEnv)
+	if mode == "" {
+		return
+	}
+	authPath := os.Getenv("INFERYARD_AUTH_PATH")
+	supaURL := os.Getenv("INFERYARD_SUPABASE_URL")
+	switch mode {
+	case "hold_and_write":
+		err := withCredentialsLock(authPath, func() error {
+			fmt.Println("LOCKED")
+			time.Sleep(350 * time.Millisecond)
+			return writeCredsAtomic(authPath, Credentials{
+				SchemaVersion: 1,
+				SupabaseURL:   supaURL,
+				AccessToken:   "tok-cross-proc",
+				RefreshToken:  "ref-cross-proc",
+				UserID:        "11111111-1111-1111-1111-111111111111",
+				GitHubLogin:   "lock_tester",
+				UpdatedAt:     "2026-12-10T10:00:00+00:00",
+			})
+		})
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(2)
+		}
+		os.Exit(0)
+	case "check_logged_out":
+		st := CLIAuthStatus()
+		if st.Authenticated {
+			fmt.Fprintf(os.Stderr, "expected unauthenticated, got %+v\n", st)
+			os.Exit(3)
+		}
+		fmt.Println("UNAUTHENTICATED")
+		os.Exit(0)
+	}
+}
+
+func TestCrossProcessAuthLockUnix(t *testing.T) {
 	tmp := t.TempDir()
 	authPath := filepath.Join(tmp, "auth.json")
-	supaURL := "https://lock-parity.supabase.co"
+	supaURL := "https://lock-interop.supabase.co"
 	t.Setenv("INFERYARD_AUTH_PATH", authPath)
 	t.Setenv("INFERYARD_SUPABASE_URL", supaURL)
 
-	// Python holds auth.json.lock, signals LOCKED, sleeps 350ms, writes auth.json atomically, and unlocks.
-	pyScript := `
-import sys, time
-from pathlib import Path
-from inferyard.community.auth import _credentials_lock, _write_creds_atomic
-
-p = Path(sys.argv[1])
-supa = sys.argv[2]
-with _credentials_lock(p):
-    print("LOCKED", flush=True)
-    time.sleep(0.35)
-    _write_creds_atomic(p, {
-        "schema_version": 1,
-        "supabase_url": supa,
-        "access_token": "tok-cross-proc",
-        "refresh_token": "ref-cross-proc",
-        "user_id": "11111111-1111-1111-1111-111111111111",
-        "github_login": "lock_tester",
-        "avatar_url": "",
-        "updated_at": "2026-12-10T10:00:00+00:00",
-    })
-`
-	cmd := exec.Command(uvPath, "run", "--directory", cliDir, "--frozen", "python", "-c", pyScript, authPath, supaURL)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "INFERYARD_AUTH_PATH="+authPath, "INFERYARD_SUPABASE_URL="+supaURL)
+	cmd := exec.Command(os.Args[0], "-test.run=^TestCommunityAuthLockSubprocessHelper$")
+	cmd.Env = append(os.Environ(),
+		communityLockHelperEnv+"=hold_and_write",
+		"INFERYARD_AUTH_PATH="+authPath,
+		"INFERYARD_SUPABASE_URL="+supaURL,
+	)
 	stdout, err := cmd.StdoutPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -59,34 +78,36 @@ with _credentials_lock(p):
 	line, err := reader.ReadString('\n')
 	if err != nil || strings.TrimSpace(line) != "LOCKED" {
 		_ = cmd.Process.Kill()
-		t.Fatalf("failed waiting for Python lock acquisition: line=%q err=%v", line, err)
+		t.Fatalf("failed waiting for child lock acquisition: line=%q err=%v", line, err)
 	}
 
-	// Go calls CLIAuthStatus while Python holds the lock; Go must block until Python finishes writing.
+	// Parent calls CLIAuthStatus while child holds the lock; parent must block until child finishes writing.
 	start := time.Now()
 	status := CLIAuthStatus()
 	elapsed := time.Since(start)
 	if err := cmd.Wait(); err != nil {
-		t.Fatalf("python lock holder failed: %v", err)
+		t.Fatalf("child lock holder failed: %v", err)
 	}
 	if elapsed < 200*time.Millisecond {
-		t.Fatalf("Go did not wait for Python flock (elapsed=%v)", elapsed)
+		t.Fatalf("parent did not wait for child flock (elapsed=%v)", elapsed)
 	}
 	if !status.Authenticated || status.GitHubLogin != "lock_tester" {
-		t.Fatalf("expected Go to observe credentials written by Python under lock, got %+v", status)
+		t.Fatalf("expected parent to observe credentials written under lock, got %+v", status)
 	}
 
-	// Go logs out under lock; Python immediately sees unauthenticated.
+	// Parent logs out under lock; child process immediately sees unauthenticated.
 	out, err := LogoutWithResult()
 	if err != nil || !out.Removed {
-		t.Fatalf("Go LogoutWithResult failed: out=%+v err=%v", out, err)
+		t.Fatalf("LogoutWithResult failed: out=%+v err=%v", out, err)
 	}
-	env := []string{"INFERYARD_AUTH_PATH=" + authPath, "INFERYARD_SUPABASE_URL=" + supaURL}
-	pyOut, pyErr, err := runPythonCLI(t, env, "auth", "status")
-	if err != nil {
-		t.Fatalf("python auth status after Go logout failed: %v stderr=%s", err, pyErr)
-	}
-	if !strings.Contains(pyOut, `"authenticated": false`) {
-		t.Fatalf("expected Python to see unauthenticated after Go logout, got: %s", pyOut)
+	chk := exec.Command(os.Args[0], "-test.run=^TestCommunityAuthLockSubprocessHelper$")
+	chk.Env = append(os.Environ(),
+		communityLockHelperEnv+"=check_logged_out",
+		"INFERYARD_AUTH_PATH="+authPath,
+		"INFERYARD_SUPABASE_URL="+supaURL,
+	)
+	chkOut, err := chk.CombinedOutput()
+	if err != nil || !strings.Contains(string(chkOut), "UNAUTHENTICATED") {
+		t.Fatalf("child check_logged_out failed: err=%v out=%s", err, chkOut)
 	}
 }

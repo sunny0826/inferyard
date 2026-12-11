@@ -6,24 +6,7 @@ import (
 	"testing"
 )
 
-func runPyComparePairedBlocks(t *testing.T, blocks []*TrialData) []byte {
-	t.Helper()
-	raw := make([]map[string]any, len(blocks))
-	for i, b := range blocks {
-		raw[i] = b.ComparisonMap()
-	}
-	_, stdin := roundtripStrict(t, raw)
-	script := `
-import json, sys
-from inferyard.analysis.engine_blocks import compare_paired_blocks
-from inferyard.contracts.validation import json_bytes
-blocks = json.loads(sys.stdin.read())
-sys.stdout.buffer.write(json_bytes(compare_paired_blocks(blocks)))
-`
-	return runPython(t, script, stdin)
-}
-
-func TestEngineComparePairedBlocksParity(t *testing.T) {
+func TestEngineComparePairedBlocks(t *testing.T) {
 	t.Run("same_asset_mlx_vs_omlx_3_blocks", func(t *testing.T) {
 		blocks := []*TrialData{}
 		for b := range 3 {
@@ -39,9 +22,12 @@ func TestEngineComparePairedBlocksParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ComparePairedBlocks same-asset: %v", err)
 		}
-		assertParity(t, "compare_paired_blocks_same_asset", got, runPyComparePairedBlocks(t, blocks))
+		assertCanonicalValid(t, "compare_paired_blocks_same_asset", got)
 		if !asBool(got["eligible"]) {
 			t.Fatalf("expected eligible=true, blockers=%v", got["blockers"])
+		}
+		if len(asMap(got["verdicts"])) == 0 {
+			t.Fatalf("expected non-empty verdicts for same-asset comparison: %#v", got)
 		}
 	})
 
@@ -67,7 +53,7 @@ func TestEngineComparePairedBlocksParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ComparePairedBlocks cross-format: %v", err)
 		}
-		assertParity(t, "compare_paired_blocks_cross_format", got, runPyComparePairedBlocks(t, blocks))
+		assertCanonicalValid(t, "compare_paired_blocks_cross_format", got)
 		verdicts := asMap(got["verdicts"])
 		if asString(asMap(verdicts["first_body_text_ms"])["verdict"]) != "mlx-lm" {
 			t.Fatalf("expected mlx-lm verdict for L09, got %v", verdicts["first_body_text_ms"])
@@ -78,28 +64,14 @@ func TestEngineComparePairedBlocksParity(t *testing.T) {
 	})
 }
 
-func TestEngineCompareDeriveV2AndBundlesParity(t *testing.T) {
-	runPyDerive := func(t *testing.T, planPath, batchRoot string) []byte {
-		t.Helper()
-		_, stdin := roundtripStrict(t, map[string]any{"plan": planPath, "batch": batchRoot})
-		script := `
-import json, sys
-from inferyard.contracts.validation import json_bytes
-from inferyard.runtime.history_read import derive_comparison_v2
-p = json.loads(sys.stdin.read())
-doc, _ = derive_comparison_v2(p["plan"], p["batch"])
-sys.stdout.buffer.write(json_bytes(doc))
-`
-		return runPython(t, script, stdin)
-	}
-
+func TestEngineCompareDeriveV2AndBundles(t *testing.T) {
 	t.Run("eligible_6_block_batch", func(t *testing.T) {
-		planPath, batchRoot := buildV2BatchFixtureViaPython(t, true)
+		planPath, batchRoot := buildV2BatchFixture(t, true)
 		gotDoc, runs, err := DeriveComparisonV2WithRuns(context.Background(), planPath, batchRoot)
 		if err != nil {
 			t.Fatalf("DeriveComparisonV2WithRuns: %v", err)
 		}
-		assertParity(t, "derive_v2_eligible", gotDoc, runPyDerive(t, planPath, batchRoot))
+		assertCanonicalValid(t, "derive_v2_eligible", gotDoc)
 		if !asBool(gotDoc["eligible"]) {
 			t.Fatalf("expected eligible=true, diagnostics=%v", gotDoc["diagnostics"])
 		}
@@ -107,39 +79,36 @@ sys.stdout.buffer.write(json_bytes(doc))
 			t.Fatalf("expected 6 runs, got %d", len(runs))
 		}
 		byRunID := make(map[string]*TrialData, len(runs))
-		pyTrials := make(map[string]map[string]any, len(runs))
 		for _, r := range runs {
 			ev, _, err := r.Trial.Evidence.Events()
 			if err != nil {
 				t.Fatalf("read events: %v", err)
 			}
 			AttachFirstBody(r.Trial, ev)
-			rid := asString(r.Trial.Run["run_id"])
-			byRunID[rid] = r.Trial
-			pyTrials[rid] = r.Trial.ComparisonMap()
+			byRunID[asString(r.Trial.Run["run_id"])] = r.Trial
 		}
 		gotBundles, err := BundleComparisons(gotDoc, byRunID)
 		if err != nil {
 			t.Fatalf("BundleComparisons eligible: %v", err)
 		}
-		_, stdinB := roundtripStrict(t, map[string]any{"doc": gotDoc, "trials": pyTrials})
-		scriptB := `
-import json, sys
-from inferyard.analysis.engine_comparison_v2 import bundle_comparisons
-from inferyard.contracts.validation import json_bytes
-p = json.loads(sys.stdin.read())
-sys.stdout.buffer.write(json_bytes(bundle_comparisons(p["doc"], p["trials"])))
-`
-		assertParity(t, "bundle_comparisons_eligible", gotBundles, runPython(t, scriptB, stdinB))
+		assertCanonicalValid(t, "bundle_comparisons_eligible", gotBundles)
+		if len(gotBundles) != 1 {
+			t.Fatalf("expected 1 eligible bundle comparison, got %#v", gotBundles)
+		}
+		for _, v := range gotBundles {
+			if !asBool(asMap(v)["eligible"]) {
+				t.Fatalf("expected eligible bundle comparison, got %#v", v)
+			}
+		}
 	})
 
 	t.Run("ineligible_batch_and_blocked_bundle_stubs", func(t *testing.T) {
-		planPath, batchRoot := buildV2BatchFixtureViaPython(t, false)
+		planPath, batchRoot := buildV2BatchFixture(t, false)
 		gotDoc, err := DeriveComparisonV2(context.Background(), planPath, batchRoot)
 		if err != nil {
 			t.Fatalf("DeriveComparisonV2: %v", err)
 		}
-		assertParity(t, "derive_v2_ineligible", gotDoc, runPyDerive(t, planPath, batchRoot))
+		assertCanonicalValid(t, "derive_v2_ineligible", gotDoc)
 		if asBool(gotDoc["eligible"]) {
 			t.Fatal("expected eligible=false for incomplete/broken handoff batch")
 		}
@@ -147,18 +116,18 @@ sys.stdout.buffer.write(json_bytes(bundle_comparisons(p["doc"], p["trials"])))
 		if err != nil {
 			t.Fatalf("BundleComparisons blocked: %v", err)
 		}
-		_, stdinB := roundtripStrict(t, gotDoc)
-		scriptB := `
-import json, sys
-from inferyard.analysis.engine_comparison_v2 import bundle_comparisons
-from inferyard.contracts.validation import json_bytes
-doc = json.loads(sys.stdin.read())
-sys.stdout.buffer.write(json_bytes(bundle_comparisons(doc, {})))
-`
-		assertParity(t, "bundle_comparisons_blocked", gotBundles, runPython(t, scriptB, stdinB))
+		assertCanonicalValid(t, "bundle_comparisons_blocked", gotBundles)
+		if len(gotBundles) != 1 {
+			t.Fatalf("expected 1 blocked bundle stub, got %#v", gotBundles)
+		}
+		for _, v := range gotBundles {
+			if asBool(asMap(v)["eligible"]) {
+				t.Fatalf("expected blocked bundle stub, got %#v", v)
+			}
+		}
 	})
 
-	t.Run("unreadable_plan_error_parity", func(t *testing.T) {
+	t.Run("unreadable_plan_error", func(t *testing.T) {
 		tmp := t.TempDir()
 		missingPlan := tmp + "/missing-plan.json"
 		gotDoc, err := DeriveComparisonV2(context.Background(), missingPlan, tmp)

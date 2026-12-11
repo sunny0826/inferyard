@@ -7,12 +7,8 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	goruntime "runtime"
-	"strings"
 	"testing"
 	"time"
-
-	"inferyard/internal/contracts/canonicaljson"
 )
 
 // TestExtensionGuardHelperProcess acts as a real child OS process for IndependentGuard tests.
@@ -77,86 +73,6 @@ func testGuardCommandFactory(mode string) GuardCommandFactory {
 		)
 		return cmd, nil
 	}
-}
-
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := goruntime.Caller(0)
-	if !ok {
-		t.Fatal("cannot resolve caller path")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
-}
-
-func runPython(t *testing.T, script string, args ...string) []byte {
-	t.Helper()
-	root := repoRoot(t)
-	cliDir := filepath.Join(root, "cli")
-	var pyExe string
-	for _, cand := range []string{
-		filepath.Join(cliDir, ".venv", "bin", "python"),
-		filepath.Join(cliDir, ".venv", "Scripts", "python.exe"),
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			pyExe = cand
-			break
-		}
-	}
-	var cmd *exec.Cmd
-	if pyExe != "" {
-		cmdArgs := append([]string{"-B", "-c", script}, args...)
-		cmd = exec.Command(pyExe, cmdArgs...)
-	} else {
-		cmdArgs := append([]string{"run", "--frozen", "--project", cliDir, "python", "-B", "-c", script}, args...)
-		cmd = exec.Command("uv", cmdArgs...)
-	}
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python helper failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
-	}
-	return stdout.Bytes()
-}
-
-const pyExtensionCLIScript = `
-import io, json, sys
-from contextlib import redirect_stdout
-import inferyard.cli as cli
-from inferyard.contracts.validation import json_bytes
-
-buf = io.StringIO()
-with redirect_stdout(buf):
-    code = cli.main(sys.argv[1:])
-payload = json.loads(buf.getvalue().strip())
-sys.stdout.buffer.write(json_bytes({"exit_code": code, "payload": payload}))
-`
-
-func runPyExtCLI(t *testing.T, args ...string) (int, map[string]any) {
-	t.Helper()
-	raw := runPython(t, pyExtensionCLIScript, args...)
-	parsed, err := canonicaljson.ParseStrict(raw)
-	if err != nil {
-		t.Fatalf("parse python cli output: %v\n%s", err, string(raw))
-	}
-	obj := asMap(parsed)
-	code, _ := strictInt64(obj["exit_code"])
-	return int(code), asMap(obj["payload"])
-}
-
-func assertJSONParity(t *testing.T, label string, goVal any, pyBytes []byte) {
-	t.Helper()
-	goBytes, err := canonicaljson.MarshalCompact(goVal)
-	if err != nil {
-		t.Fatalf("%s: marshal go: %v", label, err)
-	}
-	if bytes.Equal(goBytes, pyBytes) {
-		return
-	}
-	t.Fatalf("%s: canonical JSON mismatch\n--- GO ---\n%s\n--- PY ---\n%s",
-		label, strings.TrimSpace(string(goBytes)), strings.TrimSpace(string(pyBytes)))
 }
 
 func assertNoSecretInDir(t *testing.T, root, secret string) {

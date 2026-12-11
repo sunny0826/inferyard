@@ -60,7 +60,6 @@ def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--app", type=Path, default=None)
     parser.add_argument("--e2e-root", type=Path, default=None)
-    parser.add_argument("--cli", type=Path, default=None, help=argparse.SUPPRESS)
     parser.add_argument("--output-root", type=Path, default=Path("build/release-ui-e2e"))
     parser.add_argument("--derived-data", type=Path, default=None, help="shared build cache outside --output-root")
     mode = parser.add_mutually_exclusive_group()

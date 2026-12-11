@@ -233,5 +233,5 @@ func TestRunnerLocalEngineLlamaCppParity(t *testing.T) {
 	if obs, err := ev.Observation("safety_policy", "prepare", ""); err != nil || obs == nil {
 		t.Fatalf("safety_policy missing: err=%v", err)
 	}
-	verifyRunDirGoAndPython(t, *res.EvidenceDir, true)
+	verifyRunDir(t, *res.EvidenceDir, true)
 }

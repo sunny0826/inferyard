@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -105,7 +104,7 @@ root = "results"
 	return candPath, dir
 }
 
-func TestW3bConfigBindCLIParity(t *testing.T) {
+func TestW3bConfigBindCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -126,17 +125,24 @@ func TestW3bConfigBindCLIParity(t *testing.T) {
 	)
 	localEndpoint := fmt.Sprintf("http://127.0.0.1:%d", localPort)
 	outLocal := filepath.Join(tmp, "bound-local")
-	gFiles, pFiles := w3bRunAndCompareSameOut(t, "bind-local", root, goBin, env, []string{
+	doc, gFiles := w3bRunAndSnapshot(t, "bind-local", root, goBin, env, []string{
 		"config", "bind", "--candidate", localCand,
 		"--pid", strconv.Itoa(localCmd.Process.Pid),
 		"--endpoint", localEndpoint, "--out", outLocal,
 	}, outLocal)
-	if !bytes.Equal(gFiles[outLocal+"/binding.json"], pFiles[outLocal+"/binding.json"]) {
-		t.Errorf("binding.json mismatch:\nGO: %s\nPY: %s", gFiles[outLocal+"/binding.json"], pFiles[outLocal+"/binding.json"])
+	if doc["command"] != "config bind" || doc["status"] != "prepared" {
+		t.Fatalf("unexpected bind-local envelope: %+v", doc)
 	}
-	if canonicalizeJSON(t, "go bind prep", gFiles[outLocal+"/preparation.json"]) !=
-		canonicalizeJSON(t, "py bind prep", pFiles[outLocal+"/preparation.json"]) {
-		t.Errorf("bind-local preparation.json mismatch")
+	bindDoc := decodeJSONMap(t, "binding.json", gFiles[outLocal+"/binding.json"])
+	if bindDoc["definition"] != "local-engine-binding.v1" {
+		t.Errorf("binding.json definition=%v want local-engine-binding.v1", bindDoc["definition"])
+	}
+	prepDoc := decodeJSONMap(t, "preparation.json", gFiles[outLocal+"/preparation.json"])
+	if prepDoc["kind"] != "local-engine-binding-output.v1" || prepDoc["endpoint"] != localEndpoint {
+		t.Errorf("preparation.json kind=%v endpoint=%v want local-engine-binding-output.v1/%q", prepDoc["kind"], prepDoc["endpoint"], localEndpoint)
+	}
+	if dCode, dOut, dErr := runCLI(t, root, env, goBin, "config", "describe", "--candidate", filepath.Join(outLocal, "config.toml")); dCode != 0 {
+		t.Fatalf("describe bound local config failed (%d): %s\n%s", dCode, dErr, dOut)
 	}
 
 	// 2. Community candidate bound to live subprocess.
@@ -148,17 +154,17 @@ func TestW3bConfigBindCLIParity(t *testing.T) {
 	)
 	commEndpoint := fmt.Sprintf("http://127.0.0.1:%d", commPort)
 	outComm := filepath.Join(tmp, "bound-comm")
-	gFiles, pFiles = w3bRunAndCompareSameOut(t, "bind-comm", root, goBin, env, []string{
+	_, gFiles = w3bRunAndSnapshot(t, "bind-comm", root, goBin, env, []string{
 		"config", "bind", "--candidate", commCand,
 		"--pid", strconv.Itoa(commCmd.Process.Pid),
 		"--endpoint", commEndpoint, "--out", outComm,
 	}, outComm)
-	if canonicalizeJSON(t, "go comm prep", gFiles[outComm+"/preparation.json"]) !=
-		canonicalizeJSON(t, "py comm prep", pFiles[outComm+"/preparation.json"]) {
-		t.Errorf("bind-comm preparation.json mismatch")
+	commPrep := decodeJSONMap(t, "comm preparation.json", gFiles[outComm+"/preparation.json"])
+	if commPrep["kind"] != "config_binding.v1" {
+		t.Errorf("comm preparation.json kind=%v want config_binding.v1", commPrep["kind"])
 	}
 
-	// 3. Error parity: non-loopback endpoint, existing out, startup mismatch, missing PID.
+	// 3. Error cases: non-loopback endpoint, existing out, startup mismatch, missing PID.
 	badCmd := w3bStartBindHelper(t, "sleep", localWorkDir,
 		"-test.run=^TestW3bBindHelperProcess$", "--", "--wrong-flag", "1",
 	)
@@ -173,7 +179,10 @@ func TestW3bConfigBindCLIParity(t *testing.T) {
 		{"config", "bind", "--candidate", localCand, "--pid", "99999999", "--endpoint", localEndpoint, "--out", filepath.Join(tmp, "e5")},
 	}
 	for _, args := range errCases {
-		assertW3aParityMatch(t, root, goBin, env, args, 2, true)
+		canon, _ := assertGoCLIExpect(t, root, goBin, env, args, 2, true)
+		if !strings.Contains(canon, `"status":"blocked"`) {
+			t.Errorf("%v expected status=blocked: %s", args, canon)
+		}
 	}
 
 	// 4. POSIX symlink/.. + trailing-space path preservation on --candidate and --out.
@@ -192,12 +201,15 @@ func TestW3bConfigBindCLIParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		realOut := filepath.Join(symParent, "bound-sym ")
-		w3bRunAndCompareSameOut(t, "bind-symlink-space", root, goBin, env, []string{
+		w3bRunAndSnapshot(t, "bind-symlink-space", root, goBin, env, []string{
 			"config", "bind", "--candidate", candLink + "/../candidate.toml",
 			"--pid", strconv.Itoa(commCmd.Process.Pid),
 			"--endpoint", commEndpoint,
 			"--out", link + "/../bound-sym ",
 		}, realOut)
+		if _, err := os.Stat(filepath.Join(realOut, "config.toml")); err != nil {
+			t.Errorf("expected bound config.toml under %q: %v", realOut, err)
+		}
 	}
 }
 

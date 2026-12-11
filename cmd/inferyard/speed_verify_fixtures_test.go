@@ -1,163 +1,288 @@
 package main
 
 import (
-	"bytes"
+	"fmt"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"runtime"
+	"strings"
 	"testing"
+
+	"inferyard/internal/adapters"
+	"inferyard/internal/bundles"
+	"inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/timing"
+	"inferyard/internal/evidence"
+	rt "inferyard/internal/runtime"
+	"inferyard/internal/scoring"
 )
 
-func pythonExec(root string, args ...string) (string, []string) {
-	cliDir := filepath.Join(root, "cli")
-	venvPy := filepath.Join(cliDir, ".venv", "bin", "python")
-	if runtime.GOOS == "windows" {
-		venvPy = filepath.Join(cliDir, ".venv", "Scripts", "python.exe")
-	}
-	if st, err := os.Stat(venvPy); err == nil && !st.IsDir() {
-		return venvPy, args
-	}
-	return "uv", append([]string{"run", "--project", cliDir, "--frozen", "python"}, args...)
-}
-
-func runPyScript(t *testing.T, root, script string, args ...string) []byte {
+func buildSpeedVerifyFixtures(t *testing.T, root string) map[string]string {
 	t.Helper()
-	exe, pyArgs := pythonExec(root, append([]string{"-B", "-c", script}, args...)...)
-	cmd := exec.Command(exe, pyArgs...)
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(root, "cli", "src"), "INFERYARD_NO_DAEMON=1")
-	var out, errBuf bytes.Buffer
-	cmd.Stdout, cmd.Stderr = &out, &errBuf
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python helper failed: %v\nstdout:\n%s\nstderr:\n%s", err, out.String(), errBuf.String())
+	base := canonicalTempDir(t)
+	lb := loadBaseFixtureConfig(t, root)
+	const tpl = "fixture-template"
+	tSHA, bSHA, sSHA := evidence.SHA256Bytes([]byte(tpl)), strings.Repeat("1", 64), strings.Repeat("2", 64)
+
+	wDir := filepath.Join(base, "w")
+	if err := os.MkdirAll(wDir, 0o755); err != nil {
+		t.Fatal(err)
 	}
-	return out.Bytes()
+	rawSB, err := bundles.BundleBytes("zh-context-speed")
+	if err != nil {
+		t.Fatal(err)
+	}
+	sbPath := filepath.Join(wDir, "b.json")
+	if err := os.WriteFile(sbPath, rawSB, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	sbDoc, err := canonicaljson.ParseStrict(rawSB)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bnd := sbDoc.(map[string]any)
+
+	c := cloneMapJSON(t, lb.Config)
+	c["schema_version"] = int64(evidence.SchemaVersion)
+	c["generation"] = config.ContextSpeedGeneration()
+	mdl := c["model"].(map[string]any)
+	mdl["template_sha256"] = tSHA
+	mdl["display_name"] = "parity-speed-model"
+	eng := c["engine"].(map[string]any)
+	eng["binary_sha256"] = bSHA
+	eng["startup_args"] = []any{
+		"--no-cache-prompt", "--no-cache-idle-slots", "--cache-ram", "0",
+		"-m", mdl["local_path"], "-c", "65536", "-np", "1", "--reasoning", "off",
+	}
+	cond := c["conditions"].(map[string]any)
+	cond["context_size"], cond["slots"], cond["cache_policy"], cond["model_loaded"] = int64(65536), int64(1), "disabled", true
+	ex := c["execution"].(map[string]any)
+	ex["repeats"], ex["concurrency"], ex["warmup_count"], ex["order"], ex["timeout_seconds"] = int64(1), int64(1), int64(0), "fixed", int64(3)
+	c["output"].(map[string]any)["root"] = wDir
+	c["bundle"] = map[string]any{"path": sbPath, "version": config.ContextSpeedBundleVersion}
+
+	csExp, err := config.ContextSpeedExperiment(c, bnd, "")
+	if err != nil {
+		t.Fatalf("ContextSpeedExperiment: %v", err)
+	}
+	spDir := filepath.Join(base, "sp")
+	sp := freezeExperimentPlanFixture(t, csExp, c, bnd, filepath.Join(wDir, "s"), spDir, wDir)
+
+	scCtx := scoring.NewContext()
+	if _, err := scCtx.PrepareBundleBytes(rawSB); err != nil {
+		t.Fatal(err)
+	}
+	scoreOK, err := scCtx.Score("context-speed-64k", "ok", bnd["answer_policy"].(map[string]any), scoring.ScorerVersion, "length")
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	mkRun := func(bdir string, state *rt.BatchState, idx int, seal bool, cn int64, pms, dms float64) {
+		wid := state.Plan["experiment"].(map[string]any)["workloads"].([]any)[0].(map[string]any)["workload_id"].(string)
+		loaded := state.Workloads[wid]
+		cfg, lbnd := loaded.Config, loaded.Bundle
+		rid := fmt.Sprintf("speed-run-%d", idx)
+		var targetCase map[string]any
+		for _, item := range lbnd["cases"].([]any) {
+			cm := item.(map[string]any)
+			if cm["case_id"] == "context-speed-64k" {
+				targetCase = cm
+				break
+			}
+		}
+		j := openFixtureJournal(t, filepath.Join(bdir, "runs"), state.Plan, idx, cfg, lbnd, rid, "experiment")
+		ep := cfg["endpoint"]
+		_ = j.Observe("service_binding", "prepare", "", map[string]any{
+			"schema_version": int64(evidence.SchemaVersion), "source": "frozen_configuration",
+			"previous_endpoint": ep, "effective_endpoint": ep,
+		})
+		envDoc := map[string]any{
+			"platform": "Linux", "architecture": "x86_64", "kernel": "6.8.0", "cpu_model": "synth",
+			"logical_cpus": int64(8), "memory_total_bytes": int64(16) << 30,
+			"gpu": map[string]any{"backend": "not_used", "reason": "cpu_only_scope"},
+		}
+		_ = j.Observe("environment", "start", "", cloneMapJSON(t, envDoc))
+		_ = j.Observe("environment", "end", "", cloneMapJSON(t, envDoc))
+		_ = j.Observe("service_properties", "post_idle", "", map[string]any{
+			"build_info": evidence.PrismBuild, "total_slots": int64(1),
+			"default_generation_settings": map[string]any{"n_ctx": int64(65536)},
+			"model_path": cfg["model"].(map[string]any)["local_path"], "chat_template": tpl,
+		})
+		_ = j.Observe("identity", "post_probe", "", map[string]any{
+			"verification": "verified", "environment": envDoc,
+			"files": []any{
+				map[string]any{"path": cfg["model"].(map[string]any)["template_path"], "sha256": tSHA},
+				map[string]any{"path": cfg["engine"].(map[string]any)["binary_path"], "sha256": bSHA},
+			},
+		})
+		gen := cfg["generation"].(map[string]any)
+		effParams := map[string]any{}
+		for _, k := range []string{"seed", "temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty", "max_tokens"} {
+			effParams[k] = map[string]any{"verification": "verified", "requested": gen[k], "effective": gen[k]}
+		}
+		_ = j.Observe("effective_parameters", "stream", "", map[string]any{"parameters": effParams})
+		_ = j.Observe("token_budgets", "prepare", "", map[string]any{
+			"definition": "token-budgets.v2",
+			"entries": []any{map[string]any{
+				"phase": "formal", "case_id": targetCase["case_id"],
+				"budget": map[string]any{
+					"verification": "verified", "source": "apply-template+tokenize:add_special,parse_special",
+					"input_tokens": int64(100), "output_budget": int64(256), "template_prompt_sha256": strings.Repeat("3", 64),
+				},
+			}},
+		})
+		rq := rid + ":formal:1"
+		wb, err := adapters.RequestBody(cfg, targetCase["prompt"].(string), true)
+		if err != nil {
+			t.Fatal(err)
+		}
+		wb["ignore_eos"] = true
+		msgSHA, err := evidence.MessagesSHA256(wb["messages"])
+		if err != nil {
+			t.Fatal(err)
+		}
+		eb := map[string]any{"model": cfg["model"].(map[string]any)["display_name"], "messages_sha256": msgSHA, "stream": true, "generation": gen}
+		if err := j.PrepareRequest(map[string]any{"request_id": rq, "phase": "formal", "ordinal": int64(1), "body": wb}); err != nil {
+			t.Fatal(err)
+		}
+		t0, t1 := int64(1_000_000_000), int64(2_000_000_000)
+		timings := timing.CaptureTimings(map[string]any{"cache_n": cn, "prompt_n": 100 - cn, "predicted_n": int64(256), "prompt_ms": pms, "predicted_ms": dms}, true)
+		for _, ev := range []map[string]any{
+			{"event_type": "request_started", "phase": "formal", "request_id": rq, "monotonic_ns": t0 - 1, "data": map[string]any{"case_id": targetCase["case_id"], "plan_index": int64(0), "attempt": int64(1), "body": eb}},
+			{"event_type": "arrival_capture", "phase": "formal", "request_id": rq, "monotonic_ns": t0, "data": map[string]any{"streaming": true, "source": "decoded_delta"}},
+			{"event_type": "http_response", "phase": "formal", "request_id": rq, "monotonic_ns": t0 + 1, "data": map[string]any{"status_code": int64(200)}},
+			{"event_type": "block_arrived", "phase": "formal", "request_id": rq, "monotonic_ns": t0 + 2, "data": map[string]any{"index": int64(1), "channel": "content"}},
+			{"event_type": "content", "phase": "formal", "request_id": rq, "monotonic_ns": t0 + 2, "data": map[string]any{"text": "ok"}},
+			{"event_type": "usage", "phase": "formal", "request_id": rq, "monotonic_ns": t1 - 3, "data": map[string]any{"completion_tokens": int64(256), "prompt_tokens": int64(100), "source": "endpoint.usage", "scope": "completion_tokens"}},
+			{"event_type": "finish", "phase": "formal", "request_id": rq, "monotonic_ns": t1 - 2, "data": map[string]any{"raw_finish_reason": "length"}},
+			{"event_type": "engine_timings", "phase": "formal", "request_id": rq, "monotonic_ns": t1 - 1, "data": timings},
+			{"event_type": "protocol_end", "phase": "formal", "request_id": rq, "monotonic_ns": t1, "data": map[string]any{}},
+			{"event_type": "request_finished", "phase": "formal", "request_id": rq, "monotonic_ns": t1, "data": map[string]any{
+				"execution_state": "completed", "raw_finish_reason": "length", "budget_exhausted": true,
+				"error_category": nil, "protocol_complete": true, "t_send_ns": t0,
+				"t_first_content_ns": t0 + 2, "t_first_answer_ns": t0 + 2, "t_terminal_ns": t1,
+				"content": "ok", "reasoning": "", "completion_tokens": int64(256),
+				"token_source": "endpoint.usage", "token_scope": "completion_tokens",
+			}},
+			{"event_type": "score", "phase": "scoring", "request_id": rq, "monotonic_ns": t1 + 1, "data": cloneMapJSON(t, scoreOK)},
+			{"event_type": "idle_observed", "phase": "formal", "request_id": rq, "monotonic_ns": t1 + 2, "data": map[string]any{"state": "idle", "source": "/slots:is_processing"}},
+			{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": t1 + 1_000_000_000, "data": map[string]any{"reason": "plan_finished"}},
+		} {
+			if err := j.AppendEvent(ev); err != nil {
+				t.Fatalf("AppendEvent(%v): %v", ev["event_type"], err)
+			}
+		}
+		if err := j.AppendMemory(map[string]any{
+			"phase": "formal", "request_id": rq, "metric_name": "system_mem_available",
+			"value": int64(8) << 30, "unit": "bytes", "source": "fixture",
+			"read_started_ns": t0 + 10, "read_finished_ns": t0 + 11,
+			"server_pid": nil, "process_start_ticks": nil, "missing_reason": nil,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		if seal {
+			if _, err := j.Seal(evidence.TrialSealOptions{}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if err := j.Close(); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	mkBatch := func(name string, n int, sealLast, gap bool) string {
+		b := filepath.Join(base, name)
+		state, err := rt.OpenOrCreateBatchStateWithOptions(rt.BatchOpenOptions{PlanDir: sp, OutputRoot: b, SourceIdentity: sSHA})
+		if err != nil {
+			t.Fatalf("OpenOrCreateBatchState(%s): %v", name, err)
+		}
+		ps := []float64{380.0, 400.0, 420.0, 410.0, 390.0}
+		ds := []float64{480.0, 500.0, 520.0, 510.0, 490.0}
+		for i := 0; i < n; i++ {
+			var cn int64
+			if gap && i == 0 {
+				cn = 20
+			}
+			mkRun(b, state, i, sealLast || i < n-1, cn, ps[i], ds[i])
+		}
+		return b
+	}
+
+	comp := mkBatch("complete", 5, true, false)
+	part := mkBatch("partial", 2, true, false)
+	unseal := mkBatch("unsealed", 5, false, false)
+	gaps := mkBatch("gaps", 5, true, true)
+
+	corr := filepath.Join(base, "corrupt")
+	copyDirTree(t, comp, corr)
+	if err := os.WriteFile(filepath.Join(corr, "runs", "speed-run-0", "events.jsonl"), []byte("bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	mutate := func(src, name, rel, key string, val any) string {
+		dst := filepath.Join(base, name)
+		copyDirTree(t, src, dst)
+		raw, err := os.ReadFile(filepath.Join(dst, rel))
+		if err != nil {
+			t.Fatal(err)
+		}
+		parsed, err := canonicaljson.ParseStrict(raw)
+		if err != nil {
+			t.Fatal(err)
+		}
+		doc := parsed.(map[string]any)
+		doc[key] = val
+		mustWriteCanonicalJSON(t, filepath.Join(dst, rel), doc)
+		return dst
+	}
+	unsup := mutate(comp, "unsupported", "batch.json", "schema_version", int64(2))
+	migr := mutate(comp, "migrated", "batch.json", "origin", "migrated")
+	tamp := mutate(spDir, "tampered_plan", "plan.json", "plan_sha256", strings.Repeat("0", 64))
+	badJSON := filepath.Join(base, "bad.json")
+	if err := os.WriteFile(badJSON, []byte("{bad\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+
+	// Non-speed ordinary batch.
+	ow := filepath.Join(base, "ow")
+	if err := os.MkdirAll(ow, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	oc := cloneMapJSON(t, lb.Config)
+	oc["schema_version"] = int64(evidence.SchemaVersion)
+	oc["generation"].(map[string]any)["seed_support"] = "supported"
+	oc["conditions"].(map[string]any)["cache_policy"] = "disabled"
+	oc["conditions"].(map[string]any)["model_loaded"] = true
+	oc["output"].(map[string]any)["root"] = ow
+	ob := cloneMapJSON(t, lb.Bundle)
+	ob["schema_version"] = int64(evidence.SchemaVersion)
+	ob["cases"] = []any{ob["cases"].([]any)[0]}
+	singlePlan, err := config.CompileSinglePlan(oc, ob, "")
+	if err != nil {
+		t.Fatalf("CompileSinglePlan: %v", err)
+	}
+	op := freezeExperimentPlanFixture(t, singlePlan["experiment"].(map[string]any), oc, ob, ow, filepath.Join(base, "op"), ow)
+	ns := filepath.Join(base, "non_speed")
+	oState, err := rt.OpenOrCreateBatchStateWithOptions(rt.BatchOpenOptions{PlanDir: op, OutputRoot: ns, SourceIdentity: sSHA})
+	if err != nil {
+		t.Fatal(err)
+	}
+	owid := oState.Plan["experiment"].(map[string]any)["workloads"].([]any)[0].(map[string]any)["workload_id"].(string)
+	oLoaded := oState.Workloads[owid]
+	oj := openFixtureJournal(t, filepath.Join(ns, "runs"), oState.Plan, 0, oLoaded.Config, oLoaded.Bundle, "ord-run-0", "experiment")
+	_ = oj.Observe("service_binding", "prepare", "", map[string]any{
+		"schema_version": int64(evidence.SchemaVersion), "source": "frozen_configuration",
+		"previous_endpoint": oLoaded.Config["endpoint"], "effective_endpoint": oLoaded.Config["endpoint"],
+	})
+	_ = oj.AppendEvent(map[string]any{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": int64(1_000_000_000), "data": map[string]any{"reason": "plan_finished"}})
+	if _, err := oj.Seal(evidence.TrialSealOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = oj.Close()
+
+	return map[string]string{
+		"base": base, "plan_dir": spDir, "plan_file": sp,
+		"tampered_plan": filepath.Join(tamp, "plan.json"), "bad_json": badJSON,
+		"complete": comp, "partial": part, "unsealed": unseal, "gaps": gaps,
+		"non_speed": ns, "corrupt": corr, "unsupported": unsup, "migrated": migr,
+	}
 }
-
-func runPyInferyard(t *testing.T, root string, env []string, args ...string) (int, []byte, []byte) {
-	t.Helper()
-	exe, pyArgs := pythonExec(root, append([]string{"-B", "-m", "inferyard"}, args...)...)
-	return runCLI(t, root, env, exe, pyArgs...)
-}
-
-const speedVerifyFixturePy = `
-import hashlib, json, shutil, sys
-from copy import deepcopy
-from pathlib import Path
-from inferyard import SCHEMA_VERSION as SV
-from inferyard.adapters.requests import request_body
-from inferyard.analysis.scoring import ScoringContext, score_case
-from inferyard.config.context_speed_plan import experiment_for
-from inferyard.config.loader import load_config
-from inferyard.config.planning import write_plan
-from inferyard.config.single_plan import compile_single_plan
-from inferyard.contracts.context_speed_profile import GENERATION
-from inferyard.contracts.engine_profiles import PRISM_BUILD
-from inferyard.contracts.engine_timing import capture_timings
-from inferyard.contracts.validation import json_bytes as jb
-from inferyard.evidence.journal import TrialJournal as TJ
-from inferyard.evidence.reference import messages_sha256
-from inferyard.runtime.batch_state import open_batch
-
-base = Path(sys.argv[1]).resolve()
-lb = load_config(Path("cli/tests/fixtures/config/valid.toml"))
-tpl = "fixture-template"
-t_sha, b_sha, s_sha = hashlib.sha256(tpl.encode()).hexdigest(), "1"*64, "2"*64
-
-def freeze(exp, cfg, bnd, stg, pdir, sdir):
-    c = deepcopy(cfg); c["bundle"]["path"] = "b.json"
-    cr, br = jb(c), jb(bnd); stg.mkdir(parents=True, exist_ok=True)
-    (stg/"c.json").write_bytes(cr); (stg/"b.json").write_bytes(br)
-    exp["workloads"][0]["config"] = {"path": "c.json", "sha256": hashlib.sha256(cr).hexdigest()}
-    exp["workloads"][0]["bundle"] = {"path": "b.json", "sha256": hashlib.sha256(br).hexdigest()}
-    ef = stg/"e.json"; ef.write_bytes(jb(exp))
-    write_plan(ef, pdir, source_directory=sdir)
-    return pdir/"plan.json"
-
-def mk_run(bdir, plan, loaded, idx, *, seal=True, cn=0, pms=400.0, dms=500.0):
-    cfg, bnd = loaded.config.to_dict(), loaded.bundle.to_dict()
-    tid, rid = plan["trials"][idx]["trial_id"], f"speed-run-{idx}"
-    case = next(c for c in bnd["cases"] if c["case_id"] == "context-speed-64k")
-    st = TJ(bdir/"runs", plan, tid, cfg, bnd, run_id=rid, execution_mode="experiment",
-        scoring_context=ScoringContext(), configuration_source={"media_type": "application/json", "data": jb(cfg), "missing_reason": None})
-    ep = cfg["endpoint"]
-    st.observe("service_binding", {"schema_version": SV, "source": "frozen_configuration", "previous_endpoint": ep, "effective_endpoint": ep}, stage="prepare")
-    env = {"platform": "Linux", "architecture": "x86_64", "kernel": "6.8.0", "cpu_model": "synth", "logical_cpus": 8, "memory_total_bytes": 16*1024**3, "gpu": {"backend": "not_used", "reason": "cpu_only_scope"}}
-    for s in ("start", "end"): st.observe("environment", deepcopy(env), stage=s)
-    st.observe("service_properties", {"build_info": PRISM_BUILD, "total_slots": 1, "default_generation_settings": {"n_ctx": 65536}, "model_path": cfg["model"]["local_path"], "chat_template": tpl}, stage="post_idle")
-    st.observe("identity", {"verification": "verified", "environment": env, "files": [{"path": cfg["model"]["template_path"], "sha256": t_sha}, {"path": cfg["engine"]["binary_path"], "sha256": b_sha}]}, stage="post_probe")
-    gk = ("seed", "temperature", "top_k", "top_p", "min_p", "presence_penalty", "repeat_penalty", "max_tokens")
-    st.observe("effective_parameters", {"parameters": {k: {"verification": "verified", "requested": cfg["generation"][k], "effective": cfg["generation"][k]} for k in gk}}, stage="stream")
-    st.observe("token_budgets", {"definition": "token-budgets.v2", "entries": [{"phase": "formal", "case_id": case["case_id"], "budget": {"verification": "verified", "source": "apply-template+tokenize:add_special,parse_special", "input_tokens": 100, "output_budget": 256, "template_prompt_sha256": "3"*64}}]}, stage="prepare")
-    rq = f"{rid}:formal:1"
-    wb = {**request_body(cfg, case["prompt"], stream=True), "ignore_eos": True}
-    eb = {"model": cfg["model"]["display_name"], "messages_sha256": messages_sha256(wb["messages"]), "stream": True, "generation": cfg["generation"]}
-    st.prepare_request(rq, "formal", 1, wb)
-    t0, t1 = 10**9, 2*10**9
-    for et, ph, d, ns in (
-        ("request_started", "formal", {"case_id": case["case_id"], "plan_index": 0, "attempt": 1, "body": eb}, t0-1),
-        ("arrival_capture", "formal", {"streaming": True, "source": "decoded_delta"}, t0),
-        ("http_response", "formal", {"status_code": 200}, t0+1),
-        ("block_arrived", "formal", {"index": 1, "channel": "content"}, t0+2),
-        ("content", "formal", {"text": "ok"}, t0+2),
-        ("usage", "formal", {"completion_tokens": 256, "prompt_tokens": 100, "source": "endpoint.usage", "scope": "completion_tokens"}, t1-3),
-        ("finish", "formal", {"raw_finish_reason": "length"}, t1-2),
-        ("engine_timings", "formal", capture_timings({"cache_n": cn, "prompt_n": 100-cn, "predicted_n": 256, "prompt_ms": pms, "predicted_ms": dms}, final=True), t1-1),
-        ("protocol_end", "formal", {}, t1),
-        ("request_finished", "formal", {"execution_state": "completed", "raw_finish_reason": "length", "budget_exhausted": True, "error_category": None, "protocol_complete": True, "t_send_ns": t0, "t_first_content_ns": t0+2, "t_first_answer_ns": t0+2, "t_terminal_ns": t1, "content": "ok", "reasoning": "", "completion_tokens": 256, "token_source": "endpoint.usage", "token_scope": "completion_tokens"}, t1),
-        ("score", "scoring", score_case(case, "ok", bnd["answer_policy"]), t1+1),
-        ("idle_observed", "formal", {"state": "idle", "source": "/slots:is_processing"}, t1+2),
-    ): st.event(et, ph, rq, d, monotonic_ns=ns)
-    st.sample({"phase": "formal", "request_id": rq, "metric_name": "system_mem_available", "value": 8*1024**3, "unit": "bytes", "source": "fixture", "read_started_ns": t0+10, "read_finished_ns": t0+11, "server_pid": None, "process_start_ticks": None, "missing_reason": None})
-    st.event("run_stopped", "finalizing", None, {"reason": "plan_finished"}, monotonic_ns=t1+10**9)
-    if seal: st.seal()
-    st.close()
-
-w = base/"w"; w.mkdir()
-c = lb.config.to_dict(); c.update(schema_version=SV, generation=deepcopy(GENERATION))
-c["model"].update(template_sha256=t_sha, display_name="parity-speed-model")
-c["engine"].update(binary_sha256=b_sha, startup_args=["--no-cache-prompt", "--no-cache-idle-slots", "--cache-ram", "0", "-m", c["model"]["local_path"], "-c", "65536", "-np", "1", "--reasoning", "off"])
-c["conditions"].update(context_size=65536, slots=1, cache_policy="disabled", model_loaded=True)
-c["execution"].update(repeats=1, concurrency=1, warmup_count=0, order="fixed", timeout_seconds=3)
-c["output"]["root"] = str(w)
-sb = w/"b.json"; sb.write_bytes(Path("benchmarks/bundles/zh-context-speed.json").read_bytes())
-c["bundle"] = {"path": str(sb), "version": "2026.10.1"}
-bnd = json.loads(sb.read_text(encoding="utf-8"))
-sp_dir = base/"sp"; sp = freeze(experiment_for(c, bnd), c, bnd, w/"s", sp_dir, w)
-
-def mk(name, n, *, seal_last=True, gap=False):
-    b = base/name; p, lm = open_batch(b, sp, False, source_identity=s_sha)
-    wid = p["experiment"]["workloads"][0]["workload_id"]
-    ps, ds = [380.0, 400.0, 420.0, 410.0, 390.0], [480.0, 500.0, 520.0, 510.0, 490.0]
-    for i in range(n): mk_run(b, p, lm[wid], i, seal=(seal_last or i < n-1), cn=(20 if gap and i == 0 else 0), pms=ps[i], dms=ds[i])
-    return b
-
-comp, part, unseal, gaps = mk("complete", 5), mk("partial", 2), mk("unsealed", 5, seal_last=False), mk("gaps", 5, gap=True)
-corr = base/"corrupt"; shutil.copytree(comp, corr); (corr/"runs/speed-run-0/events.jsonl").write_text("bad\n")
-def mutate(src, name, rel, key, val):
-    dst = base/name; shutil.copytree(src, dst)
-    d = json.loads((dst/rel).read_text()); d[key] = val; (dst/rel).write_bytes(jb(d)); return dst
-unsup = mutate(comp, "unsupported", "batch.json", "schema_version", 2)
-migr = mutate(comp, "migrated", "batch.json", "origin", "migrated")
-tamp = mutate(sp_dir, "tampered_plan", "plan.json", "plan_sha256", "0"*64)
-bad_json = base/"bad.json"; bad_json.write_text("{bad\n")
-
-ow = base/"ow"; ow.mkdir()
-oc = lb.config.to_dict(); oc["schema_version"] = SV; oc["generation"]["seed_support"] = "supported"
-oc["conditions"].update(cache_policy="disabled", model_loaded=True); oc["output"]["root"] = str(ow)
-ob = lb.bundle.to_dict(); ob["schema_version"] = SV; ob["cases"] = [deepcopy(ob["cases"][0])]
-op = freeze(compile_single_plan(oc, ob)["experiment"], oc, ob, ow, base/"op", ow)
-ns = base/"non_speed"; opl, olm = open_batch(ns, op, False, source_identity=s_sha)
-owid = opl["experiment"]["workloads"][0]["workload_id"]
-oc2, ob2 = olm[owid].config.to_dict(), olm[owid].bundle.to_dict()
-ost = TJ(ns/"runs", opl, opl["trials"][0]["trial_id"], oc2, ob2, run_id="ord-run-0", execution_mode="experiment",
-    scoring_context=ScoringContext(), configuration_source={"media_type": "application/json", "data": jb(oc2), "missing_reason": None})
-ost.observe("service_binding", {"schema_version": SV, "source": "frozen_configuration", "previous_endpoint": oc2["endpoint"], "effective_endpoint": oc2["endpoint"]}, stage="prepare")
-ost.event("run_stopped", "finalizing", None, {"reason": "plan_finished"}, monotonic_ns=10**9); ost.seal(); ost.close()
-
-print(json.dumps({k: str(v) for k, v in dict(
-    base=base, plan_dir=sp_dir, plan_file=sp, tampered_plan=tamp/"plan.json", bad_json=bad_json,
-    complete=comp, partial=part, unsealed=unseal, gaps=gaps, non_speed=ns, corrupt=corr, unsupported=unsup, migrated=migr,
-).items()}))
-`

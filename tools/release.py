@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Fast PR-compliant release helper for InferYard CLI and Studio."""
+"""Fast PR-compliant release helper for InferYard CLI, inferyardd, and Studio."""
 
 from __future__ import annotations
 
@@ -15,12 +15,9 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from release_files import (  # noqa: E402
-    CLI_CHANGELOG,
-    CLI_INIT,
-    CLI_LOCK,
-    CLI_PYPROJECT,
+    CHANGELOG,
     SEMVER_RE,
-    STUDIO_CONFIG,
+    STUDIO_VERSION,
     ReleaseError,
     compute_next_version,
     format_changelog_bullets,
@@ -28,21 +25,16 @@ from release_files import (  # noqa: E402
     prepend_changelog,
     read_versions,
     resolve_current_version,
-    update_init_version,
-    update_pyproject_version,
-    update_studio_config_version,
+    update_studio_version,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
 
 __all__ = [
-    "CLI_CHANGELOG",
-    "CLI_INIT",
-    "CLI_LOCK",
-    "CLI_PYPROJECT",
+    "CHANGELOG",
     "ROOT",
     "SEMVER_RE",
-    "STUDIO_CONFIG",
+    "STUDIO_VERSION",
     "ReleaseContext",
     "ReleaseError",
     "build_parser",
@@ -55,13 +47,10 @@ __all__ = [
     "preflight_git_and_gh",
     "prepend_changelog",
     "read_versions",
-    "refresh_uv_lock",
     "resolve_current_version",
     "run_local_checks",
     "run_release",
-    "update_init_version",
-    "update_pyproject_version",
-    "update_studio_config_version",
+    "update_studio_version",
 ]
 
 
@@ -122,31 +111,17 @@ def collect_commit_subjects(root: Path, since_tag: str | None) -> list[str]:
     return [line.strip() for line in out.splitlines() if line.strip()]
 
 
-def refresh_uv_lock(root: Path) -> None:
-    """Update ``cli/uv.lock`` cleanly offline first, falling back to online ``uv lock``."""
-    cli_dir = root / "cli"
-    try:
-        _run(["uv", "lock", "--offline"], cwd=cli_dir, capture=True)
-    except ReleaseError:
-        _run(["uv", "lock"], cwd=cli_dir, capture=True)
-    _run(["uv", "lock", "--check"], cwd=cli_dir, capture=True)
-
-
 def run_local_checks(root: Path) -> None:
     """Run fast local checks before committing or opening the release PR."""
-    cli_dir = root / "cli"
-    _run(["uv", "lock", "--check"], cwd=cli_dir)
-    _run(
-        [
-            "uv", "run", "--frozen", "ruff", "check",
-            "src", "tests", "scripts", "../tools", "../studio/scripts", "../studio/tests/ui",
-        ],
-        cwd=cli_dir,
-    )
-    _run(["uv", "run", "--frozen", "ty", "check"], cwd=cli_dir)
-    _run(["uv", "run", "--frozen", "python", "scripts/export_schemas.py", "--check"], cwd=cli_dir)
+    _run(["go", "run", "./cmd/export-schemas", "--check"], cwd=root)
+    _run(["go", "run", "./cmd/inferyard", "bundles", "verify"], cwd=root)
+    _run(["go", "run", "./cmd/inferyard", "catalog", "verify"], cwd=root)
     _run(
         [sys.executable, "-m", "unittest", "discover", "-s", "scripts", "-p", "test_*.py"],
+        cwd=root / "studio",
+    )
+    _run(
+        [sys.executable, "-m", "unittest", "discover", "-s", "tests/ui", "-p", "test_*.py"],
         cwd=root / "studio",
     )
     _run(
@@ -158,8 +133,8 @@ def run_local_checks(root: Path) -> None:
 def preflight_git_and_gh(
     root: Path, next_version: str, *, require_gh: bool, dry_run: bool
 ) -> list[str]:
-    """Validate CLI tools, git tree/branch/sync state, and unused branch/tag names."""
-    for tool in ["git", "uv"] + (["gh"] if require_gh else []):
+    """Validate required tools, git tree/branch/sync state, and unused branch/tag names."""
+    for tool in ["git", "go"] + (["gh"] if require_gh else []):
         if shutil.which(tool) is None:
             raise ReleaseError(f"Required executable not found in PATH: {tool}")
 
@@ -207,21 +182,15 @@ def preflight_git_and_gh(
 
 
 def _apply_version_bump(root: Path, current: str, next_version: str, bullets: list[str]) -> None:
-    edits = (
-        (CLI_PYPROJECT, update_pyproject_version),
-        (CLI_INIT, update_init_version),
-        (STUDIO_CONFIG, update_studio_config_version),
+    version_path = root / STUDIO_VERSION
+    version_path.write_text(
+        update_studio_version(version_path.read_text(encoding="utf-8"), current, next_version),
+        encoding="utf-8",
     )
-    for rel, updater in edits:
-        path = root / rel
-        path.write_text(
-            updater(path.read_text(encoding="utf-8"), current, next_version), encoding="utf-8"
-        )
 
-    cl_path = root / CLI_CHANGELOG
+    cl_path = root / CHANGELOG
     cl_text = cl_path.read_text(encoding="utf-8") if cl_path.is_file() else ""
     cl_path.write_text(prepend_changelog(cl_text, next_version, bullets), encoding="utf-8")
-    refresh_uv_lock(root)
     actual = resolve_current_version(root)
     if actual != next_version:
         raise ReleaseError(f"Version verification failed: expected {next_version}, got {actual}")
@@ -288,7 +257,7 @@ def _print_dry_run(
     tag_name = f"v{next_version}"
     print(f"Dry run: {current} -> {next_version} (tag {tag_name}, branch chore/release-{tag_name})")
     print("Files to update:")
-    for rel in (CLI_PYPROJECT, CLI_INIT, CLI_LOCK, CLI_CHANGELOG, STUDIO_CONFIG):
+    for rel in (STUDIO_VERSION, CHANGELOG):
         print(f"  - {rel.as_posix()}")
     print(f"\nChangelog preview:\n## {next_version}\n")
     print("\n".join(bullets) if bullets else "  (no commits since previous tag; pass --notes)")
@@ -364,7 +333,7 @@ def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseCont
     print(f"[2/7] Created branch {branch_name}")
 
     _apply_version_bump(root, current, next_version, bullets)
-    print(f"[3/7] Updated versions and CHANGELOG to {next_version}")
+    print(f"[3/7] Updated version and CHANGELOG to {next_version}")
 
     if args.no_check:
         print("[4/7] Skipped local checks (--no-check)")
@@ -372,9 +341,7 @@ def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseCont
         run_local_checks(root)
         print("[4/7] Local checks passed")
 
-    stage = [
-        p.as_posix() for p in (CLI_PYPROJECT, CLI_INIT, CLI_LOCK, CLI_CHANGELOG, STUDIO_CONFIG)
-    ]
+    stage = [p.as_posix() for p in (STUDIO_VERSION, CHANGELOG)]
     _run(["git", "add", "--", *stage], cwd=root, capture=True)
     _run(["git", "commit", "-m", f"chore(release): prepare {tag_name}"], cwd=root, capture=True)
     print(f"[5/7] Committed chore(release): prepare {tag_name}")
@@ -397,8 +364,7 @@ def run_release(args: argparse.Namespace, *, root: Path = ROOT, ctx: ReleaseCont
     actions_url = f"{repo_url}/actions/workflows/release.yml"
     print(
         f"[7/7] Pushed tag {tag_name}\n  Actions: {actions_url}\n"
-        f"  Release: {repo_url}/releases/tag/{tag_name}\n"
-        f"  PyPI:    https://pypi.org/project/inferyard/{next_version}/"
+        f"  Release: {repo_url}/releases/tag/{tag_name}"
     )
     if not args.no_watch:
         _watch_release_workflow(root, merge_sha, actions_url)
@@ -411,7 +377,7 @@ def build_parser() -> argparse.ArgumentParser:
     parser.add_argument("--dry-run", action="store_true", help="Preview changes without modifying anything")
     parser.add_argument("--prepare-only", action="store_true", help="Commit on release branch without pushing")
     parser.add_argument("--notes", action="append", default=None, help="Custom changelog bullet (repeatable)")
-    parser.add_argument("--no-check", action="store_true", help="Skip local ruff/schema/unit checks")
+    parser.add_argument("--no-check", action="store_true", help="Skip local schema/catalog/unit checks")
     parser.add_argument("--wait-pr-checks", action="store_true", help="Wait for PR checks before merging")
     parser.add_argument("--no-watch", action="store_true", help="Do not watch release.yml after pushing tag")
     return parser

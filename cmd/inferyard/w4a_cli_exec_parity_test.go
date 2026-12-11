@@ -15,7 +15,7 @@ import (
 	"inferyard/internal/evidence"
 )
 
-func TestW4aProbeAndSingleRunLiveParity(t *testing.T) {
+func TestW4aProbeAndSingleRunLive(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -29,7 +29,7 @@ func TestW4aProbeAndSingleRunLiveParity(t *testing.T) {
 	srv1 := w4aStartFakeServer(t, tmp, modelPath, "", "")
 	cfgPath, _ := w4aWriteLivePrismConfig(t, tmp, "live.toml", modelPath, tmplPath, bundlePath, filepath.Join(tmp, "runs"), srv1)
 
-	// 1. Go CLI `probe` -> exit 0, live stderr events, verified by BOTH Go & Python `verify`.
+	// 1. Go CLI `probe` -> exit 0, live stderr events, verified by `verify`.
 	pCode, pOut, pErr := runCLI(t, root, env, goBin, "probe", "--config", cfgPath)
 	if pCode != 0 {
 		t.Fatalf("go probe exit=%d stderr=%s stdout=%s", pCode, pErr, pOut)
@@ -52,9 +52,9 @@ func TestW4aProbeAndSingleRunLiveParity(t *testing.T) {
 	if probeDoc.Command != "probe" || probeDoc.Status != "finished" || probeDoc.RunID == nil || probeDoc.EvidenceDir == nil {
 		t.Fatalf("unexpected probe envelope: %s", pOut)
 	}
-	assertW4aVerifyBoth(t, root, goBin, env, *probeDoc.EvidenceDir, "verified")
+	assertW4aVerify(t, root, goBin, env, *probeDoc.EvidenceDir, "verified")
 
-	// 2. Go CLI `run --config` -> exit 0, complete, live stderr events, verified by Go & Python `verify`.
+	// 2. Go CLI `run --config` -> exit 0, complete, live stderr events, verified by `verify`.
 	rCode, rOut, rErr := runCLI(t, root, env, goBin, "run", "--config", cfgPath)
 	if rCode != 0 {
 		t.Fatalf("go run --config exit=%d stderr=%s stdout=%s", rCode, rErr, rOut)
@@ -77,9 +77,9 @@ func TestW4aProbeAndSingleRunLiveParity(t *testing.T) {
 	if runDoc.Command != "run" || runDoc.Status != "finished" || runDoc.Completeness != "complete" || runDoc.EvidenceDir == nil || len(runDoc.Limitations) != 0 {
 		t.Fatalf("unexpected run envelope: %s", rOut)
 	}
-	assertW4aVerifyBoth(t, root, goBin, env, *runDoc.EvidenceDir, "verified")
+	assertW4aVerify(t, root, goBin, env, *runDoc.EvidenceDir, "verified")
 
-	// 3. Stop srv1, start srv2, and verify `run --rerun-from` passes BOTH Go & Python `verify`.
+	// 3. Stop srv1, start srv2, and verify `run --rerun-from` passes `verify`.
 	srv1.stop()
 	srv2 := w4aStartFakeServer(t, tmp, modelPath, "", "")
 	rrCode, rrOut, rrErr := runCLI(t, root, env, goBin,
@@ -98,10 +98,10 @@ func TestW4aProbeAndSingleRunLiveParity(t *testing.T) {
 	if err := json.Unmarshal(rrOut, &rrDoc); err != nil || rrDoc.Status != "finished" || rrDoc.Completeness != "complete" || rrDoc.EvidenceDir == nil {
 		t.Fatalf("unexpected rerun envelope: %s", rrOut)
 	}
-	assertW4aVerifyBoth(t, root, goBin, env, *rrDoc.EvidenceDir, "verified")
+	assertW4aVerify(t, root, goBin, env, *rrDoc.EvidenceDir, "verified")
 }
 
-func TestW4aBatchPlanHandoffAndResumeParity(t *testing.T) {
+func TestW4aBatchPlanHandoffAndResume(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("live POSIX SIGINT interruption test runs on Unix")
 	}
@@ -258,7 +258,7 @@ func TestW4aBatchPlanHandoffAndResumeParity(t *testing.T) {
 		t.Fatalf("unexpected resume envelope: %s", out3)
 	}
 	for _, rdir := range doc3.Details.Runs {
-		assertW4aVerifyBoth(t, root, goBin, env, rdir, "verified")
+		assertW4aVerify(t, root, goBin, env, rdir, "verified")
 	}
-	assertW4aVerifyBoth(t, root, goBin, env, batchOut, "verified")
+	assertW4aVerify(t, root, goBin, env, batchOut, "verified")
 }

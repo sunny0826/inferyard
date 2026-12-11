@@ -13,8 +13,8 @@ import (
 	rt "inferyard/internal/runtime"
 )
 
-// resolveExecPath mirrors Python cli/request.py Path(raw).resolve() without
-// trimming whitespace and resolving symlinks left-to-right before applying "..".
+// resolveExecPath resolves raw paths without trimming whitespace,
+// expanding symlinks left-to-right before applying "..".
 func resolveExecPath(raw string) (string, error) {
 	return evidence.ResolvePath(raw)
 }

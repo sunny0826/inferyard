@@ -40,7 +40,7 @@ func makeW2bFakeVenv(t *testing.T, venvDir, distName string) string {
 	return pyBin
 }
 
-func TestW2bEngineDetectCLIParity(t *testing.T) {
+func TestW2bEngineDetectCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -72,42 +72,21 @@ func TestW2bEngineDetectCLIParity(t *testing.T) {
 		"CONDA_PREFIX":        "",
 		"POLYSTRATA_ROOT":     "",
 	})
-	args := []string{"engine", "detect", "--extra-path", llamaPath, "--extra-path", mlxVenv}
-	goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, args...)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("engine detect codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+	goCode, goOut, goErr := runCLI(t, root, env, goBin, "engine", "detect", "--extra-path", llamaPath, "--extra-path", mlxVenv)
+	if goCode != 0 {
+		t.Fatalf("engine detect exit=%d (%s)", goCode, goErr)
 	}
-	goCanon := canonicalizeJSON(t, "go engine detect", goOut)
-	pyCanon := canonicalizeJSON(t, "py engine detect", pyOut)
-	if goCanon != pyCanon {
-		t.Errorf("engine detect canonical mismatch:\nGO: %s\nPY: %s", goCanon, pyCanon)
+	goCanon := canonicalizeJSON(t, "engine detect", goOut)
+	doc := decodeJSONMap(t, "engine detect", goOut)
+	if doc["command"] != "engine detect" || doc["status"] != "detected" {
+		t.Fatalf("unexpected engine detect envelope: %s", goCanon)
 	}
 	if !strings.Contains(goCanon, llamaPath) || !strings.Contains(goCanon, `"family":"mlx-lm"`) {
 		t.Errorf("expected extra-path candidates in output: %s", goCanon)
 	}
 }
 
-func normalizeInitOut(t *testing.T, label string, raw []byte) string {
-	t.Helper()
-	val, err := canonicaljson.ParseStrict(raw)
-	if err != nil {
-		t.Fatalf("%s invalid JSON: %v\nraw=%s", label, err, raw)
-	}
-	doc := val.(map[string]any)
-	if det, ok := doc["details"].(map[string]any); ok {
-		if _, hasOut := det["out"]; hasOut {
-			det["out"] = "<OUT>"
-		}
-	}
-	out, err := canonicaljson.MarshalCompact(doc)
-	if err != nil {
-		t.Fatalf("%s marshal: %v", label, err)
-	}
-	return string(out)
-}
-
-func TestW2bEngineInitInstallationCLIParity(t *testing.T) {
+func TestW2bEngineInitInstallationCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -129,72 +108,63 @@ func TestW2bEngineInitInstallationCLIParity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. Valid init-installation parity + identical on-disk JSON content.
+	// 1. Valid init-installation + on-disk JSON content & engine check round-trip.
 	goOutPath := filepath.Join(tmp, "go-inst.json")
-	pyOutPath := filepath.Join(tmp, "py-inst.json")
 	goCode, goOut, goErr := runCLI(t, root, env, goBin,
 		"engine", "init-installation", "--family", "llama-cpp", "--executable", exePath, "--out", goOutPath,
 	)
-	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env,
-		"engine", "init-installation", "--family", "llama-cpp", "--executable", exePath, "--out", pyOutPath,
-	)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("init-installation codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+	if goCode != 0 {
+		t.Fatalf("init-installation exit=%d (%s)", goCode, goErr)
 	}
-	if normalizeInitOut(t, "go init", goOut) != normalizeInitOut(t, "py init", pyOut) {
-		t.Errorf("init-installation envelope mismatch:\nGO: %s\nPY: %s", goOut, pyOut)
+	doc := decodeJSONMap(t, "init-installation", goOut)
+	if doc["command"] != "engine init-installation" || doc["status"] != "prepared" {
+		t.Fatalf("unexpected envelope: %s", goOut)
 	}
 	goFile, err := os.ReadFile(goOutPath)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pyFile, err := os.ReadFile(pyOutPath)
+	parsedFile, err := canonicaljson.ParseStrict(goFile)
 	if err != nil {
-		t.Fatal(err)
+		t.Fatalf("written installation JSON invalid: %v", err)
 	}
-	if canonicalizeJSON(t, "go inst file", goFile) != canonicalizeJSON(t, "py inst file", pyFile) {
-		t.Errorf("written installation JSON differs:\nGO: %s\nPY: %s", goFile, pyFile)
+	instDoc := parsedFile.(map[string]any)
+	if instDoc["family"] != "llama-cpp" || instDoc["executable"] != exePath || instDoc["definition"] != "local-engine-installation.v1" {
+		t.Errorf("unexpected installation JSON: %s", goFile)
 	}
 
-	// 2. Existing output path -> exit 2 output_exists parity.
+	// 2. Existing output path -> exit 2 output_exists.
 	goDupCode, goDupOut, _ := runCLI(t, root, env, goBin,
 		"engine", "init-installation", "--family", "llama-cpp", "--executable", exePath, "--out", goOutPath,
 	)
-	pyDupCode, pyDupOut, _ := runW2bPythonCLI(t, root, env,
-		"engine", "init-installation", "--family", "llama-cpp", "--executable", exePath, "--out", pyOutPath,
-	)
-	if goDupCode != 2 || pyDupCode != 2 {
-		t.Fatalf("output_exists codes: go=%d py=%d want 2", goDupCode, pyDupCode)
-	}
-	if canonicalizeJSON(t, "go dup", goDupOut) != canonicalizeJSON(t, "py dup", pyDupOut) {
-		t.Errorf("output_exists mismatch:\nGO: %s\nPY: %s", goDupOut, pyDupOut)
+	if goDupCode != 2 || !strings.Contains(string(goDupOut), `"output_exists"`) {
+		t.Fatalf("output_exists: code=%d out=%s, want 2/output_exists", goDupCode, goDupOut)
 	}
 
-	// 3. Explicit --working-directory + repeatable --runtime-root & non-strata --data-dir parity.
+	// 3. Explicit --working-directory + repeatable --runtime-root & non-strata --data-dir rejection.
 	goCustom := filepath.Join(tmp, "go-custom.json")
-	pyCustom := filepath.Join(tmp, "py-custom.json")
-	customBase := []string{
+	gCustCode, gCustOut, gCustErr := runCLI(t, root, env, goBin,
 		"engine", "init-installation", "--family", "llama-cpp", "--executable", exePath,
 		"--working-directory", exeDir, "--runtime-root", exeDir, "--runtime-root", tmp,
+		"--out", goCustom,
+	)
+	if gCustCode != 0 {
+		t.Fatalf("custom init exit=%d (%s) out=%s", gCustCode, gCustErr, gCustOut)
 	}
-	gCustCode, gCustOut, gCustErr := runCLI(t, root, env, goBin, append(append([]string{}, customBase...), "--out", goCustom)...)
-	pCustCode, pCustOut, pCustErr := runW2bPythonCLI(t, root, env, append(append([]string{}, customBase...), "--out", pyCustom)...)
-	if gCustCode != 0 || pCustCode != 0 {
-		t.Fatalf("custom init codes: go=%d (%s) py=%d (%s)", gCustCode, gCustErr, pCustCode, pCustErr)
+	custRaw, err := os.ReadFile(goCustom)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if normalizeInitOut(t, "go custom init", gCustOut) != normalizeInitOut(t, "py custom init", pCustOut) {
-		t.Errorf("custom init mismatch:\nGO: %s\nPY: %s", gCustOut, pCustOut)
+	custDoc := decodeJSONMap(t, "custom inst", custRaw)
+	if roots, _ := custDoc["runtime_roots"].([]any); len(roots) != 2 {
+		t.Errorf("expected 2 runtime_roots, got %+v", custDoc["runtime_roots"])
 	}
 	gDataCode, gDataOut, _ := runCLI(t, root, env, goBin,
 		"engine", "init-installation", "--family", "llama-cpp", "--executable", exePath,
 		"--data-dir", tmp, "--out", filepath.Join(tmp, "go-data.json"),
 	)
-	pDataCode, pDataOut, _ := runW2bPythonCLI(t, root, env,
-		"engine", "init-installation", "--family", "llama-cpp", "--executable", exePath,
-		"--data-dir", tmp, "--out", filepath.Join(tmp, "py-data.json"),
-	)
-	if gDataCode != 2 || pDataCode != 2 || canonicalizeJSON(t, "go data-dir", gDataOut) != canonicalizeJSON(t, "py data-dir", pDataOut) {
-		t.Errorf("non-strata --data-dir mismatch: go=%d (%s) py=%d (%s)", gDataCode, gDataOut, pDataCode, pDataOut)
+	if gDataCode != 2 || !strings.Contains(string(gDataOut), `"local_engine_data_dir_polystrata_only"`) {
+		t.Errorf("non-strata --data-dir: code=%d out=%s, want 2/local_engine_data_dir_polystrata_only", gDataCode, gDataOut)
 	}
 
 	// 4. Invalid --family & missing required flags -> exit 2 invalid_input.
@@ -204,12 +174,8 @@ func TestW2bEngineInitInstallationCLIParity(t *testing.T) {
 		{"engine", "init-installation", "--executable", exePath, "--out", filepath.Join(tmp, "x.json")},
 	} {
 		gCode, gOut, _ := runCLI(t, root, env, goBin, bad...)
-		pCode, _, _ := runW2bPythonCLI(t, root, env, bad...)
-		if gCode != 2 || pCode != 2 {
-			t.Errorf("%v codes: go=%d py=%d want 2", bad, gCode, pCode)
-		}
-		if !strings.Contains(string(gOut), `"invalid_input"`) {
-			t.Errorf("%v expected invalid_input: %s", bad, gOut)
+		if gCode != 2 || !strings.Contains(string(gOut), `"invalid_input"`) {
+			t.Errorf("%v: code=%d out=%s, want 2/invalid_input", bad, gCode, gOut)
 		}
 	}
 }

@@ -24,7 +24,9 @@ import (
 	"testing"
 	"time"
 
-	"inferyard/internal/contracts/canonicaljson"
+	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+
+	"inferyard/internal/contracts/schemas"
 )
 
 func w4bStartLocalTLSServer(t *testing.T, dir string, h http.Handler) (*httptest.Server, string) {
@@ -72,12 +74,27 @@ func w4bStartLocalTLSServer(t *testing.T, dir string, h http.Handler) (*httptest
 	return srv, certPath
 }
 
-func TestW4bCatalogCurationParity(t *testing.T) {
+func assertMatrixPlanSchema(t *testing.T, label string, raw []byte) {
+	t.Helper()
+	sch, err := schemas.Compile("matrix_plan")
+	if err != nil {
+		t.Fatalf("compile matrix_plan schema: %v", err)
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("%s invalid JSON: %v", label, err)
+	}
+	if err := sch.Validate(doc); err != nil {
+		t.Fatalf("%s failed matrix_plan.schema.json validation: %v\nraw=%s", label, err, raw)
+	}
+}
+
+func TestW4bCatalogCuration(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
 
-	// 1. catalog plan-matrix parity (planned + --out + empty).
+	// 1. catalog plan-matrix (planned + --out + schema validation + empty).
 	baseCatRaw, err := os.ReadFile(filepath.Join(root, "models", "catalog.json"))
 	if err != nil {
 		t.Fatal(err)
@@ -106,44 +123,32 @@ func TestW4bCatalogCurationParity(t *testing.T) {
 	})
 
 	goPlanOut := filepath.Join(tmp, "go-matrix-plan.json")
-	pyPlanOut := filepath.Join(tmp, "py-matrix-plan.json")
-	normPlan := func(t *testing.T, raw []byte, outFile string) string {
-		t.Helper()
-		var doc map[string]any
-		if err := json.Unmarshal(raw, &doc); err != nil {
-			t.Fatalf("invalid JSON: %v\n%s", err, raw)
-		}
-		if det, ok := doc["details"].(map[string]any); ok {
-			if mp, ok := det["matrix_plan"].(map[string]any); ok {
-				mp["run_id"] = "<RUN_ID>"
-			}
-			if _, has := det["written_plan_path"]; has {
-				det["written_plan_path"] = "<OUT>"
-			}
-		}
-		b, _ := canonicaljson.MarshalCompact(doc)
-		return strings.ReplaceAll(string(b), outFile, "<OUT>")
-	}
 	goCode, goOut, goErr := runCLI(t, root, env, goBin,
 		"catalog", "plan-matrix", "--node", "mac-node", "--hardware-json", hwPath,
 		"--suite", "zh-core", "--reasoning-mode", "off", "--models-dir", modelsDir, "--out", goPlanOut)
-	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env,
-		"catalog", "plan-matrix", "--node", "mac-node", "--hardware-json", hwPath,
-		"--suite", "zh-core", "--reasoning-mode", "off", "--models-dir", modelsDir, "--out", pyPlanOut)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("plan-matrix failed: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+	if goCode != 0 {
+		t.Fatalf("plan-matrix failed: code=%d (%s) out=%s", goCode, goErr, goOut)
 	}
-	if normPlan(t, goOut, goPlanOut) != normPlan(t, pyOut, pyPlanOut) {
-		t.Fatalf("plan-matrix mismatch:\nGO: %s\nPY: %s", goOut, pyOut)
+	planDoc := decodeJSONMap(t, "plan-matrix", goOut)
+	if planDoc["command"] != "catalog plan-matrix" || planDoc["status"] != "planned" {
+		t.Fatalf("unexpected plan-matrix envelope: %s", goOut)
 	}
+	diskPlan, err := os.ReadFile(goPlanOut)
+	if err != nil {
+		t.Fatalf("read written matrix plan: %v", err)
+	}
+	assertMatrixPlanSchema(t, "written matrix plan", diskPlan)
+
 	// Empty catalog -> status "empty", exit 0.
-	goECode, goEOut, _ := runCLI(t, root, env, goBin, "catalog", "plan-matrix", "--hardware-json", hwPath, "--models-dir", emptyModelsDir)
-	pyECode, pyEOut, _ := runW2bPythonCLI(t, root, env, "catalog", "plan-matrix", "--hardware-json", hwPath, "--models-dir", emptyModelsDir)
-	if goECode != 0 || pyECode != 0 || normPlan(t, goEOut, "") != normPlan(t, pyEOut, "") {
-		t.Fatalf("plan-matrix empty mismatch: go=%d (%s) py=%d (%s)", goECode, goEOut, pyECode, pyEOut)
+	goECode, goEOut, goEErr := runCLI(t, root, env, goBin, "catalog", "plan-matrix", "--hardware-json", hwPath, "--models-dir", emptyModelsDir)
+	if goECode != 0 {
+		t.Fatalf("plan-matrix empty failed: code=%d (%s) out=%s", goECode, goEErr, goEOut)
+	}
+	if emptyDoc := decodeJSONMap(t, "plan-matrix empty", goEOut); emptyDoc["status"] != "empty" {
+		t.Fatalf("expected status=empty, got %s", goEOut)
 	}
 
-	// 2. catalog import-evidence parity (imported exit 0 + rejected exit 2).
+	// 2. catalog import-evidence (imported exit 0 + rejected exit 2).
 	var parsedCat struct {
 		Models []struct {
 			Artifacts []struct {
@@ -171,29 +176,24 @@ func TestW4bCatalogCurationParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	goEvModels := filepath.Join(tmp, "ev-go")
-	pyEvModels := filepath.Join(tmp, "ev-py")
-	for _, d := range []string{goEvModels, pyEvModels} {
-		_ = os.MkdirAll(d, 0o755)
-		_ = os.WriteFile(filepath.Join(d, "catalog.json"), baseCatRaw, 0o600)
-	}
+	_ = os.MkdirAll(goEvModels, 0o755)
+	_ = os.WriteFile(filepath.Join(goEvModels, "catalog.json"), baseCatRaw, 0o600)
 	giCode, giOut, giErr := runCLI(t, root, env, goBin, "catalog", "import-evidence", "--report", summaryReport, "--models-dir", goEvModels)
-	piCode, piOut, piErr := runW2bPythonCLI(t, root, env, "catalog", "import-evidence", "--report", summaryReport, "--models-dir", pyEvModels)
-	if giCode != 0 || piCode != 0 {
-		t.Fatalf("import-evidence failed: go=%d (%s) py=%d (%s)", giCode, giErr, piCode, piErr)
+	if giCode != 0 {
+		t.Fatalf("import-evidence failed: code=%d (%s) out=%s", giCode, giErr, giOut)
 	}
-	if normalizeInitEnvelope(t, "go", giOut, goEvModels) != normalizeInitEnvelope(t, "py", piOut, pyEvModels) {
-		t.Fatalf("import-evidence mismatch:\nGO: %s\nPY: %s", giOut, piOut)
+	if impDoc := decodeJSONMap(t, "import-evidence", giOut); impDoc["status"] != "imported" {
+		t.Fatalf("expected status=imported, got %s", giOut)
+	}
+	if _, err := os.Stat(filepath.Join(goEvModels, "evidence", knownAID+".json")); err != nil {
+		t.Fatalf("expected evidence file created for %s: %v", knownAID, err)
 	}
 	grCode, grOut, _ := runCLI(t, root, env, goBin, "catalog", "import-evidence", "--report", summaryReport, "--artifact-id", "unknown-id-xyz", "--models-dir", goEvModels)
-	prCode, prOut, _ := runW2bPythonCLI(t, root, env, "catalog", "import-evidence", "--report", summaryReport, "--artifact-id", "unknown-id-xyz", "--models-dir", pyEvModels)
-	if grCode != 2 || prCode != 2 {
-		t.Fatalf("import-evidence rejected codes: go=%d py=%d, want 2", grCode, prCode)
-	}
-	if normalizeInitEnvelope(t, "go", grOut, goEvModels) != normalizeInitEnvelope(t, "py", prOut, pyEvModels) {
-		t.Fatalf("import-evidence rejected mismatch:\nGO: %s\nPY: %s", grOut, prOut)
+	if grCode != 2 {
+		t.Fatalf("import-evidence rejected code=%d, want 2 (out=%s)", grCode, grOut)
 	}
 
-	// 3. catalog add parity against local fake TLS HuggingFace server.
+	// 3. catalog add against local fake TLS HuggingFace server.
 	if runtime.GOOS == "windows" {
 		return
 	}
@@ -226,7 +226,7 @@ func TestW4bCatalogCurationParity(t *testing.T) {
 		"catalog", "add", "--source", hfURL, "--no-mirror-probe", "--model", "demo-7b",
 		"--artifact-id", "model-demo-7b-q4km", "--quantization", "Q4_K_M", "--models-dir", goAddDir)
 	if gaCode != 0 {
-		t.Fatalf("go catalog add failed: exit=%d stderr=%s stdout=%s", gaCode, gaErr, gaOut)
+		t.Fatalf("catalog add failed: exit=%d stderr=%s stdout=%s", gaCode, gaErr, gaOut)
 	}
 	var addEnvDoc struct {
 		Command      string         `json:"command"`
@@ -235,16 +235,19 @@ func TestW4bCatalogCurationParity(t *testing.T) {
 		Details      map[string]any `json:"details"`
 	}
 	if err := json.Unmarshal(gaOut, &addEnvDoc); err != nil {
-		t.Fatalf("invalid go catalog add JSON: %v\n%s", err, gaOut)
+		t.Fatalf("invalid catalog add JSON: %v\n%s", err, gaOut)
 	}
 	if addEnvDoc.Command != "catalog add" || addEnvDoc.Status != "added" || addEnvDoc.Completeness != "complete" || addEnvDoc.Details["artifact_id"] != "model-demo-7b-q4km" {
-		t.Fatalf("unexpected go catalog add envelope: %s", gaOut)
+		t.Fatalf("unexpected catalog add envelope: %s", gaOut)
 	}
-	// Resulting catalog.json must pass BOTH Go & Python `catalog verify` and `catalog pending` with identical JSON.
-	assertW3aParityMatch(t, root, goBin, env, []string{"catalog", "verify", "--models-dir", goAddDir}, 0, true)
-	assertW3aParityMatch(t, root, goBin, env, []string{"catalog", "pending", "--suite", "zh-core", "--models-dir", goAddDir}, 0, true)
+	// Resulting catalog.json must pass `catalog verify` and show up in `catalog pending`.
+	assertGoCLIExpect(t, root, goBin, env, []string{"catalog", "verify", "--models-dir", goAddDir}, 0, false)
+	pendCanon, _ := assertGoCLIExpect(t, root, goBin, env, []string{"catalog", "pending", "--suite", "zh-core", "--models-dir", goAddDir}, 0, false)
+	if !strings.Contains(pendCanon, "model-demo-7b-q4km") {
+		t.Errorf("expected newly added artifact in catalog pending: %s", pendCanon)
+	}
 
-	// Duplicate artifact ContractError on Go CLI (exit 2, field=catalog_add).
+	// Duplicate artifact ContractError (exit 2).
 	dupCode, dupOut, _ := runCLI(t, root, netEnv, goBin,
 		"catalog", "add", "--source", hfURL, "--no-mirror-probe", "--model", "demo-7b",
 		"--artifact-id", "model-demo-7b-q4km", "--models-dir", goAddDir)
@@ -252,13 +255,13 @@ func TestW4bCatalogCurationParity(t *testing.T) {
 		t.Fatalf("duplicate catalog add expected exit 2 already exists, got code=%d out=%s", dupCode, dupOut)
 	}
 
-	// Offline Go-vs-Python CLI parity on catalog add preparation errors (invalid URL, bad proxy, missing token env).
+	// Offline preparation errors (invalid URL, bad proxy, missing token env).
 	for _, errArgs := range [][]string{
 		{"catalog", "add", "--source", "https://example.invalid/bad.gguf", "--no-mirror-probe", "--model", "demo-bad", "--models-dir", goAddDir},
 		{"catalog", "add", "--source", hfURL, "--no-mirror-probe", "--proxy-origin", "ftp://bad-proxy", "--model", "demo-bad", "--models-dir", goAddDir},
 		{"catalog", "add", "--source", hfURL, "--no-mirror-probe", "--token-env", "W4B_MISSING_TOKEN_ENV", "--model", "demo-bad", "--models-dir", goAddDir},
 	} {
-		assertW3aParityMatch(t, root, goBin, netEnv, errArgs, 2, true)
+		assertGoCLIExpect(t, root, goBin, netEnv, errArgs, 2, true)
 	}
 }
 

@@ -2,7 +2,6 @@ package reporting
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -12,56 +11,13 @@ import (
 	"inferyard/internal/evidence"
 )
 
-const pyCompareVerifyScript = `
-import json, sys
-from pathlib import Path
-from types import SimpleNamespace
-from inferyard.contracts.validation import json_bytes
-from inferyard.reporting.comparison_report import (
-    verify_comparison, verify_repetition_summary, write_comparison, write_repetition_summary,
-)
-
-op = sys.argv[1]
-payload = json.loads(sys.stdin.read())
-if op == "write_compare":
-    req = SimpleNamespace(
-        left=Path(payload["left"]).resolve(),
-        right=Path(payload["right"]).resolve(),
-        out=Path(payload["out"]).resolve(),
-        comparison_mode=payload.get("mode"),
-        left_overhead=Path(payload["left_overhead"]).resolve() if payload.get("left_overhead") else None,
-        right_overhead=Path(payload["right_overhead"]).resolve() if payload.get("right_overhead") else None,
-    )
-    res = write_comparison(req)
-elif op == "verify_compare":
-    roots = tuple((Path(a).resolve(), Path(b).resolve()) for a, b in payload.get("source_roots", []))
-    res = verify_comparison(Path(payload["root"]).resolve(), source_roots=roots)
-elif op == "write_repeat":
-    res = write_repetition_summary(Path(payload["batch"]).resolve(), Path(payload["out"]).resolve())
-elif op == "verify_repeat":
-    res = verify_repetition_summary(Path(payload["out"]).resolve())
-else:
-    raise ValueError(op)
-sys.stdout.buffer.write(json_bytes(res))
-`
-
-func runPyCompareOp(t *testing.T, op string, payload map[string]any) []byte {
-	t.Helper()
-	stdin, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return runPython(t, pyCompareVerifyScript, stdin, op)
-}
-
-func TestComparisonReportParity(t *testing.T) {
+func TestComparisonReportContracts(t *testing.T) {
 	fx := buildCompareReportsFixtures(t)
 	ctx := context.Background()
 
-	t.Run("write_and_bidirectional_verify_with_overhead", func(t *testing.T) {
+	t.Run("write_and_verify_with_overhead", func(t *testing.T) {
 		tmp := t.TempDir()
 		goOut := filepath.Join(tmp, "go-cmp")
-		pyOut := filepath.Join(tmp, "py-cmp")
 		opts := BuildComparisonOptions{
 			Mode:          "model",
 			LeftOverhead:  fx.LeftOverhead,
@@ -71,79 +27,70 @@ func TestComparisonReportParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("WriteComparison: %v", err)
 		}
-		pyDetails := runPyCompareOp(t, "write_compare", map[string]any{
-			"left": fx.LeftRun, "right": fx.RightRun, "out": pyOut,
-			"mode": "model", "left_overhead": fx.LeftOverhead, "right_overhead": fx.RightOverhead,
-		})
-		// In-memory details keep absolute source paths and must match Python byte-for-byte.
-		assertJSONParity(t, "WriteComparison details", goDetails, pyDetails)
-		// On-disk comparison.json uses relative paths; goOut & pyOut are siblings in tmp so bytes must match identically!
-		goDisk, err := os.ReadFile(filepath.Join(goOut, "comparison.json"))
-		if err != nil {
-			t.Fatal(err)
+		assertCanonicalValid(t, "WriteComparison details", goDetails)
+		if asString(goDetails["requested_mode"]) != "model" {
+			t.Fatalf("requested_mode=%v, want model", goDetails["requested_mode"])
 		}
-		pyDisk, err := os.ReadFile(filepath.Join(pyOut, "comparison.json"))
-		if err != nil {
-			t.Fatal(err)
+		if asString(goDetails["difference_direction"]) != "right_minus_left" {
+			t.Fatalf("difference_direction=%v, want right_minus_left", goDetails["difference_direction"])
 		}
-		assertBytesParity(t, "comparison.json on-disk", goDisk, pyDisk)
+		if fv, _ := strictInt(goDetails["format_version"]); fv != 6 {
+			t.Fatalf("format_version=%v, want 6", goDetails["format_version"])
+		}
+		if pa := asMap(goDetails["performance_analysis"]); pa == nil || !asBool(pa["eligible"]) {
+			t.Fatalf("expected eligible performance_analysis with overhead, got %v", goDetails["performance_analysis"])
+		}
+		diskDoc, err := evidence.ReadJSONObject(filepath.Join(goOut, "comparison.json"))
+		if err != nil {
+			t.Fatalf("read comparison.json: %v", err)
+		}
+		if len(asMapSlice(diskDoc["source_runs"])) != 2 {
+			t.Fatalf("expected 2 source_runs in comparison.json, got %v", diskDoc["source_runs"])
+		}
 
-		// Bidirectional verify: Go verifies Python output, Python verifies Go output.
-		goVer, err := VerifyComparison(ctx, pyOut, nil)
+		goVer, err := VerifyComparison(ctx, goOut, nil)
 		if err != nil {
-			t.Fatalf("Go VerifyComparison(pyOut): %v", err)
+			t.Fatalf("VerifyComparison(goOut): %v", err)
 		}
-		pyVer := runPyCompareOp(t, "verify_compare", map[string]any{"root": goOut})
-		assertJSONParity(t, "VerifyComparison result", goVer, pyVer)
-		if _, err := ReadVerifiedComparison(ctx, goOut, nil); err != nil {
-			t.Fatalf("Go ReadVerifiedComparison(goOut): %v", err)
+		assertCanonicalValid(t, "VerifyComparison result", goVer)
+		verified, err := ReadVerifiedComparison(ctx, goOut, nil)
+		if err != nil {
+			t.Fatalf("ReadVerifiedComparison(goOut): %v", err)
 		}
+		assertCanonicalValid(t, "ReadVerifiedComparison", verified)
 	})
 
 	t.Run("source_root_remap_and_unsealed_mode_auto", func(t *testing.T) {
 		tmp := t.TempDir()
 		goOut := filepath.Join(tmp, "go-unsealed")
-		pyOut := filepath.Join(tmp, "py-unsealed")
 		goDetails, err := WriteComparison(ctx, fx.LeftRun, fx.UnsealedRight, goOut, BuildComparisonOptions{})
 		if err != nil {
 			t.Fatalf("WriteComparison(unsealed): %v", err)
 		}
-		pyDetails := runPyCompareOp(t, "write_compare", map[string]any{
-			"left": fx.LeftRun, "right": fx.UnsealedRight, "out": pyOut,
-		})
-		assertJSONParity(t, "WriteComparison unsealed details", goDetails, pyDetails)
+		assertCanonicalValid(t, "WriteComparison unsealed details", goDetails)
 		if goDetails["requested_mode"] != nil {
 			t.Fatalf("expected requested_mode=nil, got %#v", goDetails["requested_mode"])
 		}
 
-		// Relocate the entire comparison output + copied runs and verify with --source-root.
+		// Relocate copied runs and verify with --source-root.
 		movedRuns := filepath.Join(tmp, "moved-runs")
 		if err := os.MkdirAll(movedRuns, 0o755); err != nil {
 			t.Fatal(err)
 		}
 		movedLeft := copyDirForMutation(t, fx.LeftRun)
 		movedRight := copyDirForMutation(t, fx.UnsealedRight)
-		// Place copied runs under movedRuns with original basenames.
-		dstLeft := filepath.Join(movedRuns, filepath.Base(fx.LeftRun))
-		dstRight := filepath.Join(movedRuns, filepath.Base(fx.UnsealedRight))
-		if err := os.Rename(movedLeft, dstLeft); err != nil {
+		if err := os.Rename(movedLeft, filepath.Join(movedRuns, filepath.Base(fx.LeftRun))); err != nil {
 			t.Fatal(err)
 		}
-		if err := os.Rename(movedRight, dstRight); err != nil {
+		if err := os.Rename(movedRight, filepath.Join(movedRuns, filepath.Base(fx.UnsealedRight))); err != nil {
 			t.Fatal(err)
 		}
-		origRunsDir := filepath.Dir(fx.LeftRun)
-		remaps := [][2]string{{origRunsDir, movedRuns}}
-
+		remaps := [][2]string{{filepath.Dir(fx.LeftRun), movedRuns}}
 		goVer, err := VerifyComparison(ctx, goOut, remaps)
 		if err != nil {
-			t.Fatalf("Go VerifyComparison(source_roots): %v", err)
+			t.Fatalf("VerifyComparison(source_roots): %v", err)
 		}
-		pyVer := runPyCompareOp(t, "verify_compare", map[string]any{
-			"root":         goOut,
-			"source_roots": [][]string{{origRunsDir, movedRuns}},
-		})
-		assertJSONParity(t, "VerifyComparison source_roots", goVer, pyVer)
+		assertCanonicalValid(t, "VerifyComparison source_roots", goVer)
 	})
 
 	t.Run("negative_checks_and_tamper_rejection", func(t *testing.T) {
@@ -160,22 +107,19 @@ func TestComparisonReportParity(t *testing.T) {
 			t.Fatalf("WriteComparison: %v", err)
 		}
 
-		// Tamper field -> comparison_recomputation_mismatch
+		// Tamper field -> comparison_recomputation_mismatch.
 		tampered := copyDirForMutation(t, validOut)
 		raw, err := evidence.ReadJSONObject(filepath.Join(tampered, "comparison.json"))
 		if err != nil {
 			t.Fatal(err)
 		}
 		raw["difference_direction"] = "left_minus_right"
-		b, _ := canonicaljson.MarshalCompact(raw)
-		if err := os.WriteFile(filepath.Join(tampered, "comparison.json"), b, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		writeCanonicalFile(t, filepath.Join(tampered, "comparison.json"), raw)
 		if _, err := VerifyComparison(ctx, tampered, nil); !evidence.IsEvidenceCode(err, "comparison_recomputation_mismatch") {
 			t.Fatalf("expected comparison_recomputation_mismatch, got %v", err)
 		}
 
-		// Extra file -> comparison_format_invalid
+		// Extra file -> comparison_format_invalid.
 		extraDir := copyDirForMutation(t, validOut)
 		if err := os.WriteFile(filepath.Join(extraDir, "extra.txt"), []byte("x"), 0o600); err != nil {
 			t.Fatal(err)
@@ -184,23 +128,24 @@ func TestComparisonReportParity(t *testing.T) {
 			t.Fatalf("expected comparison_format_invalid, got %v", err)
 		}
 
-		// Unsupported format version -> UnsupportedFormatError
+		// Unsupported format version -> UnsupportedFormatError.
 		badFmtDir := copyDirForMutation(t, validOut)
 		raw2, _ := evidence.ReadJSONObject(filepath.Join(badFmtDir, "comparison.json"))
-		raw2["format_version"] = 4
-		b2, _ := canonicaljson.MarshalCompact(raw2)
-		if err := os.WriteFile(filepath.Join(badFmtDir, "comparison.json"), b2, 0o600); err != nil {
-			t.Fatal(err)
-		}
+		raw2["format_version"] = int64(4)
+		writeCanonicalFile(t, filepath.Join(badFmtDir, "comparison.json"), raw2)
 		var ufe *evidence.UnsupportedFormatError
 		if _, err := VerifyComparison(ctx, badFmtDir, nil); !errors.As(err, &ufe) || ufe.Artifact != "comparison" {
 			t.Fatalf("expected UnsupportedFormatError(comparison), got %v", err)
 		}
 
-		// Legacy v5 write & verify succeeds
+		// Legacy v5 write & verify succeeds.
 		v5Out := filepath.Join(tmp, "v5")
-		if _, err := WriteComparison(ctx, fx.LeftRun, fx.RightRun, v5Out, BuildComparisonOptions{Mode: "model", LegacyV5: true}); err != nil {
+		v5Doc, err := WriteComparison(ctx, fx.LeftRun, fx.RightRun, v5Out, BuildComparisonOptions{Mode: "model", LegacyV5: true})
+		if err != nil {
 			t.Fatalf("WriteComparison(v5): %v", err)
+		}
+		if fv, _ := strictInt(v5Doc["format_version"]); fv != 5 {
+			t.Fatalf("legacy v5 format_version=%v, want 5", v5Doc["format_version"])
 		}
 		if _, err := VerifyComparison(ctx, v5Out, nil); err != nil {
 			t.Fatalf("VerifyComparison(v5): %v", err)
@@ -208,40 +153,37 @@ func TestComparisonReportParity(t *testing.T) {
 	})
 }
 
-func TestRepeatReportParity(t *testing.T) {
+func TestRepeatReportContracts(t *testing.T) {
 	fx := buildCompareReportsFixtures(t)
 	ctx := context.Background()
 
-	t.Run("write_and_bidirectional_verify", func(t *testing.T) {
+	t.Run("write_and_verify", func(t *testing.T) {
 		tmp := t.TempDir()
 		goOut := filepath.Join(tmp, "go-repeat")
-		pyOut := filepath.Join(tmp, "py-repeat")
 
 		goSummary, err := WriteRepeatSummary(ctx, fx.RepeatBatch, goOut)
 		if err != nil {
 			t.Fatalf("WriteRepeatSummary: %v", err)
 		}
-		pySummary := runPyCompareOp(t, "write_repeat", map[string]any{"batch": fx.RepeatBatch, "out": pyOut})
-		assertJSONParity(t, "WriteRepeatSummary result", goSummary, pySummary)
+		assertCanonicalValid(t, "WriteRepeatSummary result", goSummary)
+		if len(asMapSlice(goSummary["groups"])) != 1 {
+			t.Fatalf("expected 1 repeat group, got %v", goSummary["groups"])
+		}
+		if len(asMapSlice(goSummary["source_runs"])) != 2 {
+			t.Fatalf("expected 2 source_runs, got %v", goSummary["source_runs"])
+		}
 
 		for _, name := range []string{"repetition-summary.json", "plan.json", "analysis-0000.json"} {
-			goBytes, err := os.ReadFile(filepath.Join(goOut, name))
-			if err != nil {
-				t.Fatalf("read go %s: %v", name, err)
+			if _, err := os.Stat(filepath.Join(goOut, name)); err != nil {
+				t.Fatalf("expected output %s: %v", name, err)
 			}
-			pyBytes, err := os.ReadFile(filepath.Join(pyOut, name))
-			if err != nil {
-				t.Fatalf("read py %s: %v", name, err)
-			}
-			assertBytesParity(t, "repeat "+name, goBytes, pyBytes)
 		}
 
-		goVer, err := VerifyRepeatSummary(ctx, pyOut)
+		goVer, err := VerifyRepeatSummary(ctx, goOut)
 		if err != nil {
-			t.Fatalf("Go VerifyRepeatSummary(pyOut): %v", err)
+			t.Fatalf("VerifyRepeatSummary: %v", err)
 		}
-		pyVer := runPyCompareOp(t, "verify_repeat", map[string]any{"out": goOut})
-		assertJSONParity(t, "VerifyRepeatSummary result", goVer, pyVer)
+		assertCanonicalValid(t, "VerifyRepeatSummary result", goVer)
 	})
 
 	t.Run("unsealed_and_tamper_rejections", func(t *testing.T) {

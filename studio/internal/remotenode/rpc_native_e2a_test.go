@@ -18,31 +18,6 @@ func startNativeAgentForTest(t *testing.T) (*pairedHubHarness, *Agent, remote.Co
 	return startNativeAgentForTestOnHarness(t, startPairedHubHarness(t))
 }
 
-func findRepoPython(t *testing.T) string {
-	t.Helper()
-	dir, err := os.Getwd()
-	if err != nil {
-		return ""
-	}
-	for range 8 {
-		for _, rel := range []string{
-			filepath.Join("cli", ".venv", "bin", "python"),
-			filepath.Join("cli", ".venv", "Scripts", "python.exe"),
-		} {
-			cand := filepath.Join(dir, rel)
-			if info, statErr := os.Stat(cand); statErr == nil && !info.IsDir() {
-				return cand
-			}
-		}
-		parent := filepath.Dir(dir)
-		if parent == dir {
-			break
-		}
-		dir = parent
-	}
-	return ""
-}
-
 func TestNativeModelRootsGetSetAndValidationWithoutBridge(t *testing.T) {
 	h, _, peer := startNativeAgentForTest(t)
 	extraA := filepath.Join(t.TempDir(), "models-a")

@@ -83,21 +83,16 @@ func TestEngineFitEnginesMaterializesAndRunsHelp(t *testing.T) {
 		t.Fatalf("formal script mismatch: err=%v len=%d want=%d", err, len(formalGot), len(formalWant))
 	}
 
-	// Execute materialized script with python3 --help and verify exit 0.
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		pyBin, err = exec.LookPath("python")
-	}
-	if err != nil {
-		t.Skip("python3/python not found on PATH")
-	}
-	cmd := exec.CommandContext(ctx, pyBin, serverScript, "--help")
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("python3 %s --help failed: %v\noutput:\n%s", serverScript, err, string(out))
-	}
-	if !strings.Contains(string(out), "--model") {
-		t.Fatalf("expected --model in --help output, got:\n%s", string(out))
+	// If a host python3 interpreter is present, also verify the embedded mlx_server.py parses --help.
+	if pyBin, err := exec.LookPath("python3"); err == nil {
+		cmd := exec.CommandContext(ctx, pyBin, "-B", serverScript, "--help")
+		out, runErr := cmd.CombinedOutput()
+		if runErr != nil {
+			t.Fatalf("python3 %s --help failed: %v\noutput:\n%s", serverScript, runErr, string(out))
+		}
+		if !strings.Contains(string(out), "--model") {
+			t.Fatalf("expected --model in --help output, got:\n%s", string(out))
+		}
 	}
 }
 

@@ -312,17 +312,15 @@ func TestW5FreshEngineFitEnginesMaterializesAndRunsBothHelp(t *testing.T) {
 		t.Fatalf("sibling local_engine/mlx_server.py unreadable or mismatch: err=%v len=%d want=%d", err, len(got), len(formalWant))
 	}
 
-	pyBin, err := exec.LookPath("python3")
-	if err != nil {
-		t.Skip("python3 not found on PATH")
-	}
-	for _, script := range []string{serverScript, formalScript} {
-		out, runErr := exec.CommandContext(ctx, pyBin, script, "--help").CombinedOutput()
-		if runErr != nil {
-			t.Fatalf("%s %s --help failed: %v\n%s", pyBin, script, runErr, string(out))
-		}
-		if !strings.Contains(string(out), "--model") {
-			t.Fatalf("%s --help output missing --model:\n%s", script, string(out))
+	if pyBin, err := exec.LookPath("python3"); err == nil {
+		for _, script := range []string{serverScript, formalScript} {
+			out, runErr := exec.CommandContext(ctx, pyBin, "-B", script, "--help").CombinedOutput()
+			if runErr != nil {
+				t.Fatalf("%s %s --help failed: %v\n%s", pyBin, script, runErr, string(out))
+			}
+			if !strings.Contains(string(out), "--model") {
+				t.Fatalf("%s --help output missing --model:\n%s", script, string(out))
+			}
 		}
 	}
 }

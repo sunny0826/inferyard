@@ -143,12 +143,8 @@ func TestW4cMCPRealBinaryStdioLifecycle(t *testing.T) {
 	}
 }
 
-func TestW4cGoPythonMCPParity(t *testing.T) {
-	cliDir := filepath.Join(repoRoot(t), "cli")
-	uvPath, err := exec.LookPath("uv")
-	if err != nil {
-		t.Skip("uv not available for Go/Python parity check")
-	}
+func TestW4cMCPProtocolAndSchemaContracts(t *testing.T) {
+	root := repoRoot(t)
 	goBin := buildW4cCLI(t)
 
 	plan := w4cSamplePlan(version)
@@ -167,55 +163,50 @@ func TestW4cGoPythonMCPParity(t *testing.T) {
 		payload.WriteByte('\n')
 	}
 
-	runMCP := func(cmd *exec.Cmd) []any {
-		t.Helper()
-		cmd.Stdin = bytes.NewReader(payload.Bytes())
-		cmd.Env = append(os.Environ(), "INFERYARD_NO_DAEMON=1")
-		out, err := cmd.Output()
+	cmd := exec.Command(goBin, "mcp")
+	cmd.Stdin = bytes.NewReader(payload.Bytes())
+	cmd.Env = append(os.Environ(), "INFERYARD_NO_DAEMON=1")
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("mcp failed: %v", err)
+	}
+	lines := strings.Split(strings.TrimSpace(string(out)), "\n")
+	if len(lines) != len(reqs) {
+		t.Fatalf("reply count=%d want %d\nraw=%s", len(lines), len(reqs), out)
+	}
+	replies := make([]map[string]any, len(lines))
+	for i, l := range lines {
+		val, pErr := canonicaljson.ParseStrict([]byte(l))
+		if pErr != nil {
+			t.Fatalf("parse line %d (%q): %v", i+1, l, pErr)
+		}
+		replies[i] = val.(map[string]any)["result"].(map[string]any)
+	}
+
+	if replies[0]["protocolVersion"] != "2025-03-26" {
+		t.Errorf("initialize protocolVersion=%v want 2025-03-26", replies[0]["protocolVersion"])
+	}
+	tools := replies[1]["tools"].([]any)
+	if len(tools) != 4 {
+		t.Fatalf("tools/list count=%d want 4", len(tools))
+	}
+	for idx, sName := range []string{"matrix_plan", "matrix_summary"} {
+		diskRaw, err := os.ReadFile(filepath.Join(root, "schemas", sName+".schema.json"))
 		if err != nil {
-			t.Fatalf("mcp %v failed: %v", cmd.Args, err)
+			t.Fatal(err)
 		}
-		lines := strings.Split(strings.TrimSpace(string(out)), "\n")
-		res := make([]any, 0, len(lines))
-		for _, l := range lines {
-			val, pErr := canonicaljson.ParseStrict([]byte(l))
-			if pErr != nil {
-				t.Fatalf("parse line %q: %v", l, pErr)
-			}
-			res = append(res, val)
+		sc := replies[2+idx]["structuredContent"]
+		gotRaw, _ := canonicaljson.MarshalCompact(sc)
+		if string(gotRaw) != canonicalizeJSON(t, sName, diskRaw) {
+			t.Errorf("MCP schema(%s) differs from schemas/%s.schema.json", sName, sName)
 		}
-		return res
 	}
-
-	c := exec.Command(uvPath, "run", "--frozen", "python", "-c", "import inferyard")
-	c.Dir = cliDir
-	if out, err2 := c.CombinedOutput(); err2 != nil {
-		t.Skipf("python cli venv unavailable: %v (%s)", err2, out)
+	validSC := replies[4]["structuredContent"].(map[string]any)
+	if validSC["valid"] != true {
+		t.Errorf("expected valid=true for current version plan, got %+v", validSC)
 	}
-
-	pyCmd := exec.Command(uvPath, "run", "--frozen", "python", "-m", "inferyard", "mcp")
-	pyCmd.Dir = cliDir
-	goReplies := runMCP(exec.Command(goBin, "mcp"))
-	pyReplies := runMCP(pyCmd)
-	if len(goReplies) != len(pyReplies) {
-		t.Fatalf("reply count mismatch: go=%d py=%d", len(goReplies), len(pyReplies))
-	}
-	for i := range goReplies {
-		goObj := goReplies[i].(map[string]any)["result"].(map[string]any)
-		pyObj := pyReplies[i].(map[string]any)["result"].(map[string]any)
-		if scGo, hasSC := goObj["structuredContent"]; hasSC {
-			scPy := pyObj["structuredContent"]
-			bGo, _ := canonicaljson.Marshal(scGo, canonicaljson.Options{})
-			bPy, _ := canonicaljson.Marshal(scPy, canonicaljson.Options{})
-			if !bytes.Equal(bGo, bPy) {
-				t.Fatalf("reply %d structuredContent mismatch:\nGO: %s\nPY: %s", i+1, bGo, bPy)
-			}
-			continue
-		}
-		bGo, _ := canonicaljson.Marshal(goObj, canonicaljson.Options{})
-		bPy, _ := canonicaljson.Marshal(pyObj, canonicaljson.Options{})
-		if !bytes.Equal(bGo, bPy) {
-			t.Fatalf("reply %d result mismatch:\nGO: %s\nPY: %s", i+1, bGo, bPy)
-		}
+	mismatchSC := replies[5]["structuredContent"].(map[string]any)
+	if mismatchSC["valid"] != false {
+		t.Errorf("expected valid=false for mismatched version plan, got %+v", mismatchSC)
 	}
 }
