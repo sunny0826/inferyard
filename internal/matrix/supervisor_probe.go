@@ -1,6 +1,7 @@
 package matrix
 
 import (
+	"bytes"
 	"context"
 	"crypto/rand"
 	"encoding/hex"
@@ -31,7 +32,9 @@ func (s *ServiceSupervisor) loadReceipts() {
 			continue
 		}
 		var rec map[string]any
-		if err := json.Unmarshal(raw, &rec); err != nil || rec == nil {
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&rec); err != nil || rec == nil {
 			continue
 		}
 		sid := asString(rec["service_id"])

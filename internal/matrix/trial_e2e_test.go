@@ -240,7 +240,8 @@ func TestMatrixNodeTrialExecutorEndToEndWithFakeServer(t *testing.T) {
 	exec.ReadyTimeout = 15 * time.Second
 	if runtime.GOOS == "linux" {
 		// Linux CI VMs often lack /sys/class/power_supply and cpufreq governor/epp,
-		// so provide a consistent Linux environment snapshot while keeping real
+		// so CreateCandidate records ac_online=true and "unknown" for missing fields.
+		// Mirror those fallbacks in the live snapshot while keeping real
 		// StaticPreflight process/listener/file/hostlock checks intact.
 		linuxEnv := func(ctx context.Context, _ map[string]any) (map[string]any, error) {
 			snap, err := platforms.EnvironmentSnapshot(ctx, nil)
@@ -250,14 +251,10 @@ func TestMatrixNodeTrialExecutorEndToEndWithFakeServer(t *testing.T) {
 			if snap["ac_online"] == nil {
 				snap["ac_online"] = true
 			}
-			if s, _ := snap["profile"].(string); s == "" || s == "unknown" {
-				snap["profile"] = "balanced"
-			}
-			if s, _ := snap["governor"].(string); s == "" || s == "unknown" {
-				snap["governor"] = "powersave"
-			}
-			if s, _ := snap["epp"].(string); s == "" || s == "unknown" {
-				snap["epp"] = "balance_performance"
+			for _, key := range []string{"profile", "governor", "epp"} {
+				if s, _ := snap[key].(string); s == "" {
+					snap[key] = "unknown"
+				}
 			}
 			return snap, nil
 		}
@@ -320,5 +317,60 @@ func TestMatrixNodeTrialExecutorEndToEndWithFakeServer(t *testing.T) {
 	})
 	if err != nil || code2 != ExitComplete || summary2["status"] != "complete" || resumedCalls != 0 {
 		t.Fatalf("unexpected idempotent resume: code=%d err=%v calls=%d", code2, err, resumedCalls)
+	}
+}
+
+func TestSupervisorReopenStopsOwnedServer(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("live single run not supported on Windows")
+	}
+	tmp := t.TempDir()
+	answersPath := writeJSONTestFile(t, filepath.Join(tmp, "answers.json"), map[string]string{})
+	modelPath := writeMinimalTestGGUF(t, filepath.Join(tmp, "models", "fake.gguf"))
+	engineBin := buildFakeLlamaServer(t, filepath.Join(tmp, "engines", "good", "llama-server"), answersPath)
+	stateDir := filepath.Join(tmp, "node-state")
+
+	first := NewNodeTrialExecutor(stateDir)
+	first.ReadyTimeout = 15 * time.Second
+	if err := first.Open(); err != nil {
+		t.Fatalf("first Open: %v", err)
+	}
+	defer first.Close()
+
+	ep, err := first.Supervisor.StartAndWait(context.Background(), map[string]any{
+		"engine_path":   engineBin,
+		"engine_name":   "Good",
+		"engine_family": "llama-cpp",
+		"model_path":    modelPath,
+		"model_name":    "M",
+		"context_size":  4096,
+	})
+	if err != nil {
+		t.Fatalf("StartAndWait: %v", err)
+	}
+	if !processIdentityMatches(ep.ServerPID, ep.StartTicks) {
+		t.Fatalf("expected live server pid=%d ticks=%d before reopen", ep.ServerPID, ep.StartTicks)
+	}
+
+	reopened := NewNodeTrialExecutor(stateDir)
+	reopened.ReadyTimeout = 15 * time.Second
+	if err := reopened.Open(); err != nil {
+		t.Fatalf("reopened Open: %v", err)
+	}
+	defer reopened.Close()
+
+	svc, ok := reopened.Supervisor.services[ep.ServiceID]
+	if !ok {
+		t.Fatalf("expected service %q in reopened supervisor", ep.ServiceID)
+	}
+	if svc.pid != ep.ServerPID || svc.startTicks != ep.StartTicks || svc.port <= 0 {
+		t.Fatalf("expected restored identity pid=%d ticks=%d port>0, got pid=%d ticks=%d port=%d",
+			ep.ServerPID, ep.StartTicks, svc.pid, svc.startTicks, svc.port)
+	}
+	if svc.status != "stopped" {
+		t.Fatalf("expected status=stopped after reopen cleanup, got %q", svc.status)
+	}
+	if processIdentityMatches(ep.ServerPID, ep.StartTicks) {
+		t.Fatalf("server pid=%d still alive after reopen StopOwned", ep.ServerPID)
 	}
 }
