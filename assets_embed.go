@@ -19,3 +19,6 @@ var SchemasFS embed.FS
 //go:embed cli/src/inferyard/data/community/configs/*.example.toml
 //go:embed cli/src/inferyard/data/community/profile/*.json
 var DataFS embed.FS
+
+//go:embed studio/VERSION
+var StudioVersionRaw string

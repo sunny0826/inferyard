@@ -7,15 +7,16 @@ import (
 
 	"inferyard/internal/analysis"
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 )
 
 const (
 	// ComparisonFormatVersion is the active offline comparison.json format version.
 	ComparisonFormatVersion = 6
-
-	defaultToolVersion = "0.0.49"
 )
+
+var defaultToolVersion = embedded.ToolVersion()
 
 var comparisonSupportedFormats = []any{5, ComparisonFormatVersion}
 

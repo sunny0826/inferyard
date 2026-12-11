@@ -7,13 +7,26 @@ import (
 	"strings"
 
 	"inferyard/internal/contracts/schemas"
-	_ "inferyard/internal/embedded"
+	"inferyard/internal/embedded"
 )
 
 var (
-	version       = "0.0.49"
+	version       = ""
 	installSource = "release"
 )
+
+func init() {
+	if strings.TrimSpace(version) == "" {
+		version = embedded.ToolVersion()
+	}
+}
+
+func effectiveVersion() string {
+	if v := strings.TrimPrefix(strings.TrimSpace(version), "v"); v != "" {
+		return v
+	}
+	return embedded.ToolVersion()
+}
 
 func main() {
 	os.Exit(run(os.Args[1:]))
@@ -26,11 +39,11 @@ func run(args []string) int {
 	}
 	switch args[0] {
 	case "--version", "-V", "version":
-		v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+		v := effectiveVersion()
 		_, _ = fmt.Fprintf(os.Stdout, "inferyard %s source=%s\n", v, installSource)
 		return exitOK
 	case "--versions":
-		v := strings.TrimPrefix(strings.TrimSpace(version), "v")
+		v := effectiveVersion()
 		payload := map[string]any{
 			"tool_version":              v,
 			"source":                    installSource,

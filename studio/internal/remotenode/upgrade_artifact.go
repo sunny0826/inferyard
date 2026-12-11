@@ -31,13 +31,7 @@ const (
 )
 
 // SupportedInferyarddTargets lists all release (GOOS, GOARCH) pairs published for inferyardd.
-var SupportedInferyarddTargets = [][2]string{
-	{"darwin", "arm64"},
-	{"darwin", "amd64"},
-	{"linux", "amd64"},
-	{"linux", "arm64"},
-	{"windows", "amd64"},
-}
+var SupportedInferyarddTargets = [][2]string{{"darwin", "arm64"}, {"darwin", "amd64"}, {"linux", "amd64"}, {"linux", "arm64"}, {"windows", "amd64"}}
 
 var (
 	upgradeSemverRE = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+$`)
@@ -65,11 +59,9 @@ func parseUpgradeParams(raw json.RawMessage) (string, string, *remote.RPCError) 
 	if !upgradeSemverRE.MatchString(ver) {
 		return "", "", &remote.RPCError{Code: "invalid_params", Message: "invalid version"}
 	}
-	rawProxy, hasProxyOrigin := params["proxy_origin"]
-	if !hasProxyOrigin || rawProxy == nil {
-		if alias, okAlias := params["proxy"]; okAlias && alias != nil {
-			rawProxy = alias
-		}
+	rawProxy := params["proxy_origin"]
+	if rawProxy == nil {
+		rawProxy = params["proxy"]
 	}
 	proxyOrigin, rpcErr := parseOptionalUpgradeProxy(rawProxy)
 	if rpcErr != nil {
@@ -79,17 +71,11 @@ func parseUpgradeParams(raw json.RawMessage) (string, string, *remote.RPCError) 
 }
 
 func parseOptionalUpgradeProxy(raw any) (string, *remote.RPCError) {
-	if raw == nil {
+	if raw == nil || raw == "" {
 		return "", nil
 	}
 	s, ok := raw.(string)
-	if !ok {
-		return "", &remote.RPCError{Code: "invalid_params", Message: "invalid proxy_origin"}
-	}
-	if s == "" {
-		return "", nil
-	}
-	if validateProxyOrigin(s) != nil {
+	if !ok || validateProxyOrigin(s) != nil {
 		return "", &remote.RPCError{Code: "invalid_params", Message: "invalid proxy_origin"}
 	}
 	parsed, err := url.Parse(s)
@@ -114,11 +100,10 @@ func inferyarddBinaryName(goos string) string {
 }
 
 func officialInferyarddAssetName(ver, goos, goarch string) string {
-	suffix := ""
 	if goos == "windows" {
-		suffix = ".exe"
+		return fmt.Sprintf("inferyardd-v%s-%s-%s.exe", ver, goos, goarch)
 	}
-	return fmt.Sprintf("inferyardd-v%s-%s-%s%s", ver, goos, goarch, suffix)
+	return fmt.Sprintf("inferyardd-v%s-%s-%s", ver, goos, goarch)
 }
 
 func officialInferyarddReleaseURLs(ver, assetName string) (string, string) {
@@ -136,11 +121,8 @@ func hasASCIIControlChars(s string) bool {
 }
 
 func validateTrustedUpgradeURL(rawURL string) (*url.URL, *remote.RPCError) {
-	if rawURL == "" || hasASCIIControlChars(rawURL) {
-		return nil, &remote.RPCError{Code: "untrusted_download_host", Message: "invalid download URL"}
-	}
 	parsed, err := url.Parse(rawURL)
-	if err != nil {
+	if rawURL == "" || hasASCIIControlChars(rawURL) || err != nil {
 		return nil, &remote.RPCError{Code: "untrusted_download_host", Message: "invalid download URL"}
 	}
 	host := strings.TrimSuffix(strings.ToLower(parsed.Hostname()), ".")
@@ -167,35 +149,26 @@ func checkTrustedUpgradeRedirect(req *http.Request, via []*http.Request) error {
 }
 
 func newTrustedUpgradeHTTPClient(proxyOrigin string, baseTransport *http.Transport) (*http.Client, *remote.RPCError) {
-	var transport *http.Transport
-	if baseTransport != nil {
-		transport = baseTransport.Clone()
-	} else {
-		transport = http.DefaultTransport.(*http.Transport).Clone()
+	if baseTransport == nil {
+		baseTransport = http.DefaultTransport.(*http.Transport)
 	}
+	transport := baseTransport.Clone()
+	transport.Proxy = http.ProxyFromEnvironment
 	if proxyOrigin != "" {
 		proxyURL, err := url.Parse(proxyOrigin)
 		if err != nil {
 			return nil, &remote.RPCError{Code: "invalid_params", Message: "invalid proxy_origin"}
 		}
 		transport.Proxy = http.ProxyURL(proxyURL)
-	} else {
-		transport.Proxy = http.ProxyFromEnvironment
 	}
-	return &http.Client{
-		Transport:     transport,
-		Timeout:       upgradeHTTPTimeout,
-		CheckRedirect: checkTrustedUpgradeRedirect,
-	}, nil
+	return &http.Client{Transport: transport, Timeout: upgradeHTTPTimeout, CheckRedirect: checkTrustedUpgradeRedirect}, nil
 }
 
 func fetchTrustedUpgradeBytes(ctx context.Context, rawURL, proxyOrigin string) ([]byte, error) {
 	return fetchTrustedUpgradeBytesWithTransport(ctx, rawURL, proxyOrigin, nil)
 }
 
-func fetchTrustedUpgradeBytesWithTransport(
-	ctx context.Context, rawURL, proxyOrigin string, baseTransport *http.Transport,
-) ([]byte, error) {
+func fetchTrustedUpgradeBytesWithTransport(ctx context.Context, rawURL, proxyOrigin string, baseTransport *http.Transport) ([]byte, error) {
 	if _, rpcErr := validateTrustedUpgradeURL(rawURL); rpcErr != nil {
 		return nil, rpcErr
 	}
@@ -386,9 +359,9 @@ func writeSyncAndChmodExecutable(tmp *os.File, tmpName string, data []byte) erro
 
 var userBinSymlinkSeq atomic.Uint64
 
-func refreshUserBinEntryBestEffort(stateDir, stagedBin string, binBytes []byte, skipUV bool) {
+func refreshUserBinEntryBestEffort(stateDir, stagedBin string, binBytes []byte, skipHostRefresh bool) {
 	if runtime.GOOS == "windows" {
-		refreshWindowsUserBinEntry(binBytes, skipUV)
+		refreshWindowsUserBinEntry(binBytes, skipHostRefresh)
 		return
 	}
 	refreshPOSIXUserBinSymlink(stateDir, stagedBin)
@@ -415,10 +388,7 @@ func refreshPOSIXUserBinSymlink(stateDir, stagedBin string) {
 	if !isPathStrictlyWithin(resolvePathLikePython(target), resolvePathLikePython(runtimeDir)) {
 		return
 	}
-	tmpLink := filepath.Join(
-		filepath.Dir(linkPath),
-		fmt.Sprintf(".inferyardd-%d-%d.tmp", os.Getpid(), userBinSymlinkSeq.Add(1)),
-	)
+	tmpLink := filepath.Join(filepath.Dir(linkPath), fmt.Sprintf(".inferyardd-%d-%d.tmp", os.Getpid(), userBinSymlinkSeq.Add(1)))
 	if err := os.Symlink(stagedBin, tmpLink); err != nil {
 		return
 	}
@@ -427,12 +397,12 @@ func refreshPOSIXUserBinSymlink(stateDir, stagedBin string) {
 	}
 }
 
-func refreshWindowsUserBinEntry(binBytes []byte, skipUV bool) {
+func refreshWindowsUserBinEntry(binBytes []byte, skipHostRefresh bool) {
 	localAppData := strings.TrimSpace(os.Getenv("LOCALAPPDATA"))
 	if localAppData == "" {
 		return
 	}
-	if skipUV && !isPathStrictlyWithin(resolvePathLikePython(localAppData), resolvePathLikePython(os.TempDir())) {
+	if skipHostRefresh && !isPathStrictlyWithin(resolvePathLikePython(localAppData), resolvePathLikePython(os.TempDir())) {
 		return
 	}
 	destPath := filepath.Join(localAppData, "inferyard", "bin", "inferyardd.exe")

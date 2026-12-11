@@ -14,6 +14,9 @@ import (
 	"syscall"
 	"time"
 
+	"inferyard/internal/embedded"
+	"inferyard/internal/extensions"
+	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/localnode"
@@ -25,7 +28,10 @@ func effectiveVersion() string {
 	if v := strings.TrimPrefix(strings.TrimSpace(version), "v"); v != "" {
 		return v
 	}
-	if v := strings.TrimPrefix(strings.TrimSpace(core.Version), "v"); v != "" {
+	if v := strings.TrimPrefix(strings.TrimSpace(core.Version), "v"); v != "" && v != "dev" {
+		return v
+	}
+	if v := embedded.ToolVersion(); v != "" {
 		return v
 	}
 	return "dev"
@@ -69,7 +75,7 @@ func runWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	case "mcp":
 		return runMCPCommand(args[1:], stdin, stdout, stderr)
 	case "_internal":
-		return runInternalCommand(args[1:], stdout, stderr)
+		return runInternalCommand(args[1:], stdin, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "unknown command: %s\n", args[0])
 		printUsage(stderr)
@@ -242,14 +248,22 @@ func writeJSON(w io.Writer, value any) error {
 	return enc.Encode(value)
 }
 
-func runInternalCommand(args []string, stdout, stderr io.Writer) int {
+func runInternalCommand(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory)")
+		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory, extension-guard, matrix-run)")
 		return 2
 	}
 	switch args[0] {
 	case "sample-memory":
 		return runInternalSampleMemory(args[1:], stdout, stderr)
+	case "extension-guard":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return extensions.RunExtensionGuardWorker(ctx, args[1:], stdin, stdout, stderr)
+	case "matrix-run":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return matrix.RunMatrixWorker(ctx, args[1:], effectiveVersion(), stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "_internal: unknown subcommand %q\n", args[0])
 		return 2

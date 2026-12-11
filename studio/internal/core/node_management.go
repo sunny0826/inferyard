@@ -375,12 +375,6 @@ func (s *Service) DeleteNodeAsset(ctx context.Context, nodeID, targetPath, kind 
 	return nil
 }
 
-var (
-	nodeUpgradeCallTimeout      = 20 * time.Minute
-	nodeUpgradeReconnectTimeout = 3 * time.Minute
-	nodeUpgradePollInterval     = 500 * time.Millisecond
-)
-
 func NodeCLIOutdated(nodeVersion, hubVersion string) bool {
 	node, okNode := version.ParseSemver(strings.TrimSpace(nodeVersion))
 	hub, okHub := version.ParseSemver(strings.TrimSpace(hubVersion))
@@ -388,6 +382,9 @@ func NodeCLIOutdated(nodeVersion, hubVersion string) bool {
 }
 
 func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *ApiError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
 	if s.nodes == nil || !validNodeID(nodeID) {
 		return NodeRecord{}, Err("not_found")
 	}
@@ -400,84 +397,12 @@ func (s *Service) UpgradeNode(ctx context.Context, nodeID string) (NodeRecord, *
 		return NodeRecord{}, Conflict("node_upgrade_not_needed")
 	}
 	nodeOS := cmp.Or(strings.TrimSpace(snap.Record.OS), strings.TrimSpace(snap.Record.Platform))
-	if failure := s.dispatchNodeUpgrade(ctx, nodeID, target, nodeOS); failure != nil {
+	bridge := strings.TrimPrefix(strings.TrimSpace(nodeUpgradeBridgeVersion), "v")
+	if needsBridgeUpgradeHop(snap.Record.CLIVersion, target, bridge) {
+		return s.upgradeNodeTwoHop(ctx, nodeID, bridge, target, nodeOS)
+	}
+	if failure := s.dispatchNodeUpgrade(ctx, nodeID, target, target, nodeOS); failure != nil {
 		return NodeRecord{}, failure
 	}
 	return s.waitForNodeUpgrade(ctx, nodeID, target)
-}
-
-func (s *Service) dispatchNodeUpgrade(ctx context.Context, nodeID, target, nodeOS string) *ApiError {
-	params := map[string]string{"version": target}
-	if proxy := str(s.Settings().Effective.DownloadProxy); proxy != "" {
-		params["proxy_origin"] = proxy
-	}
-	callCtx, cancel := context.WithTimeout(ctx, nodeUpgradeCallTimeout)
-	defer cancel()
-	failure := s.nodes.call(callCtx, nodeID, remote.MethodNodeCLIUpgrade, params, nil)
-	if failure == nil || failure.Code == "node_offline" {
-		return nil
-	}
-	return formatNodeUpgradeCallError(ctx, failure, target, nodeOS)
-}
-
-func (s *Service) waitForNodeUpgrade(ctx context.Context, nodeID, target string) (NodeRecord, *ApiError) {
-	answered, confirmed := "", ""
-	var confirmedPeer remote.NodePeer
-	deadline := time.Now().Add(nodeUpgradeReconnectTimeout)
-	for time.Now().Before(deadline) {
-		if !sleepContext(ctx, nodeUpgradePollInterval) {
-			return NodeRecord{}, Err("cancelled")
-		}
-		answered = ""
-		if snap, err := s.Node(nodeID); err != nil || !snap.Online {
-			continue
-		}
-		var peer remote.NodePeer
-		if answered, peer = s.pingNodeVersion(ctx, nodeID); answered == target {
-			return s.nodes.recordCLIVersion(nodeID, answered)
-		}
-		if answered != "" {
-			confirmed, confirmedPeer = answered, peer
-		}
-	}
-	return s.finishTimedOutUpgrade(ctx, nodeID, answered, confirmed, confirmedPeer)
-}
-
-func (s *Service) finishTimedOutUpgrade(ctx context.Context, nodeID, answered, confirmed string, confirmedPeer remote.NodePeer) (NodeRecord, *ApiError) {
-	if ctx.Err() != nil {
-		return NodeRecord{}, Err("cancelled")
-	}
-	if current, failure := s.nodes.peer(nodeID); failure == nil && confirmed != "" && current == confirmedPeer {
-		if _, failure := s.nodes.recordCLIVersion(nodeID, confirmed); failure != nil {
-			return NodeRecord{}, failure
-		}
-	}
-	if answered != "" {
-		return NodeRecord{}, Err("node_upgrade_version_mismatch")
-	}
-	return NodeRecord{}, Err("node_upgrade_timeout")
-}
-
-func (m *NodeManager) recordCLIVersion(nodeID, version string) (NodeRecord, *ApiError) {
-	record, apiErr := m.updateRecord(nodeID, func(r *NodeRecord) { r.CLIVersion = version })
-	if apiErr == nil || apiErr.Code == "internal_error" {
-		m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
-	}
-	return record, apiErr
-}
-
-func (s *Service) pingNodeVersion(ctx context.Context, nodeID string) (string, remote.NodePeer) {
-	peer, failure := s.nodes.peer(nodeID)
-	if failure != nil {
-		return "", nil
-	}
-	pingCtx, cancel := context.WithTimeout(ctx, nodeProbeTimeout)
-	defer cancel()
-	var ping struct {
-		CLIVersion string `json:"cli_version"`
-	}
-	if peer.Call(pingCtx, remote.MethodNodePing, struct{}{}, &ping) != nil {
-		return "", peer
-	}
-	return strings.TrimPrefix(ping.CLIVersion, "v"), peer
 }

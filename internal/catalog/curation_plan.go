@@ -6,17 +6,19 @@ import (
 	"regexp"
 	"time"
 
+	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
 )
 
 const (
-	defaultPlanSuite           = "zh-core"
-	defaultPlanSmokeSuite      = "zh-smoke"
-	defaultPlanSmokeMinPass    = 0.6
-	defaultPlanReasoningMode   = "on"
-	defaultPlanMaxModels       = 8
-	defaultPlanExpectedVersion = "0.0.49"
+	defaultPlanSuite         = "zh-core"
+	defaultPlanSmokeSuite    = "zh-smoke"
+	defaultPlanSmokeMinPass  = 0.6
+	defaultPlanReasoningMode = "on"
+	defaultPlanMaxModels     = 8
 )
+
+var defaultPlanExpectedVersion = embedded.ToolVersion()
 
 var curationSlugRE = regexp.MustCompile(`[^a-z0-9._-]+`)
 

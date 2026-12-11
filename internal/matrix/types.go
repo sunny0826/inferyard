@@ -2,18 +2,26 @@ package matrix
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"flag"
+	"fmt"
 	"io"
+	"os"
+	"strings"
 	"time"
 
+	"inferyard/internal/embedded"
 	"inferyard/internal/evidence"
+	"inferyard/internal/redaction"
 )
+
+// DefaultVersion matches studio/VERSION (or embedded.VersionOverride at link time).
+var DefaultVersion = embedded.ToolVersion()
 
 const (
 	// SchemaVersion is the active v3 schema version for matrix_plan and matrix_summary.
 	SchemaVersion = evidence.SchemaVersion
-	// DefaultVersion matches the repository release version when no explicit version is supplied.
-	DefaultVersion = "0.0.49"
 	// MaxReportTrials is the upper bound matching studio_report's 1..100 trial limit.
 	MaxReportTrials = 100
 	// NodeStateDir holds the private service supervisor state inside a matrix output directory.
@@ -173,4 +181,204 @@ type CommandEnvelope struct {
 	EvidenceDir  *string
 	Limitations  []string
 	Details      map[string]any
+}
+
+type workerResultEnvelope struct {
+	Command      string   `json:"command"`
+	Status       string   `json:"status"`
+	Completeness string   `json:"completeness"`
+	RunID        *string  `json:"run_id"`
+	EvidenceDir  *string  `json:"evidence_dir"`
+	Limitations  []string `json:"limitations"`
+	Details      any      `json:"details"`
+}
+
+// RunMatrixWorker executes the hidden `_internal matrix-run` self-exec worker entrypoint
+// using the exact flag, stderr start-marker, JSON stdout envelope, and exit-code contract
+// of `inferyard matrix run`.
+func RunMatrixWorker(ctx context.Context, args []string, version string, stdout, stderr io.Writer) int {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	planPath, outDir, code, ok := parseMatrixWorkerFlags(args, stdout, stderr)
+	if !ok {
+		return code
+	}
+	ver := strings.TrimPrefix(strings.TrimSpace(version), "v")
+	exitCode, env, err := ExecuteMatrixRun(ctx, ExecuteOptions{
+		PlanPath: planPath,
+		OutDir:   outDir,
+		Version:  ver,
+		Stderr:   stderr,
+	})
+	if err != nil {
+		return handleMatrixWorkerError(stdout, stderr, err)
+	}
+	return writeMatrixWorkerEnvelope(stdout, stderr, exitCode, env)
+}
+
+func parseMatrixWorkerFlags(args []string, stdout, stderr io.Writer) (string, string, int, bool) {
+	fs := flag.NewFlagSet("_internal matrix-run", flag.ContinueOnError)
+	fs.SetOutput(io.Discard)
+	planFlag := fs.String("plan", "", "path to matrix_plan JSON file (required)")
+	outFlag := fs.String("out", "", "matrix output directory (required)")
+	jsonFlag := fs.Bool("json", false, "emit JSON result")
+	if err := fs.Parse(args); err != nil {
+		return "", "", emitMatrixWorkerArgError(stdout, stderr, err.Error()), false
+	}
+	if fs.NArg() > 0 {
+		return "", "", emitMatrixWorkerArgError(stdout, stderr, "unexpected positional arguments"), false
+	}
+	setFlags := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { setFlags[f.Name] = true })
+	if setFlags["json"] && !*jsonFlag {
+		return "", "", emitMatrixWorkerArgError(stdout, stderr, "--json does not accept false"), false
+	}
+	if !setFlags["plan"] || *planFlag == "" {
+		return "", "", emitMatrixWorkerArgError(stdout, stderr, "--plan is required"), false
+	}
+	if !setFlags["out"] || *outFlag == "" {
+		return "", "", emitMatrixWorkerArgError(stdout, stderr, "--out is required"), false
+	}
+	planPath, err := evidence.ResolvePath(*planFlag)
+	if err != nil {
+		return "", "", emitMatrixWorkerIOError(stdout, stderr), false
+	}
+	outDir, err := evidence.ResolvePath(*outFlag)
+	if err != nil {
+		return "", "", emitMatrixWorkerIOError(stdout, stderr), false
+	}
+	return planPath, outDir, ExitComplete, true
+}
+
+func writeMatrixWorkerEnvelope(stdout, stderr io.Writer, code int, env CommandEnvelope) int {
+	lims := env.Limitations
+	if lims == nil {
+		lims = []string{}
+	}
+	var det any
+	if len(env.Details) > 0 {
+		det = env.Details
+	}
+	enc := json.NewEncoder(stdout)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(workerResultEnvelope{
+		Command:      env.Command,
+		Status:       env.Status,
+		Completeness: env.Completeness,
+		EvidenceDir:  env.EvidenceDir,
+		Limitations:  lims,
+		Details:      det,
+	}); err != nil {
+		_, _ = fmt.Fprintf(stderr, "encode result: %v\n", err)
+		return ExitError
+	}
+	return code
+}
+
+func emitMatrixWorkerArgError(stdout, stderr io.Writer, reason string) int {
+	clean := strings.TrimSpace(reason)
+	if clean == "" {
+		clean = "invalid arguments"
+	}
+	_, _ = fmt.Fprintf(stderr, "invalid arguments: %s\n", clean)
+	return writeMatrixWorkerEnvelope(stdout, stderr, ExitBlocked, CommandEnvelope{
+		Command:      "matrix run",
+		Status:       "blocked",
+		Completeness: "incomplete",
+		Limitations:  []string{"invalid_input"},
+		Details:      map[string]any{"reason": clean},
+	})
+}
+
+func emitMatrixWorkerIOError(stdout, stderr io.Writer) int {
+	_, _ = fmt.Fprintln(stderr, "local input/output error; check file accessibility")
+	return writeMatrixWorkerEnvelope(stdout, stderr, ExitError, CommandEnvelope{
+		Command:      "matrix run",
+		Status:       "error",
+		Completeness: "incomplete",
+		Limitations:  []string{"io_error"},
+	})
+}
+
+func handleMatrixWorkerError(stdout, stderr io.Writer, err error) int {
+	if code, env, msg, handled := classifyMatrixWorkerError(err); handled {
+		_, _ = fmt.Fprintln(stderr, msg)
+		return writeMatrixWorkerEnvelope(stdout, stderr, code, env)
+	}
+	if errors.Is(err, context.Canceled) {
+		_, _ = fmt.Fprintln(stderr, "cancelled")
+		return writeMatrixWorkerEnvelope(stdout, stderr, ExitInterrupted, CommandEnvelope{
+			Command:      "matrix run",
+			Status:       "interrupted",
+			Completeness: "incomplete",
+			Limitations:  []string{"cancelled"},
+		})
+	}
+	if isMatrixWorkerIOError(err) {
+		return emitMatrixWorkerIOError(stdout, stderr)
+	}
+	detail := redaction.RedactSensitiveText(strings.TrimSpace(err.Error()))
+	_, _ = fmt.Fprintf(stderr, "internal tool error: %s\n", detail)
+	return writeMatrixWorkerEnvelope(stdout, stderr, ExitError, CommandEnvelope{
+		Command:      "matrix run",
+		Status:       "error",
+		Completeness: "incomplete",
+		Limitations:  []string{"tool_internal_error"},
+		Details:      map[string]any{"detail": detail},
+	})
+}
+
+func classifyMatrixWorkerError(err error) (int, CommandEnvelope, string, bool) {
+	var uf *evidence.UnsupportedFormatError
+	if errors.As(err, &uf) {
+		return ExitBlocked, CommandEnvelope{
+			Command: "matrix run", Status: "blocked", Completeness: "incomplete",
+			Limitations: []string{"unsupported_format"},
+			Details:     map[string]any{"artifact": uf.Artifact, "saved_version": uf.SavedVersion},
+		}, "unsupported_format; use the original project for historical data", true
+	}
+	var ce *evidence.ContractError
+	if errors.As(err, &ce) {
+		reason := redaction.RedactSensitiveText(strings.TrimSpace(ce.Reason))
+		if reason == "" {
+			reason = "invalid_input"
+		}
+		return ExitBlocked, CommandEnvelope{
+			Command: "matrix run", Status: "blocked", Completeness: "incomplete",
+			Limitations: []string{"invalid_input"},
+			Details:     map[string]any{"field": ce.Field, "reason": reason},
+		}, redaction.RedactSensitiveText(ce.Error()), true
+	}
+	var pe *evidence.PreflightError
+	if errors.As(err, &pe) {
+		code := strings.TrimSpace(pe.Code)
+		if code == "" {
+			code = "preflight_blocked"
+		}
+		return ExitBlocked, CommandEnvelope{
+			Command: "matrix run", Status: "blocked", Completeness: "incomplete",
+			Limitations: []string{code},
+		}, "preflight blocked; verify configuration, identity and service readiness", true
+	}
+	var ee *evidence.EvidenceError
+	if errors.As(err, &ee) {
+		code := strings.TrimSpace(ee.Code)
+		if code == "" {
+			code = "evidence_error"
+		}
+		return ExitError, CommandEnvelope{
+			Command: "matrix run", Status: "error", Completeness: "incomplete",
+			Limitations: []string{code},
+		}, "evidence integrity or storage error", true
+	}
+	return 0, CommandEnvelope{}, "", false
+}
+
+func isMatrixWorkerIOError(err error) bool {
+	var pathErr *os.PathError
+	var linkErr *os.LinkError
+	var syscallErr *os.SyscallError
+	return errors.As(err, &pathErr) || errors.As(err, &linkErr) || errors.As(err, &syscallErr) ||
+		errors.Is(err, os.ErrNotExist) || errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrExist)
 }

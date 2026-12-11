@@ -41,7 +41,7 @@ type AgentOptions struct {
 	CustomRPCHandler        RPCHandlerFunc
 	OnConnected             func(hubAddr string)
 	UpgradeFetcher          func(ctx context.Context, rawURL, proxy string) ([]byte, error)
-	UpgradeSkipUV           bool
+	UpgradeSkipHostRefresh  bool
 	AutostartHandoffRunner  func(ctx context.Context, argv []string) error
 	AutostartRefreshManager *AutostartManager
 }

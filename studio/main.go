@@ -15,6 +15,9 @@ import (
 	"time"
 
 	"github.com/egoist/mygo"
+	"inferyard/internal/embedded"
+	"inferyard/internal/extensions"
+	"inferyard/internal/matrix"
 	"inferyard/internal/platforms"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/desktop"
@@ -37,6 +40,9 @@ func main() {
 }
 
 func resolveStudioVersion() (string, bool) {
+	if v := strings.TrimPrefix(strings.TrimSpace(embedded.VersionOverride), "v"); v != "" {
+		return v, true
+	}
 	version := strings.TrimSpace(studioVersionRaw)
 	if version == "" || strings.ContainsAny(version, "\r\n") {
 		log.Print("studio/VERSION must contain one version")
@@ -54,13 +60,29 @@ func runMCPStdioBridge(ctx context.Context, options startupOptions) int {
 }
 
 func runInternalCommand(args []string, stdout, stderr io.Writer) int {
+	return runInternalCommandWithIO(args, os.Stdin, stdout, stderr)
+}
+
+func runInternalCommandWithIO(args []string, stdin io.Reader, stdout, stderr io.Writer) int {
 	if len(args) == 0 {
-		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory)")
+		_, _ = fmt.Fprintln(stderr, "_internal: expected subcommand (sample-memory, extension-guard, matrix-run)")
 		return 2
 	}
 	switch args[0] {
 	case "sample-memory":
 		return runInternalSampleMemory(args[1:], stdout, stderr)
+	case "extension-guard":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		return extensions.RunExtensionGuardWorker(ctx, args[1:], stdin, stdout, stderr)
+	case "matrix-run":
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+		ver, ok := resolveStudioVersion()
+		if !ok {
+			ver = embedded.ToolVersion()
+		}
+		return matrix.RunMatrixWorker(ctx, args[1:], ver, stdout, stderr)
 	default:
 		_, _ = fmt.Fprintf(stderr, "_internal: unknown subcommand %q\n", args[0])
 		return 2
@@ -172,7 +194,7 @@ func runMain() (exitCode int) {
 		return 2
 	}
 	if options.internalMode {
-		return runInternalCommand(options.internalArgs, os.Stdout, os.Stderr)
+		return runInternalCommandWithIO(options.internalArgs, os.Stdin, os.Stdout, os.Stderr)
 	}
 	version, ok := resolveStudioVersion()
 	if !ok {

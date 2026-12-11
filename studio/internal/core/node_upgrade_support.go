@@ -5,6 +5,7 @@ import (
 	"inferyard/studio/internal/remote"
 	"maps"
 	"strings"
+	"time"
 )
 
 func (m *NodeManager) enrichNodeSnapshot(snapshot *NodeSnapshot) {
@@ -99,4 +100,77 @@ func formatNodeUpgradeCallError(ctx context.Context, failure *ApiError, target, 
 		out.Details["state_dir_unknown"] = true
 	}
 	return &out
+}
+
+func (s *Service) nodeUpgradeParams(version string) map[string]string {
+	params := map[string]string{"version": version}
+	if proxy := str(s.Settings().Effective.DownloadProxy); proxy != "" {
+		params["proxy_origin"] = proxy
+	}
+	return params
+}
+
+func (s *Service) pollOnlineNodeVersion(ctx context.Context, nodeID string) (string, remote.NodePeer) {
+	if snap, err := s.Node(nodeID); err != nil || !snap.Online {
+		return "", nil
+	}
+	return s.pingNodeVersion(ctx, nodeID)
+}
+
+func (s *Service) waitForNodeUpgrade(ctx context.Context, nodeID, target string) (NodeRecord, *ApiError) {
+	answered, confirmed := "", ""
+	var confirmedPeer remote.NodePeer
+	deadline := time.Now().Add(nodeUpgradeReconnectTimeout)
+	for time.Now().Before(deadline) {
+		if !sleepContext(ctx, nodeUpgradePollInterval) {
+			return NodeRecord{}, Err("cancelled")
+		}
+		var peer remote.NodePeer
+		if answered, peer = s.pollOnlineNodeVersion(ctx, nodeID); answered == target {
+			return s.nodes.recordCLIVersion(nodeID, answered)
+		}
+		if answered != "" {
+			confirmed, confirmedPeer = answered, peer
+		}
+	}
+	return s.finishTimedOutUpgrade(ctx, nodeID, answered, confirmed, confirmedPeer)
+}
+
+func (s *Service) finishTimedOutUpgrade(ctx context.Context, nodeID, answered, confirmed string, confirmedPeer remote.NodePeer) (NodeRecord, *ApiError) {
+	if ctx.Err() != nil {
+		return NodeRecord{}, Err("cancelled")
+	}
+	if current, failure := s.nodes.peer(nodeID); failure == nil && confirmed != "" && current == confirmedPeer {
+		if _, failure := s.nodes.recordCLIVersion(nodeID, confirmed); failure != nil {
+			return NodeRecord{}, failure
+		}
+	}
+	if answered != "" {
+		return NodeRecord{}, Err("node_upgrade_version_mismatch")
+	}
+	return NodeRecord{}, Err("node_upgrade_timeout")
+}
+
+func (m *NodeManager) recordCLIVersion(nodeID, version string) (NodeRecord, *ApiError) {
+	record, apiErr := m.updateRecord(nodeID, func(r *NodeRecord) { r.CLIVersion = version })
+	if apiErr == nil || apiErr.Code == "internal_error" {
+		m.service.Bus.Publish("node.updated", map[string]any{"node_id": nodeID})
+	}
+	return record, apiErr
+}
+
+func (s *Service) pingNodeVersion(ctx context.Context, nodeID string) (string, remote.NodePeer) {
+	peer, failure := s.nodes.peer(nodeID)
+	if failure != nil {
+		return "", nil
+	}
+	pingCtx, cancel := context.WithTimeout(ctx, nodeProbeTimeout)
+	defer cancel()
+	var ping struct {
+		CLIVersion string `json:"cli_version"`
+	}
+	if peer.Call(pingCtx, remote.MethodNodePing, struct{}{}, &ping) != nil {
+		return "", peer
+	}
+	return strings.TrimPrefix(ping.CLIVersion, "v"), peer
 }

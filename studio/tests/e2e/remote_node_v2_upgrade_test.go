@@ -22,11 +22,17 @@ import (
 	"inferyard/studio/internal/remotenode"
 )
 
-func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
-	const (
-		oldVersion    = "0.0.45"
-		targetVersion = "1.2.4"
-	)
+type v2UpgradeHarness struct {
+	svc      *core.Service
+	hub      remote.Hub
+	stateDir string
+	builtBin string
+	echo     *remoteNodeEchoProc
+	nodeID   string
+}
+
+func setupV2UpgradeHarness(t *testing.T, targetVersion string) *v2UpgradeHarness {
+	t.Helper()
 	prevVersion := core.Version
 	core.Version = targetVersion
 	t.Cleanup(func() { core.Version = prevVersion })
@@ -38,33 +44,37 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	if err := os.MkdirAll(binDir, 0o700); err != nil {
 		t.Fatal(err)
 	}
-
 	builtBin := buildRealInferyardd(t, binDir, targetVersion)
-	binBytes, err := os.ReadFile(builtBin)
+	echo := startRemoteNodeEchoServer(t)
+	nodeID := pairRemoteNodeIntoStateDir(t, svc, hub, stateDir)
+	writeRemoteNodeServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
+	return &v2UpgradeHarness{svc: svc, hub: hub, stateDir: stateDir, builtBin: builtBin, echo: echo, nodeID: nodeID}
+}
+
+func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
+	const (
+		oldVersion    = "0.0.50"
+		targetVersion = "1.2.4"
+	)
+	h := setupV2UpgradeHarness(t, targetVersion)
+	binBytes, err := os.ReadFile(h.builtBin)
 	if err != nil {
 		t.Fatalf("read compiled inferyardd: %v", err)
 	}
 	binSum := sha256.Sum256(binBytes)
-	binHex := hex.EncodeToString(binSum[:])
-
 	assetName := fmt.Sprintf("inferyardd-v%s-%s-%s", targetVersion, runtime.GOOS, runtime.GOARCH)
 	if runtime.GOOS == "windows" {
 		assetName += ".exe"
 	}
 	baseURL := fmt.Sprintf("https://github.com/sunny0826/inferyard/releases/download/v%s", targetVersion)
-	sumsURL := baseURL + "/SHA256SUMS"
-	binURL := baseURL + "/" + assetName
-	sumsBody := []byte(fmt.Sprintf("%s  %s\n", binHex, assetName))
-
-	echo := startRemoteNodeEchoServer(t)
-	nodeID := pairRemoteNodeIntoStateDir(t, svc, hub, stateDir)
-	writeRemoteNodeServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
+	sumsURL, binURL := baseURL+"/SHA256SUMS", baseURL+"/"+assetName
+	sumsBody := []byte(fmt.Sprintf("%s  %s\n", hex.EncodeToString(binSum[:]), assetName))
 
 	oldAgent, err := remotenode.NewAgent(remotenode.AgentOptions{
-		StateDir:       stateDir,
-		CLIVersion:     oldVersion,
-		InitialBackoff: 20 * time.Millisecond,
-		UpgradeSkipUV:  true,
+		StateDir:               h.stateDir,
+		CLIVersion:             oldVersion,
+		InitialBackoff:         20 * time.Millisecond,
+		UpgradeSkipHostRefresh: true,
 		UpgradeFetcher: func(_ context.Context, rawURL, _ string) ([]byte, error) {
 			switch rawURL {
 			case sumsURL:
@@ -79,23 +89,21 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewAgent(old): %v", err)
 	}
-
 	t.Cleanup(func() {
 		if pid, ticks := oldAgent.LastUpgradedProcess(); pid > 0 {
+			if ticks <= 0 {
+				ticks, _ = proctree.StartTicks(pid)
+			}
 			if ticks > 0 {
 				terminateVerifiedPID(pid, ticks, 5*time.Second)
-			} else if liveTicks, err := proctree.StartTicks(pid); err == nil && liveTicks > 0 {
-				terminateVerifiedPID(pid, liveTicks, 5*time.Second)
 			}
 		}
-		_ = hub.RevokeNode(nodeID)
+		_ = h.hub.RevokeNode(h.nodeID)
 	})
 
 	oldCtx, cancelOld := context.WithCancel(context.Background())
 	oldDone := make(chan error, 1)
-	go func() {
-		oldDone <- oldAgent.Run(oldCtx)
-	}()
+	go func() { oldDone <- oldAgent.Run(oldCtx) }()
 	t.Cleanup(func() {
 		cancelOld()
 		select {
@@ -105,14 +113,12 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	})
 
 	waitUntil(t, 10*time.Second, 25*time.Millisecond, "old Control v2 node online", func() bool {
-		snap, snapErr := svc.Node(nodeID)
+		snap, snapErr := h.svc.Node(h.nodeID)
 		return snapErr == nil && snap.Online && snap.ProtocolVersion == remote.ProtocolVersionV2 && snap.Record.CLIVersion == oldVersion
 	})
 
-	tun, apiErr := svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
-		NodeID:     nodeID,
-		ServiceID:  "svc-llama",
-		RemotePort: echo.port,
+	tun, apiErr := h.svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
+		NodeID: h.nodeID, ServiceID: "svc-llama", RemotePort: h.echo.port,
 	})
 	if apiErr != nil {
 		t.Fatalf("OpenNodeTunnel: %+v", apiErr)
@@ -121,10 +127,9 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	if err != nil {
 		t.Fatalf("dial preConn: %v", err)
 	}
-	preClosed := false
+	var preOnce atomic.Bool
 	closePre := func() {
-		if !preClosed {
-			preClosed = true
+		if preOnce.CompareAndSwap(false, true) {
 			_ = preConn.Close()
 		}
 	}
@@ -132,12 +137,9 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	assertRemoteNodeEcho(t, preConn, []byte("pre-v2-upgrade-stream"))
 
 	// Trigger Studio's official UpgradeNode entrypoint.
-	record, apiErr := svc.UpgradeNode(context.Background(), nodeID)
-	if apiErr != nil {
-		t.Fatalf("UpgradeNode failed: %+v", apiErr)
-	}
-	if record.CLIVersion != targetVersion {
-		t.Fatalf("UpgradeNode returned CLIVersion=%q, want %q", record.CLIVersion, targetVersion)
+	record, apiErr := h.svc.UpgradeNode(context.Background(), h.nodeID)
+	if apiErr != nil || record.CLIVersion != targetVersion {
+		t.Fatalf("UpgradeNode = (%+v, %+v), want CLIVersion=%q", record, apiErr, targetVersion)
 	}
 
 	// Verify both pre-upgrade draining stream and brand-new post-upgrade stream work.
@@ -154,41 +156,36 @@ func TestRemoteNodeV2UpgradeEndToEnd(t *testing.T) {
 	select {
 	case runErr := <-oldDone:
 		if runErr != nil {
-			t.Fatalf("expected superseded old agent to exit cleanly (nil), got %v", runErr)
+			t.Fatalf("expected superseded old agent to exit nil, got %v", runErr)
 		}
 	case <-time.After(10 * time.Second):
 		t.Fatal("timed out waiting for superseded old agent to exit")
 	}
 
 	// Verify standalone echo service stayed alive and postConn still works purely via the new inferyardd.
-	if !echo.isAlive() {
-		t.Fatalf("standalone echo service pid=%d ticks=%d did not stay alive across upgrade", echo.pid, echo.startTicks)
+	if !h.echo.isAlive() {
+		t.Fatalf("echo service pid=%d ticks=%d did not stay alive", h.echo.pid, h.echo.startTicks)
 	}
 	assertRemoteNodeEcho(t, postConn, []byte("post-old-exit-new-inferyardd-stream"))
 
-	// Verify new real compiled inferyardd subprocess is online on Hub as ControlV2Peer with targetVersion and adopted svc-llama.
-	peer, ok := hub.Peer(nodeID)
+	peer, ok := h.hub.Peer(h.nodeID)
 	if !ok || !peer.Connected() {
-		t.Fatal("expected upgraded peer to remain connected on Hub")
+		t.Fatal("expected upgraded peer connected on Hub")
 	}
 	v2Peer, isV2 := peer.(remote.ControlV2Peer)
-	if !isV2 || v2Peer.ProtocolVersion() != remote.ProtocolVersionV2 {
-		t.Fatalf("expected active ControlV2Peer v2, got %T", peer)
+	if !isV2 || v2Peer.ProtocolVersion() != remote.ProtocolVersionV2 || v2Peer.Info().CLIVersion != targetVersion {
+		t.Fatalf("unexpected upgraded peer: %T ver=%q", peer, peer.Info().CLIVersion)
 	}
-	if v2Peer.Info().CLIVersion != targetVersion {
-		t.Fatalf("upgraded peer CLIVersion=%q, want %q", v2Peer.Info().CLIVersion, targetVersion)
-	}
-	verifyV2AdoptedPingAndServices(t, v2Peer, "svc-llama", echo.pid, echo.startTicks)
+	verifyV2AdoptedPingAndServices(t, v2Peer, "svc-llama", h.echo.pid, h.echo.startTicks)
 
 	newPID, newTicks := oldAgent.LastUpgradedProcess()
 	if newPID <= 0 || newTicks <= 0 {
-		t.Fatalf("expected recorded upgraded process identity, got pid=%d ticks=%d", newPID, newTicks)
+		t.Fatalf("missing upgraded process identity: pid=%d ticks=%d", newPID, newTicks)
 	}
 	if same, err := (proctree.Ops{}).SameProcess(proctree.Identity{PID: newPID, StartTicks: newTicks}); err != nil || !same {
 		t.Fatalf("upgraded inferyardd pid=%d ticks=%d not alive: same=%v err=%v", newPID, newTicks, same, err)
 	}
-
-	stagedBin := filepath.Join(stateDir, "runtime", targetVersion, inferyarddBinName())
+	stagedBin := filepath.Join(h.stateDir, "runtime", targetVersion, inferyarddBinName())
 	if info, err := os.Lstat(stagedBin); err != nil || info.Mode()&os.ModeSymlink != 0 || !info.Mode().IsRegular() {
 		t.Fatalf("expected regular staged binary at %s, info=%v err=%v", stagedBin, info, err)
 	}
@@ -224,9 +221,7 @@ func startReleased0046V2Peer(t *testing.T, stateDir, hubAddr string) *simulatedV
 		_ = conn.Close()
 		t.Fatalf("marshal v0.0.46 hello: %v", err)
 	}
-	if err := remote.WriteControlV2Frame(conn, remote.ControlV2Frame{
-		Type: remote.ControlV2FrameHello, Data: helloBytes,
-	}); err != nil {
+	if err := remote.WriteControlV2Frame(conn, remote.ControlV2Frame{Type: remote.ControlV2FrameHello, Data: helloBytes}); err != nil {
 		_ = conn.Close()
 		t.Fatalf("write v0.0.46 hello: %v", err)
 	}
@@ -243,9 +238,7 @@ func startReleased0046V2Peer(t *testing.T, stateDir, hubAddr string) *simulatedV
 			}
 			switch frame.Type {
 			case remote.ControlV2FramePing:
-				_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{
-					Type: remote.ControlV2FramePong, RequestID: frame.RequestID, Data: frame.Data,
-				})
+				_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{Type: remote.ControlV2FramePong, RequestID: frame.RequestID, Data: frame.Data})
 			case remote.ControlV2FrameEvent:
 				if frame.Event == remote.EventPeerSuperseded {
 					sim.superseded.Store(true)
@@ -254,21 +247,17 @@ func startReleased0046V2Peer(t *testing.T, stateDir, hubAddr string) *simulatedV
 			case remote.ControlV2FrameRPCReq:
 				if frame.Method == remote.MethodNodeCLIUpgrade {
 					_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{
-						Type: remote.ControlV2FrameRPCResp, RequestID: frame.RequestID,
-						TerminalState: remote.RPCStateFailed,
-						Error:         &remote.RPCError{Code: "method_not_found", Message: "unsupported RPC method: node.cli_upgrade"},
+						Type: remote.ControlV2FrameRPCResp, RequestID: frame.RequestID, TerminalState: remote.RPCStateFailed,
+						Error: &remote.RPCError{Code: "method_not_found", Message: "unsupported RPC method: node.cli_upgrade"},
 					})
 					continue
 				}
 				result := json.RawMessage(`{}`)
 				if frame.Method == remote.MethodNodePing {
-					result, _ = json.Marshal(map[string]any{
-						"ok": true, "node_id": creds.Config.NodeID, "cli_version": "0.0.46", "protocol_version": remote.ProtocolVersionV2,
-					})
+					result, _ = json.Marshal(map[string]any{"ok": true, "node_id": creds.Config.NodeID, "cli_version": "0.0.46", "protocol_version": remote.ProtocolVersionV2})
 				}
 				_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{
-					Type: remote.ControlV2FrameRPCResp, RequestID: frame.RequestID,
-					TerminalState: remote.RPCStateCompleted, Result: result,
+					Type: remote.ControlV2FrameRPCResp, RequestID: frame.RequestID, TerminalState: remote.RPCStateCompleted, Result: result,
 				})
 			}
 		}
@@ -284,43 +273,26 @@ func startReleased0046V2Peer(t *testing.T, stateDir, hubAddr string) *simulatedV
 }
 
 func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
-	const (
-		oldVersion    = "0.0.46"
-		targetVersion = "1.2.4"
-	)
-	prevVersion := core.Version
-	core.Version = targetVersion
-	t.Cleanup(func() { core.Version = prevVersion })
+	const oldVersion, targetVersion = "0.0.46", "1.2.4"
+	h := setupV2UpgradeHarness(t, targetVersion)
+	t.Cleanup(func() { _ = h.hub.RevokeNode(h.nodeID) })
 
-	_, svc, hub, _, _ := setupLoopbackHub(t, targetVersion)
-	root := evalPath(t.TempDir())
-	stateDir := filepath.Join(root, "node-state")
-	binDir := filepath.Join(root, "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	builtBin := buildRealInferyardd(t, binDir, targetVersion)
-
-	echo := startRemoteNodeEchoServer(t)
-	nodeID := pairRemoteNodeIntoStateDir(t, svc, hub, stateDir)
-	writeRemoteNodeServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
-	t.Cleanup(func() { _ = hub.RevokeNode(nodeID) })
-
-	oldPeer := startReleased0046V2Peer(t, stateDir, hub.Addr())
+	oldPeer := startReleased0046V2Peer(t, h.stateDir, h.hub.Addr())
 	waitUntil(t, 10*time.Second, 25*time.Millisecond, "released v0.0.46 Control v2 node online", func() bool {
-		snap, snapErr := svc.Node(nodeID)
+		snap, snapErr := h.svc.Node(h.nodeID)
 		return snapErr == nil && snap.Online && snap.ProtocolVersion == remote.ProtocolVersionV2 && snap.Record.CLIVersion == oldVersion
 	})
 
 	// 1. Studio UpgradeNode must turn v0.0.46's method_not_found into actionable cli_upgrade_unsupported.
-	_, apiErr := svc.UpgradeNode(context.Background(), nodeID)
+	_, apiErr := h.svc.UpgradeNode(context.Background(), h.nodeID)
 	wantManual := core.NodeManualInstallOnlyCommandForOS(targetVersion, runtime.GOOS)
-	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantManual || apiErr.Details["state_dir_unknown"] != true || apiErr.Details["reason"] != "legacy_agent" {
-		t.Fatalf("UpgradeNode(v0.0.46) = %+v, want cli_upgrade_unsupported with manual_command=%q, state_dir_unknown=true, reason=legacy_agent", apiErr, wantManual)
+	if apiErr == nil || apiErr.Code != "cli_upgrade_unsupported" || apiErr.Details["manual_command"] != wantManual ||
+		apiErr.Details["state_dir_unknown"] != true || apiErr.Details["reason"] != "legacy_agent" {
+		t.Fatalf("UpgradeNode(v0.0.46) = %+v, want cli_upgrade_unsupported with manual_command=%q", apiErr, wantManual)
 	}
 
 	// 2. Running the target inferyardd (`inferyardd node connect`) supersedes v0.0.46 cleanly.
-	newProc := startManagedSubprocess(t, nil, builtBin, "node", "connect", "--state-dir", stateDir)
+	newProc := startManagedSubprocess(t, nil, h.builtBin, "node", "connect", "--state-dir", h.stateDir)
 	select {
 	case <-oldPeer.done:
 		if !oldPeer.superseded.Load() {
@@ -331,25 +303,21 @@ func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
 	}
 
 	waitUntil(t, 10*time.Second, 25*time.Millisecond, "target inferyardd online on same node", func() bool {
-		snap, snapErr := svc.Node(nodeID)
+		snap, snapErr := h.svc.Node(h.nodeID)
 		return snapErr == nil && snap.Online && snap.ProtocolVersion == remote.ProtocolVersionV2 && snap.Record.CLIVersion == targetVersion
 	})
-
-	if !echo.isAlive() {
-		t.Fatalf("standalone echo service pid=%d ticks=%d did not survive manual transition", echo.pid, echo.startTicks)
+	if !h.echo.isAlive() {
+		t.Fatalf("echo service pid=%d ticks=%d did not survive", h.echo.pid, h.echo.startTicks)
 	}
-	peer, ok := hub.Peer(nodeID)
-	if !ok || !peer.Connected() {
-		t.Fatal("expected target inferyardd peer to be connected on Hub")
-	}
+	peer, ok := h.hub.Peer(h.nodeID)
 	v2Peer, isV2 := peer.(remote.ControlV2Peer)
-	if !isV2 || v2Peer.ProtocolVersion() != remote.ProtocolVersionV2 || v2Peer.Info().CLIVersion != targetVersion {
-		t.Fatalf("unexpected upgraded peer: %T ver=%q", peer, peer.Info().CLIVersion)
+	if !ok || !peer.Connected() || !isV2 || v2Peer.ProtocolVersion() != remote.ProtocolVersionV2 || v2Peer.Info().CLIVersion != targetVersion {
+		t.Fatalf("unexpected upgraded peer: ok=%v type=%T", ok, peer)
 	}
-	verifyV2AdoptedPingAndServices(t, v2Peer, "svc-llama", echo.pid, echo.startTicks)
+	verifyV2AdoptedPingAndServices(t, v2Peer, "svc-llama", h.echo.pid, h.echo.startTicks)
 
-	tun, tunErr := svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
-		NodeID: nodeID, ServiceID: "svc-llama", RemotePort: echo.port,
+	tun, tunErr := h.svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
+		NodeID: h.nodeID, ServiceID: "svc-llama", RemotePort: h.echo.port,
 	})
 	if tunErr != nil {
 		t.Fatalf("OpenNodeTunnel after manual transition: %+v", tunErr)
@@ -363,38 +331,22 @@ func TestRemoteNodeV2Released0046ManualTransition(t *testing.T) {
 }
 
 func TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive(t *testing.T) {
-	const targetVersion = "1.2.4"
-	prevVersion := core.Version
-	core.Version = targetVersion
-	t.Cleanup(func() { core.Version = prevVersion })
+	h := setupV2UpgradeHarness(t, "1.2.4")
 
-	_, svc, hub, _, _ := setupLoopbackHub(t, targetVersion)
-	root := evalPath(t.TempDir())
-	stateDir := filepath.Join(root, "node-state")
-	binDir := filepath.Join(root, "bin")
-	if err := os.MkdirAll(binDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	builtBin := buildRealInferyardd(t, binDir, targetVersion)
+	agentProc := startManagedSubprocess(t, nil, h.builtBin, "node", "connect", "--state-dir", h.stateDir)
+	waitNodeOnline(t, h.svc, h.nodeID, agentProc.out)
 
-	echo := startRemoteNodeEchoServer(t)
-	nodeID := pairRemoteNodeIntoStateDir(t, svc, hub, stateDir)
-	writeRemoteNodeServiceReceipt(t, stateDir, "svc-llama", echo.pid, echo.startTicks, echo.port)
-
-	agentProc := startManagedSubprocess(t, nil, builtBin, "node", "connect", "--state-dir", stateDir)
-	waitNodeOnline(t, svc, nodeID, agentProc.out)
-
-	peer, ok := hub.Peer(nodeID)
+	peer, ok := h.hub.Peer(h.nodeID)
 	if !ok {
 		t.Fatalf("compiled inferyardd did not register on Hub;\noutput:\n%s", agentProc.out.String())
 	}
 	if v2Peer, isV2 := peer.(remote.ControlV2Peer); !isV2 || v2Peer.ProtocolVersion() != remote.ProtocolVersionV2 {
 		t.Fatalf("expected ControlV2Peer v2, got %T", peer)
 	}
-	verifyV2AdoptedPingAndServices(t, peer, "svc-llama", echo.pid, echo.startTicks)
+	verifyV2AdoptedPingAndServices(t, peer, "svc-llama", h.echo.pid, h.echo.startTicks)
 
-	tun, apiErr := svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
-		NodeID: nodeID, ServiceID: "svc-llama", RemotePort: echo.port,
+	tun, apiErr := h.svc.OpenNodeTunnel(context.Background(), remote.OpenTunnelRequest{
+		NodeID: h.nodeID, ServiceID: "svc-llama", RemotePort: h.echo.port,
 	})
 	if apiErr != nil {
 		t.Fatalf("OpenNodeTunnel: %+v", apiErr)
@@ -406,15 +358,15 @@ func TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive(t *testing.T) {
 	defer func() { _ = revokeConn.Close() }()
 	assertRemoteNodeEcho(t, revokeConn, []byte("before-revoke-via-real-v2"))
 
-	if apiErr := svc.RemoveNodeWithOptions(nodeID, core.NodeRemoveOptions{}); apiErr != nil {
+	if apiErr := h.svc.RemoveNodeWithOptions(h.nodeID, core.NodeRemoveOptions{}); apiErr != nil {
 		t.Fatalf("RemoveNodeWithOptions: %+v", apiErr)
 	}
 	waitUntil(t, 5*time.Second, 25*time.Millisecond, "revoked v2 peer disconnected", func() bool {
-		_, online := hub.Peer(nodeID)
+		_, online := h.hub.Peer(h.nodeID)
 		return !online
 	})
-	for _, info := range hub.Tunnels() {
-		if info.NodeID == nodeID {
+	for _, info := range h.hub.Tunnels() {
+		if info.NodeID == h.nodeID {
 			t.Fatalf("expected active tunnel torn down after revoke, still found: %+v", info)
 		}
 	}
@@ -430,18 +382,17 @@ func TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive(t *testing.T) {
 	}
 
 	// Direct v2 reconnect with revoked credentials must be rejected without re-registering the peer.
-	creds, err := remotenode.LoadCredentials(stateDir)
+	creds, err := remotenode.LoadCredentials(h.stateDir)
 	if err != nil {
 		t.Fatalf("LoadCredentials: %v", err)
 	}
 	dialCtx, cancelDial := context.WithTimeout(context.Background(), 3*time.Second)
 	defer cancelDial()
-	conn, dialErr := remote.DialControlV2(dialCtx, hub.Addr(), creds.TLSConfig)
+	conn, dialErr := remote.DialControlV2(dialCtx, h.hub.Addr(), creds.TLSConfig)
 	if dialErr == nil {
 		defer func() { _ = conn.Close() }()
 		helloData, _ := json.Marshal(remote.ControlV2Hello{
-			NodePeerInfo:    remote.NodePeerInfo{NodeID: nodeID},
-			ProtocolVersion: remote.ProtocolVersionV2,
+			NodePeerInfo: remote.NodePeerInfo{NodeID: h.nodeID}, ProtocolVersion: remote.ProtocolVersionV2,
 		})
 		_ = remote.WriteControlV2Frame(conn, remote.ControlV2Frame{Type: remote.ControlV2FrameHello, Data: helloData})
 		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Second))
@@ -451,10 +402,10 @@ func TestRemoteNodeV2RevokeDisconnectsAgentAndKeepsServiceAlive(t *testing.T) {
 			t.Fatalf("expected revoked v2 reconnect closed (non-timeout), got err=%v", readErr)
 		}
 	}
-	if _, online := hub.Peer(nodeID); online {
+	if _, online := h.hub.Peer(h.nodeID); online {
 		t.Fatal("revoked node unexpectedly re-registered on Hub")
 	}
-	if !echo.isAlive() {
+	if !h.echo.isAlive() {
 		t.Fatal("standalone echo server must remain alive after node revocation")
 	}
 }
