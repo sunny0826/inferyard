@@ -117,6 +117,7 @@ func executeStandardCommandRequest(ctx context.Context, req preparedCommandReque
 	}
 	return rt.ExecuteSingleRun(ctx, rt.SingleRunOptions{
 		ConfigPath: cfgPath,
+		Loaded:     req.Loaded,
 		OutputRoot: req.OutputRoot,
 		LiveEvents: emitter,
 	})

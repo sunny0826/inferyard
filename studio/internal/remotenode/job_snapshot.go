@@ -195,29 +195,55 @@ func loadPreparedCommandRequest(jobDir string) (*preparedCommandRequest, error) 
 		OutputRoot:         stringField(doc, "output_root"),
 	}
 	cfgFile := filepath.Join(jobDir, preparedConfigFile)
-	if isPlainRegularFile(cfgFile) {
-		req.ConfigPath = cfgFile
-		return req, nil
-	}
+	hasCfgFile := isPlainRegularFile(cfgFile)
 	if rawLoaded, ok := doc["loaded"].(map[string]any); ok {
 		loaded, lErr := decodePreparedLoadedConfig(rawLoaded)
 		if lErr != nil {
 			return nil, lErr
 		}
-		if err := writeFrozenConfigSnapshotFiles(jobDir, loaded); err != nil {
-			return nil, err
+		if !hasCfgFile {
+			if err := writeFrozenConfigSnapshotFiles(jobDir, loaded); err != nil {
+				return nil, err
+			}
+			hasCfgFile = true
 		}
 		req.Loaded = loaded
+	}
+	if hasCfgFile {
 		req.ConfigPath = cfgFile
 	}
 	return req, nil
 }
 
+func normalizePreparedJSONMap(m map[string]any) (map[string]any, error) {
+	raw, err := canonicaljson.MarshalCompact(m)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := canonicaljson.ParseStrict(raw)
+	if err != nil {
+		return nil, err
+	}
+	out, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, errors.New("corrupt prepared job snapshot")
+	}
+	return out, nil
+}
+
 func decodePreparedLoadedConfig(raw map[string]any) (*config.LoadedConfig, error) {
-	cfgMap, okCfg := raw["config"].(map[string]any)
-	bndMap, okBnd := raw["bundle"].(map[string]any)
+	cfgRaw, okCfg := raw["config"].(map[string]any)
+	bndRaw, okBnd := raw["bundle"].(map[string]any)
 	if !okCfg || !okBnd {
 		return nil, errors.New("corrupt prepared job snapshot")
+	}
+	cfgMap, err := normalizePreparedJSONMap(cfgRaw)
+	if err != nil {
+		return nil, err
+	}
+	bndMap, err := normalizePreparedJSONMap(bndRaw)
+	if err != nil {
+		return nil, err
 	}
 	var srcData []byte
 	if b64, ok := raw["source_data_b64"].(string); ok && b64 != "" {

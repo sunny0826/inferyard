@@ -17,6 +17,7 @@ import (
 	"inferyard/internal/bundles"
 	_ "inferyard/internal/embedded"
 	"inferyard/internal/platforms"
+	rt "inferyard/internal/runtime"
 )
 
 func writeMinimalTestGGUF(t *testing.T, p string) string {
@@ -237,6 +238,39 @@ func TestMatrixNodeTrialExecutorEndToEndWithFakeServer(t *testing.T) {
 	exec.HostLockPath = filepath.Join(tmp, "host.lock")
 	exec.HostStatePath = filepath.Join(tmp, "host-state.json")
 	exec.ReadyTimeout = 15 * time.Second
+	if runtime.GOOS == "linux" {
+		// Linux CI VMs often lack /sys/class/power_supply and cpufreq governor/epp,
+		// so provide a consistent Linux environment snapshot while keeping real
+		// StaticPreflight process/listener/file/hostlock checks intact.
+		linuxEnv := func(ctx context.Context, _ map[string]any) (map[string]any, error) {
+			snap, err := platforms.EnvironmentSnapshot(ctx, nil)
+			if err != nil {
+				return nil, err
+			}
+			if snap["ac_online"] == nil {
+				snap["ac_online"] = true
+			}
+			if s, _ := snap["profile"].(string); s == "" || s == "unknown" {
+				snap["profile"] = "balanced"
+			}
+			if s, _ := snap["governor"].(string); s == "" || s == "unknown" {
+				snap["governor"] = "powersave"
+			}
+			if s, _ := snap["epp"].(string); s == "" || s == "unknown" {
+				snap["epp"] = "balance_performance"
+			}
+			return snap, nil
+		}
+		exec.SingleRunOptionsHook = func(opts *rt.SingleRunOptions) {
+			opts.PreflightFn = func(ctx context.Context, cfg map[string]any, pOpts rt.PreflightOptions) (rt.PreflightResult, error) {
+				pOpts.EnvironmentFn = linuxEnv
+				return rt.StaticPreflight(ctx, cfg, pOpts)
+			}
+			opts.EnvironmentFn = func(ctx context.Context) (map[string]any, error) {
+				return linuxEnv(ctx, nil)
+			}
+		}
+	}
 	if err := exec.Open(); err != nil {
 		t.Fatalf("Open: %v", err)
 	}

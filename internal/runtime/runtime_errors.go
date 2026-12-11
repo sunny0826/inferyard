@@ -29,6 +29,18 @@ var backendLabels = []struct {
 	{"cpu", "CPU"},
 }
 
+// ResolveHostStatePath resolves the effective host state file path (explicit statePath,
+// INFERYARD_HOST_LOCK_DIR, or hostlock.ResolveDefaultStatePath) without creating directories.
+func ResolveHostStatePath(statePath string) (string, error) {
+	if statePath != "" {
+		return statePath, nil
+	}
+	if dir := os.Getenv(hostLockDirEnv); dir != "" {
+		return filepath.Join(dir, hostlock.StateFileName), nil
+	}
+	return hostlock.ResolveDefaultStatePath()
+}
+
 func resolveHostLockPaths(lockPath, statePath string) (string, string, error) {
 	if lockPath != "" && statePath != "" {
 		return lockPath, statePath, nil

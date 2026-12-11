@@ -257,13 +257,18 @@ func stopTempService(svcMgr *ServiceManager, serviceID string, record map[string
 	return ""
 }
 
+func sameRecordedEndpoint(ep jobServiceEndpoint, state *hostlock.State) bool {
+	return ep.ServerPID != nil && ep.ProcessStartTicks != nil &&
+		state.ServerPID == int64(*ep.ServerPID) && state.ProcessStartTicks == *ep.ProcessStartTicks
+}
+
 func dirtyRecoveryFields(ep jobServiceEndpoint) (string, string) {
-	state, err := hostlock.ReadStateFile(hostlock.DefaultStatePath())
-	if err != nil || state == nil || !state.Dirty || state.DirtyToken == "" {
+	statePath, err := rt.ResolveHostStatePath("")
+	if err != nil {
 		return "", ""
 	}
-	if ep.ServerPID != nil && ep.ProcessStartTicks != nil &&
-		state.ServerPID == int64(*ep.ServerPID) && state.ProcessStartTicks == *ep.ProcessStartTicks {
+	state, err := hostlock.ReadStateFile(statePath)
+	if err != nil || state == nil || !state.Dirty || state.DirtyToken == "" || sameRecordedEndpoint(ep, state) {
 		return "", ""
 	}
 	if !isRecordedProcessGone(state.ServerPID, state.ProcessStartTicks) {

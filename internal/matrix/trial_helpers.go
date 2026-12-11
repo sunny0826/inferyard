@@ -96,13 +96,11 @@ func RecoveryFields(
 	if ticksFn == nil {
 		ticksFn = platforms.ProcessStartTicks
 	}
-	if statePath == "" {
-		resolved, err := hostlock.ResolveDefaultStatePath()
-		if err != nil {
-			return "", ""
-		}
-		statePath = resolved
+	resolved, err := rt.ResolveHostStatePath(statePath)
+	if err != nil {
+		return "", ""
 	}
+	statePath = resolved
 	st, err := hostlock.ReadStateFile(statePath)
 	if err != nil || st == nil || !st.Dirty || st.DirtyToken == "" {
 		return "", ""

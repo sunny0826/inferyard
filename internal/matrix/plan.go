@@ -95,17 +95,33 @@ func CheckPlan(raw any) (map[string]any, error) {
 	if !ok {
 		return nil, &evidence.ContractError{Field: "matrix_plan", Reason: "must be an object"}
 	}
+	if sv, exists := plan["schema_version"]; exists {
+		if _, ok := strictInt64(sv); !ok {
+			return nil, &evidence.ContractError{Field: "matrix_plan.schema_version", Reason: "invalid type or non-finite number"}
+		}
+	}
 	groups, ok := asSliceOfMaps(plan["groups"])
 	if !ok {
 		return nil, &evidence.ContractError{Field: "matrix_plan.groups", Reason: "must be an array of objects"}
 	}
 	seenGroups := make(map[string]bool, len(groups))
-	for _, group := range groups {
+	for gi, group := range groups {
 		gid := asString(group["id"])
 		if seenGroups[gid] {
 			return nil, &evidence.ContractError{Field: "matrix_plan.groups", Reason: "group ids must be unique"}
 		}
 		seenGroups[gid] = true
+		if _, err := extractIntSlice(group["context_sizes"], fmt.Sprintf("matrix_plan.groups[%d].context_sizes", gi)); err != nil {
+			return nil, err
+		}
+		if gl, exists := group["gpu_layers"]; exists && gl != nil {
+			if _, ok := strictInt64(gl); !ok {
+				return nil, &evidence.ContractError{
+					Field:  fmt.Sprintf("matrix_plan.groups[%d].gpu_layers", gi),
+					Reason: "invalid type or non-finite number",
+				}
+			}
+		}
 
 		variants, hasVariants := asSliceOfMaps(group["variants"])
 		if !hasVariants {
@@ -147,7 +163,7 @@ func Expand(plan map[string]any) ([]Trial, error) {
 	trials := make([]Trial, 0)
 	seenIDs := make(map[string]bool)
 
-	for _, group := range groups {
+	for gi, group := range groups {
 		gid := asString(group["id"])
 		variants := extractVariants(group)
 		mergedPreflight := mergeMaps(basePreflight, asMap(group["preflight"]))
@@ -157,7 +173,10 @@ func Expand(plan map[string]any) ([]Trial, error) {
 
 		engines, _ := asSliceOfMaps(group["engines"])
 		models, _ := asSliceOfMaps(group["models"])
-		contexts := extractIntSlice(group["context_sizes"])
+		contexts, err := extractIntSlice(group["context_sizes"], fmt.Sprintf("matrix_plan.groups[%d].context_sizes", gi))
+		if err != nil {
+			return nil, err
+		}
 
 		for ei, eng := range engines {
 			engSpec := EngineSpec{
@@ -305,11 +324,6 @@ func strictInt64(v any) (int64, bool) {
 		}
 		n, err := strconv.ParseInt(string(x), 10, 64)
 		return n, err == nil
-	case float64:
-		if !math.IsNaN(x) && !math.IsInf(x, 0) && math.Trunc(x) == x &&
-			x >= math.MinInt64 && x <= math.MaxInt64 {
-			return int64(x), true
-		}
 	}
 	return 0, false
 }
@@ -354,21 +368,32 @@ func optionalFloat(v any) *float64 {
 	return nil
 }
 
-func extractIntSlice(v any) []int {
+func extractIntSlice(v any, field string) ([]int, error) {
 	switch x := v.(type) {
 	case []int:
 		out := make([]int, len(x))
 		copy(out, x)
-		return out
+		return out, nil
+	case []int64:
+		out := make([]int, len(x))
+		for i, n := range x {
+			out[i] = int(n)
+		}
+		return out, nil
 	case []any:
 		out := make([]int, 0, len(x))
-		for _, item := range x {
-			if n, ok := strictInt64(item); ok {
-				out = append(out, int(n))
+		for i, item := range x {
+			n, ok := strictInt64(item)
+			if !ok {
+				return nil, &evidence.ContractError{
+					Field:  fmt.Sprintf("%s[%d]", field, i),
+					Reason: "invalid type or non-finite number",
+				}
 			}
+			out = append(out, int(n))
 		}
-		return out
+		return out, nil
 	default:
-		return nil
+		return nil, &evidence.ContractError{Field: field, Reason: "must be an array of integers"}
 	}
 }

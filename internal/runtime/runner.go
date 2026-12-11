@@ -28,6 +28,7 @@ type RunResult struct {
 // SingleRunOptions configures ExecuteProbe and ExecuteSingleRun (including --rerun-from).
 type SingleRunOptions struct {
 	ConfigPath      string
+	Loaded          *config.LoadedConfig
 	OutputRoot      string
 	Kind            string // "run" or "check" (probe)
 	Diagnostic      bool
@@ -179,9 +180,20 @@ func runSingle(ctx context.Context, opts SingleRunOptions) (TrialOutcome, error)
 }
 
 func loadSingleConfig(ctx context.Context, opts SingleRunOptions) (*config.LoadedConfig, error) {
-	loaded, err := config.LoadConfigWithBundle(opts.ConfigPath)
-	if err != nil {
-		return nil, err
+	var (
+		loaded *config.LoadedConfig
+		err    error
+	)
+	if opts.Loaded != nil {
+		cp := *opts.Loaded
+		cp.Config = compactCopyMap(opts.Loaded.Config)
+		cp.Bundle = compactCopyMap(opts.Loaded.Bundle)
+		loaded = &cp
+	} else {
+		loaded, err = config.LoadConfigWithBundle(opts.ConfigPath)
+		if err != nil {
+			return nil, err
+		}
 	}
 	if opts.EndpointURL != "" || opts.ServerPID != nil || opts.ServiceBinding != "" || opts.APIKeyEnv != "" {
 		loaded, _, err = BindService(ctx, loaded, ServiceBindOptions{

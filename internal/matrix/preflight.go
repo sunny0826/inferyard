@@ -8,6 +8,7 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/hostlock"
 	"inferyard/internal/platforms"
+	rt "inferyard/internal/runtime"
 )
 
 const (
@@ -84,13 +85,11 @@ func sleepWithContext(ctx context.Context, d time.Duration) error {
 }
 
 func defaultHostDirty(statePath string) bool {
-	if statePath == "" {
-		resolved, err := hostlock.ResolveDefaultStatePath()
-		if err != nil {
-			return false
-		}
-		statePath = resolved
+	resolved, err := rt.ResolveHostStatePath(statePath)
+	if err != nil {
+		return false
 	}
+	statePath = resolved
 	raw, err := hostlock.ReadStateBytes(statePath)
 	if err != nil {
 		return true
