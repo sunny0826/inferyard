@@ -390,28 +390,55 @@ func reduceFallbackDecodeTPS(requests []reducedRequest, buildVerified bool) *flo
 	return &p50
 }
 
-func reduceFallbackOutputTPS(requests []reducedRequest) *float64 {
+func fallbackRequestSpan(requests []reducedRequest) (int64, int64, bool) {
 	hasSend, hasTerm := false, false
-	var minSend, maxTerm, totalTokens int64
-	completedCount := 0
+	var minSend, maxTerm int64
 	for _, r := range requests {
-		if r.Terminal != nil {
-			if r.Terminal.TSendNS != nil && (!hasSend || *r.Terminal.TSendNS < minSend) {
-				minSend, hasSend = *r.Terminal.TSendNS, true
-			}
-			if r.Terminal.TTerminalNS != nil && (!hasTerm || *r.Terminal.TTerminalNS > maxTerm) {
-				maxTerm, hasTerm = *r.Terminal.TTerminalNS, true
-			}
+		if r.Terminal == nil {
+			continue
 		}
-		if r.ExecutionState == "completed" {
-			completedCount++
-			if r.Terminal == nil || r.Terminal.TokenSource != "endpoint.usage" || r.Terminal.TokenScope != "completion_tokens" || r.Terminal.CompletionTokens == nil || *r.Terminal.CompletionTokens < 0 {
-				return nil
-			}
-			totalTokens += *r.Terminal.CompletionTokens
+		if r.Terminal.TSendNS != nil && (!hasSend || *r.Terminal.TSendNS < minSend) {
+			minSend, hasSend = *r.Terminal.TSendNS, true
+		}
+		if r.Terminal.TTerminalNS != nil && (!hasTerm || *r.Terminal.TTerminalNS > maxTerm) {
+			maxTerm, hasTerm = *r.Terminal.TTerminalNS, true
 		}
 	}
-	if !hasSend || !hasTerm || maxTerm <= minSend || completedCount == 0 {
+	return minSend, maxTerm, hasSend && hasTerm && maxTerm > minSend
+}
+
+func endpointCompletionTokens(r reducedRequest) (int64, bool) {
+	t := r.Terminal
+	if t == nil || t.TokenSource != "endpoint.usage" || t.TokenScope != "completion_tokens" || t.CompletionTokens == nil || *t.CompletionTokens < 0 {
+		return 0, false
+	}
+	return *t.CompletionTokens, true
+}
+
+func fallbackCompletedTokens(requests []reducedRequest) (int64, int, bool) {
+	var total int64
+	completed := 0
+	for _, r := range requests {
+		if r.ExecutionState != "completed" {
+			continue
+		}
+		tokens, ok := endpointCompletionTokens(r)
+		if !ok {
+			return 0, 0, false
+		}
+		completed++
+		total += tokens
+	}
+	return total, completed, true
+}
+
+func reduceFallbackOutputTPS(requests []reducedRequest) *float64 {
+	totalTokens, completedCount, ok := fallbackCompletedTokens(requests)
+	if !ok || completedCount == 0 {
+		return nil
+	}
+	minSend, maxTerm, ok := fallbackRequestSpan(requests)
+	if !ok {
 		return nil
 	}
 	rate := float64(totalTokens) / (float64(maxTerm-minSend) / 1e9)

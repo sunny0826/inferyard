@@ -141,10 +141,6 @@ func extractStudioRun(
 		facets["reasoning_mode"],
 		asMap(asMap(inputsDoc["config"])["generation"])["reasoning_mode"],
 	)
-	var peakMem any
-	if pm := optInt64(dashboard["sampled_peak_rss_bytes"]); pm != nil {
-		peakMem = *pm
-	}
 	fields := map[string]any{
 		"engine":         engine,
 		"backends":       []string{backend},
@@ -152,19 +148,11 @@ func extractStudioRun(
 		"bundle_version": bundleVer,
 		"scorer_version": scorerVer,
 		"speed_metric":   speedMetric,
-		"peak_mem_bytes": peakMem,
+		"peak_mem_bytes": optInt64Value(dashboard["sampled_peak_rss_bytes"]),
 		"hardware_label": firstTrimmedStr(profile["title"], machine["cpu"]),
 		"source_run_id":  firstTrimmedStrDefault("studio-import", source["run_id"]),
 	}
-	throughput, latency := asMap(dashboard["throughput"]), asMap(dashboard["latency"])
-	addReportMetricFields(fields, reportMetricCandidates{
-		gpuBytes:    []any{dashboard["sampled_peak_gpu_memory_bytes"]},
-		decodeTPS:   []any{throughput["decode_tokens_per_second"]},
-		outputTPS:   []any{throughput["output_tokens_per_second"]},
-		latencyP50:  []any{latency["p50"]},
-		latencyP95:  []any{latency["p95"]},
-		contextSize: []any{run["context_size"], asMap(asMap(inputsDoc["config"])["conditions"])["context_size"]},
-	})
+	addStudioRunReportMetrics(fields, run, dashboard, inputsDoc)
 	if reasoningMode != "" {
 		fields["reasoning_mode"] = reasoningMode
 	}
@@ -218,4 +206,23 @@ func extractTrialsFromReport(
 		ArtifactID: firstTrimmedStrDefault("<unknown>", artifactID),
 		Reason:     "unrecognized_report_format",
 	}}
+}
+
+func optInt64Value(v any) any {
+	if p := optInt64(v); p != nil {
+		return *p
+	}
+	return nil
+}
+
+func addStudioRunReportMetrics(fields, run, dashboard, inputsDoc map[string]any) {
+	throughput, latency := asMap(dashboard["throughput"]), asMap(dashboard["latency"])
+	addReportMetricFields(fields, reportMetricCandidates{
+		gpuBytes:    []any{dashboard["sampled_peak_gpu_memory_bytes"]},
+		decodeTPS:   []any{throughput["decode_tokens_per_second"]},
+		outputTPS:   []any{throughput["output_tokens_per_second"]},
+		latencyP50:  []any{latency["p50"]},
+		latencyP95:  []any{latency["p95"]},
+		contextSize: []any{run["context_size"], asMap(asMap(inputsDoc["config"])["conditions"])["context_size"]},
+	})
 }

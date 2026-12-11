@@ -88,6 +88,57 @@ func reduceFallbackLatency(requests []reducedRequest) (*float64, *float64) {
 	return &p50, &p95
 }
 
+type fallbackMemoryRow struct {
+	MetricName string   `json:"metric_name"`
+	Phase      string   `json:"phase"`
+	Source     string   `json:"source"`
+	ClockID    string   `json:"clock_id"`
+	Value      *float64 `json:"value"`
+}
+
+func parseFallbackMemoryRow(line []byte) (fallbackMemoryRow, bool) {
+	var row fallbackMemoryRow
+	if json.Unmarshal(line, &row) != nil {
+		return row, false
+	}
+	switch row.MetricName {
+	case "service_rss", "system_mem_available", "service_gpu_memory":
+	default:
+		return row, false
+	}
+	if row.Phase == "residual" || strings.HasSuffix(row.Source, ":cycle_confirmed_idle") {
+		return row, false
+	}
+	return row, true
+}
+
+type fallbackPeakTracker struct {
+	peaks map[string]float64
+	seen  map[string]bool
+}
+
+func (t fallbackPeakTracker) add(row fallbackMemoryRow) {
+	t.seen[row.Source] = true
+	if row.Value == nil {
+		return
+	}
+	valMiB := *row.Value / mibBytes
+	if prev, ok := t.peaks[row.Source]; !ok || valMiB > prev {
+		t.peaks[row.Source] = valMiB
+	}
+}
+
+func (t fallbackPeakTracker) singleSourcePeak() *float64 {
+	if len(t.seen) != 1 {
+		return nil
+	}
+	for _, maxMiB := range t.peaks {
+		v := maxMiB * mibBytes
+		return &v
+	}
+	return nil
+}
+
 // reduceFallbackMemoryPeaks mirrors reporting.MemoryView + dashboardMemory for service_rss and service_gpu_memory.
 func reduceFallbackMemoryPeaks(path string) (*float64, *float64) {
 	lines, _, err := readJSONLLines(path)
@@ -95,53 +146,24 @@ func reduceFallbackMemoryPeaks(path string) (*float64, *float64) {
 		return nil, nil
 	}
 	clocks := map[string]bool{}
-	peaks := map[string]map[string]float64{"service_rss": {}, "service_gpu_memory": {}}
-	seen := map[string]map[string]bool{"service_rss": {}, "service_gpu_memory": {}}
+	trackers := map[string]fallbackPeakTracker{
+		"service_rss":        {peaks: map[string]float64{}, seen: map[string]bool{}},
+		"service_gpu_memory": {peaks: map[string]float64{}, seen: map[string]bool{}},
+	}
 	anyValidRow := false
 	for _, line := range lines {
-		var row struct {
-			MetricName string   `json:"metric_name"`
-			Phase      string   `json:"phase"`
-			Source     string   `json:"source"`
-			ClockID    string   `json:"clock_id"`
-			Value      *float64 `json:"value"`
-		}
-		if json.Unmarshal(line, &row) != nil {
-			continue
-		}
-		if row.MetricName != "service_rss" && row.MetricName != "system_mem_available" && row.MetricName != "service_gpu_memory" {
-			continue
-		}
-		if row.Phase == "residual" || strings.HasSuffix(row.Source, ":cycle_confirmed_idle") {
+		row, ok := parseFallbackMemoryRow(line)
+		if !ok {
 			continue
 		}
 		anyValidRow = true
 		clocks[row.ClockID] = true
-		bySource, ok := peaks[row.MetricName]
-		if !ok {
-			continue
-		}
-		seen[row.MetricName][row.Source] = true
-		if row.Value == nil {
-			continue
-		}
-		valMiB := *row.Value / mibBytes
-		if prev, ok := bySource[row.Source]; !ok || valMiB > prev {
-			bySource[row.Source] = valMiB
+		if tracker, tracked := trackers[row.MetricName]; tracked {
+			tracker.add(row)
 		}
 	}
 	if !anyValidRow || len(clocks) != 1 {
 		return nil, nil
 	}
-	peak := func(metric string) *float64 {
-		if len(seen[metric]) != 1 {
-			return nil
-		}
-		for _, maxMiB := range peaks[metric] {
-			v := maxMiB * mibBytes
-			return &v
-		}
-		return nil
-	}
-	return peak("service_rss"), peak("service_gpu_memory")
+	return trackers["service_rss"].singleSourcePeak(), trackers["service_gpu_memory"].singleSourcePeak()
 }

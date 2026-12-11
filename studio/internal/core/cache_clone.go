@@ -50,6 +50,40 @@ func cloneStudioOutputBlockIntervals(iv *inferyard.StudioOutputBlockIntervals) *
 	}
 }
 
+func cloneStudioDashboard(d inferyard.StudioDashboard) inferyard.StudioDashboard {
+	out := inferyard.StudioDashboard{
+		Quality: inferyard.StudioQuality{
+			StudioCounts: cloneStudioCounts(d.Quality.StudioCounts),
+			Complete:     d.Quality.Complete,
+			Reason:       cloneValPtr(d.Quality.Reason),
+		},
+		Latency: inferyard.StudioLatency{
+			SampleCount: cloneValPtr(d.Latency.SampleCount),
+			Excluded:    cloneValPtr(d.Latency.Excluded),
+			Min:         cloneValPtr(d.Latency.Min),
+			P50:         cloneValPtr(d.Latency.P50),
+			P95:         cloneValPtr(d.Latency.P95),
+			Max:         cloneValPtr(d.Latency.Max),
+		},
+		SampledPeakRSSBytes:          cloneValPtr(d.SampledPeakRSSBytes),
+		SampledPeakRSSReason:         cloneValPtr(d.SampledPeakRSSReason),
+		SampledMinimumAvailableBytes: cloneValPtr(d.SampledMinimumAvailableBytes),
+		MinimumAvailableReason:       cloneValPtr(d.MinimumAvailableReason),
+		SampledPeakGPUMemoryBytes:    cloneValPtr(d.SampledPeakGPUMemoryBytes),
+		SampledPeakGPUMemoryReason:   cloneValPtr(d.SampledPeakGPUMemoryReason),
+		Throughput:                   cloneStudioThroughput(d.Throughput),
+		OutputBlockIntervals:         cloneStudioOutputBlockIntervals(d.OutputBlockIntervals),
+	}
+	if d.Categories != nil {
+		cats := make([]inferyard.StudioCategory, len(d.Categories))
+		for i, c := range d.Categories {
+			cats[i] = inferyard.StudioCategory{ID: c.ID, Label: c.Label, Rate: cloneStudioCounts(c.Rate)}
+		}
+		out.Categories = cats
+	}
+	return out
+}
+
 func cloneStudioRun(run inferyard.StudioRun) inferyard.StudioRun {
 	out := inferyard.StudioRun{
 		Source:      run.Source,
@@ -76,36 +110,7 @@ func cloneStudioRun(run inferyard.StudioRun) inferyard.StudioRun {
 			CompletionRate: cloneStudioCounts(run.Summary.CompletionRate),
 			StopReason:     run.Summary.StopReason,
 		},
-		Dashboard: inferyard.StudioDashboard{
-			Quality: inferyard.StudioQuality{
-				StudioCounts: cloneStudioCounts(run.Dashboard.Quality.StudioCounts),
-				Complete:     run.Dashboard.Quality.Complete,
-				Reason:       cloneValPtr(run.Dashboard.Quality.Reason),
-			},
-			Latency: inferyard.StudioLatency{
-				SampleCount: cloneValPtr(run.Dashboard.Latency.SampleCount),
-				Excluded:    cloneValPtr(run.Dashboard.Latency.Excluded),
-				Min:         cloneValPtr(run.Dashboard.Latency.Min),
-				P50:         cloneValPtr(run.Dashboard.Latency.P50),
-				P95:         cloneValPtr(run.Dashboard.Latency.P95),
-				Max:         cloneValPtr(run.Dashboard.Latency.Max),
-			},
-			SampledPeakRSSBytes:          cloneValPtr(run.Dashboard.SampledPeakRSSBytes),
-			SampledPeakRSSReason:         cloneValPtr(run.Dashboard.SampledPeakRSSReason),
-			SampledMinimumAvailableBytes: cloneValPtr(run.Dashboard.SampledMinimumAvailableBytes),
-			MinimumAvailableReason:       cloneValPtr(run.Dashboard.MinimumAvailableReason),
-			SampledPeakGPUMemoryBytes:    cloneValPtr(run.Dashboard.SampledPeakGPUMemoryBytes),
-			SampledPeakGPUMemoryReason:   cloneValPtr(run.Dashboard.SampledPeakGPUMemoryReason),
-			Throughput:                   cloneStudioThroughput(run.Dashboard.Throughput),
-			OutputBlockIntervals:         cloneStudioOutputBlockIntervals(run.Dashboard.OutputBlockIntervals),
-		},
-	}
-	if run.Dashboard.Categories != nil {
-		cats := make([]inferyard.StudioCategory, len(run.Dashboard.Categories))
-		for i, c := range run.Dashboard.Categories {
-			cats[i] = inferyard.StudioCategory{ID: c.ID, Label: c.Label, Rate: cloneStudioCounts(c.Rate)}
-		}
-		out.Dashboard.Categories = cats
+		Dashboard: cloneStudioDashboard(run.Dashboard),
 	}
 	if run.Requests != nil {
 		reqs := make([]inferyard.StudioRequest, len(run.Requests))

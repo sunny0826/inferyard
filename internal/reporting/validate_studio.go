@@ -71,35 +71,8 @@ func validateStudioReportSemantics(doc map[string]any) error {
 
 func validateStudioRunSemantics(run map[string]any, path string) error {
 	dash := asMap(run["dashboard"])
-	cats := asMapSlice(dash["categories"])
-	seenCat := make(map[string]bool, len(cats))
-	var sumNum, sumDen, sumExcl int64
-	for _, cat := range cats {
-		cid := asString(cat["id"])
-		if seenCat[cid] {
-			return &evidence.ContractError{Field: path + ".categories", Reason: "duplicate category"}
-		}
-		seenCat[cid] = true
-		r := asMap(cat["rate"])
-		if v, ok := strictInt(r["numerator"]); ok {
-			sumNum += v
-		}
-		if v, ok := strictInt(r["denominator"]); ok {
-			sumDen += v
-		}
-		if v, ok := strictInt(r["excluded"]); ok {
-			sumExcl += v
-		}
-	}
-	qual := asMap(dash["quality"])
-	qNum, _ := strictInt(qual["numerator"])
-	qDen, _ := strictInt(qual["denominator"])
-	qExcl, _ := strictInt(qual["excluded"])
-	if qNum != sumNum || qDen != sumDen || qExcl != sumExcl || qNum > qDen {
-		return &evidence.ContractError{Field: path + ".quality", Reason: "quality counts inconsistent"}
-	}
-	if (qual["reason"] == nil) != asBool(qual["complete"]) {
-		return &evidence.ContractError{Field: path + ".quality.reason", Reason: "required exactly when incomplete"}
+	if err := validateStudioQualityCounts(dash, path); err != nil {
+		return err
 	}
 	comp := asMap(asMap(run["summary"])["completion_rate"])
 	cNum, _ := strictInt(comp["numerator"])
@@ -116,37 +89,12 @@ func validateStudioRunSemantics(run map[string]any, path string) error {
 	if err := validateOrderedQuantiles(lat, sc, path+".latency", false); err != nil {
 		return err
 	}
-	for _, pair := range [][2]string{
-		{"sampled_peak_rss_bytes", "sampled_peak_rss_reason"},
-		{"sampled_minimum_available_bytes", "minimum_available_reason"},
-	} {
-		if (dash[pair[0]] == nil) != (dash[pair[1]] != nil) {
-			return &evidence.ContractError{Field: path + "." + pair[1], Reason: "required exactly when value is missing"}
-		}
-	}
-	_, hasGPU := dash["sampled_peak_gpu_memory_bytes"]
-	_, hasGPUReason := dash["sampled_peak_gpu_memory_reason"]
-	if hasGPU != hasGPUReason {
-		return &evidence.ContractError{Field: path + ".sampled_peak_gpu_memory_bytes", Reason: "must appear with its reason"}
-	}
-	if hasGPU && (dash["sampled_peak_gpu_memory_bytes"] == nil) != (dash["sampled_peak_gpu_memory_reason"] != nil) {
-		return &evidence.ContractError{Field: path + ".sampled_peak_gpu_memory_reason", Reason: "required exactly when value is missing"}
+	if err := validateStudioResourceReasons(dash, path); err != nil {
+		return err
 	}
 	if tp := asMap(dash["throughput"]); tp != nil {
-		for _, pair := range [][2]string{
-			{"requests_per_second", "requests_per_second_reason"},
-			{"output_tokens_per_second", "output_tokens_per_second_reason"},
-			{"goodput_per_second", "goodput_per_second_reason"},
-			{"decode_tokens_per_second", "decode_tokens_per_second_reason"},
-		} {
-			_, hasV := tp[pair[0]]
-			_, hasR := tp[pair[1]]
-			if hasV != hasR {
-				return &evidence.ContractError{Field: path + ".throughput." + pair[0], Reason: "must appear with its reason"}
-			}
-			if hasV && (tp[pair[0]] == nil) != (tp[pair[1]] != nil) {
-				return &evidence.ContractError{Field: path + ".throughput." + pair[1], Reason: "required exactly when value is missing"}
-			}
+		if err := validateStudioThroughputReasons(tp, path); err != nil {
+			return err
 		}
 	}
 	if iv := asMap(dash["output_block_intervals"]); iv != nil {
@@ -156,6 +104,85 @@ func validateStudioRunSemantics(run map[string]any, path string) error {
 		}
 	}
 	return validateStudioSVGOutputs(run, path)
+}
+
+func sumStudioCategoryCounts(cats []map[string]any, path string) (int64, int64, int64, error) {
+	seenCat := make(map[string]bool, len(cats))
+	var sumNum, sumDen, sumExcl int64
+	for _, cat := range cats {
+		cid := asString(cat["id"])
+		if seenCat[cid] {
+			return 0, 0, 0, &evidence.ContractError{Field: path + ".categories", Reason: "duplicate category"}
+		}
+		seenCat[cid] = true
+		r := asMap(cat["rate"])
+		if v, ok := strictInt(r["numerator"]); ok {
+			sumNum += v
+		}
+		if v, ok := strictInt(r["denominator"]); ok {
+			sumDen += v
+		}
+		if v, ok := strictInt(r["excluded"]); ok {
+			sumExcl += v
+		}
+	}
+	return sumNum, sumDen, sumExcl, nil
+}
+
+func validateStudioQualityCounts(dash map[string]any, path string) error {
+	sumNum, sumDen, sumExcl, err := sumStudioCategoryCounts(asMapSlice(dash["categories"]), path)
+	if err != nil {
+		return err
+	}
+	qual := asMap(dash["quality"])
+	qNum, _ := strictInt(qual["numerator"])
+	qDen, _ := strictInt(qual["denominator"])
+	qExcl, _ := strictInt(qual["excluded"])
+	if qNum != sumNum || qDen != sumDen || qExcl != sumExcl || qNum > qDen {
+		return &evidence.ContractError{Field: path + ".quality", Reason: "quality counts inconsistent"}
+	}
+	if (qual["reason"] == nil) != asBool(qual["complete"]) {
+		return &evidence.ContractError{Field: path + ".quality.reason", Reason: "required exactly when incomplete"}
+	}
+	return nil
+}
+
+func validateOptionalReasonPair(m map[string]any, value, reason, path string) error {
+	_, hasV := m[value]
+	_, hasR := m[reason]
+	if hasV != hasR {
+		return &evidence.ContractError{Field: path + value, Reason: "must appear with its reason"}
+	}
+	if hasV && (m[value] == nil) != (m[reason] != nil) {
+		return &evidence.ContractError{Field: path + reason, Reason: "required exactly when value is missing"}
+	}
+	return nil
+}
+
+func validateStudioResourceReasons(dash map[string]any, path string) error {
+	for _, pair := range [][2]string{
+		{"sampled_peak_rss_bytes", "sampled_peak_rss_reason"},
+		{"sampled_minimum_available_bytes", "minimum_available_reason"},
+	} {
+		if (dash[pair[0]] == nil) != (dash[pair[1]] != nil) {
+			return &evidence.ContractError{Field: path + "." + pair[1], Reason: "required exactly when value is missing"}
+		}
+	}
+	return validateOptionalReasonPair(dash, "sampled_peak_gpu_memory_bytes", "sampled_peak_gpu_memory_reason", path+".")
+}
+
+func validateStudioThroughputReasons(tp map[string]any, path string) error {
+	for _, pair := range [][2]string{
+		{"requests_per_second", "requests_per_second_reason"},
+		{"output_tokens_per_second", "output_tokens_per_second_reason"},
+		{"goodput_per_second", "goodput_per_second_reason"},
+		{"decode_tokens_per_second", "decode_tokens_per_second_reason"},
+	} {
+		if err := validateOptionalReasonPair(tp, pair[0], pair[1], path+".throughput."); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 func validateStudioSVGOutputs(run map[string]any, path string) error {
