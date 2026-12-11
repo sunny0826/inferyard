@@ -4,12 +4,10 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
-	"fmt"
 	"inferyard/internal/catalog"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 	"io"
-	"os"
 	"strings"
 	"sync"
 )
@@ -234,39 +232,35 @@ func EvaluateBundledModelCatalog(hardwareJSON json.RawMessage) (inferyard.ModelC
 	return convertCatalogSnapshot(snap), true
 }
 
-func (s *Service) ModelCatalogForHardware(ctx context.Context, hardwareJSON json.RawMessage) (inferyard.ModelCatalogSnapshot, *ApiError) {
-	if snap, ok := EvaluateBundledModelCatalog(hardwareJSON); ok {
-		return snap, nil
+func recommendCatalogFromProfile(hw catalog.HardwareProfile, updateLive bool) (inferyard.ModelCatalogSnapshot, *ApiError) {
+	repo, evMap, src := loadBestCatalogCached()
+	if repo == nil {
+		return inferyard.ModelCatalogSnapshot{}, Err("internal_error")
 	}
-	p := s.probe(s.userSettings())
-	if p.Status != "ok" {
-		return inferyard.ModelCatalogSnapshot{}, cliProbeError(p)
-	}
-	args := []string{"catalog", "recommend"}
-	if len(hardwareJSON) > 0 {
-		tmp, err := os.CreateTemp("", "inferyard-hw-*.json")
-		if err != nil {
-			return inferyard.ModelCatalogSnapshot{}, &ApiError{Code: "io_error", Message: err.Error()}
-		}
-		tmpPath := tmp.Name()
-		defer os.Remove(tmpPath)
-		_, writeErr := tmp.Write(hardwareJSON)
-		_ = tmp.Close()
-		if writeErr != nil {
-			return inferyard.ModelCatalogSnapshot{}, &ApiError{Code: "io_error", Message: writeErr.Error()}
-		}
-		args = append(args, "--hardware-json", tmpPath)
-	}
-	res, err := s.exec(ctx, str(p.Path), args...)
-	if err != nil {
-		return inferyard.ModelCatalogSnapshot{}, &ApiError{Code: "cli_exec_failed", Message: err.Error()}
-	}
-	snap, parseErr := inferyard.ParseModelCatalogRecommendation(res.Stdout)
-	if parseErr != nil {
-		return inferyard.ModelCatalogSnapshot{}, &ApiError{Code: "invalid_catalog_response", Message: fmt.Sprintf("%v", parseErr)}
-	}
-	if len(hardwareJSON) == 0 {
+	snap := convertCatalogSnapshot(catalog.RecommendCatalog(repo, evMap, hw, catalog.RecommendOptions{SourceKind: src}))
+	if updateLive {
 		SetLiveModelCatalogSnapshot(&snap)
 	}
 	return snap, nil
+}
+
+func (s *Service) ModelCatalogForHardware(ctx context.Context, hardwareJSON json.RawMessage) (inferyard.ModelCatalogSnapshot, *ApiError) {
+	if ctx != nil && ctx.Err() != nil {
+		return inferyard.ModelCatalogSnapshot{}, Err("cancelled")
+	}
+	trimmed := bytes.TrimSpace(hardwareJSON)
+	if len(trimmed) > 0 {
+		doc, ok := decodeHardwareJSONObject(trimmed)
+		if !ok {
+			return inferyard.ModelCatalogSnapshot{}, Err("invalid_request")
+		}
+		return recommendCatalogFromProfile(catalog.ExtractHardwareProfileFromMap(doc), false)
+	}
+	diskPath := ""
+	if s != nil {
+		if m := s.modelsRoot(s.userSettings()); m != nil {
+			diskPath = *m
+		}
+	}
+	return recommendCatalogFromProfile(catalog.DetectLocalHardware(diskPath), true)
 }

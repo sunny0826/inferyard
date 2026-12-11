@@ -5,12 +5,10 @@ import (
 	"context"
 	"fmt"
 	"net"
-	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"sync"
@@ -50,6 +48,7 @@ func sharedInferyarddBinary(t *testing.T) string {
 		binPath := filepath.Join(dir, inferyarddBinName())
 		cmd := exec.Command("go", "build", "-o", binPath, "./cmd/inferyardd")
 		cmd.Dir = filepath.Join(repoRoot(t), "studio")
+		cmd.Env = withEnvOverride(os.Environ(), "CGO_ENABLED", "0")
 		if out, err := cmd.CombinedOutput(); err != nil {
 			sharedInferyarddErr = fmt.Errorf("go build inferyardd: %v\n%s", err, string(out))
 			return
@@ -66,26 +65,6 @@ func cleanupSharedInferyarddBinary() {
 	if sharedInferyarddDir != "" {
 		_ = os.RemoveAll(sharedInferyarddDir)
 	}
-}
-
-func findDirectWorkspacePython(t *testing.T, cliPath string) string {
-	t.Helper()
-	project := filepath.Join(repoRoot(t), "cli")
-	candidates := []string{
-		filepath.Join(project, ".venv", "bin", "python"),
-		filepath.Join(project, ".venv", "Scripts", "python.exe"),
-	}
-	if cliDir := filepath.Dir(cliPath); cliDir != "" {
-		for _, name := range []string{"python", "python3", "python.exe"} {
-			candidates = append(candidates, filepath.Join(cliDir, name))
-		}
-	}
-	for _, cand := range candidates {
-		if info, err := os.Stat(cand); err == nil && !info.IsDir() {
-			return cand
-		}
-	}
-	return ""
 }
 
 func nextLoopbackAgentPortStart() int {
@@ -112,9 +91,6 @@ func setupLoopbackHub(t *testing.T, cliVersion string, extra ...func(*remote.Hub
 	root := evalPath(t.TempDir())
 	hubDir, stateDir, agentHostDir := filepath.Join(root, "hub"), filepath.Join(root, "agent-state"), filepath.Join(root, "agent-host")
 	if err := os.MkdirAll(agentHostDir, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.WriteFile(filepath.Join(agentHostDir, "sitecustomize.py"), cliBootstrap, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	cfg := remote.HubConfig{
@@ -144,7 +120,7 @@ func startPairedLoopbackNode(t *testing.T, displayName string) *loopbackRemoteEn
 	env, svc, hub, stateDir, agentHostDir := setupLoopbackHub(t, core.Version)
 	updateSettings(t, svc, map[string]any{"inferyard_path": env.CLIPath, "workspace_root": env.Workspace})
 	nodeID := pairLoopbackNode(t, svc, hub, stateDir, displayName)
-	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, env.CLIPath, stateDir, hub.Addr(), agentHostDir)
+	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, stateDir, hub.Addr(), agentHostDir)
 	re := &loopbackRemoteEnv{
 		env: env, svc: svc, hub: hub, stateDir: stateDir, agentDir: agentHostDir,
 		nodeID: nodeID, agentOut: agentOut,
@@ -251,7 +227,7 @@ func pairLoopbackNode(t *testing.T, svc *core.Service, hub remote.Hub, stateDir,
 	)
 }
 
-func startLoopbackNodeAgent(t *testing.T, cliPath, stateDir, hubAddr, agentHostDir string) (*exec.Cmd, context.CancelFunc, *syncBuffer) {
+func startLoopbackNodeAgent(t *testing.T, stateDir, hubAddr, agentHostDir string) (*exec.Cmd, context.CancelFunc, *syncBuffer) {
 	t.Helper()
 	inferyarddBin := sharedInferyarddBinary(t)
 	portStart := strconv.Itoa(nextLoopbackAgentPortStart())
@@ -263,12 +239,8 @@ func startLoopbackNodeAgent(t *testing.T, cliPath, stateDir, hubAddr, agentHostD
 		}
 		cmd.WaitDelay = 3 * time.Second
 	}
-	cmd.Env = withEnvOverride(os.Environ(), "PYTHONPATH", agentHostDir)
-	if pyExe := findDirectWorkspacePython(t, cliPath); pyExe != "" {
-		cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_PYTHON", pyExe)
-	}
+	cmd.Env = withEnvOverride(os.Environ(), "INFERYARD_HOST_LOCK_DIR", agentHostDir)
 	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_NODE_FAKE", "1")
-	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_E2E_PORT_START", portStart)
 	cmd.Env = withEnvOverride(cmd.Env, "INFERYARD_SERVICE_PORT_START", portStart)
 	out := &syncBuffer{}
 	cmd.Stdout, cmd.Stderr = out, out
@@ -377,114 +349,4 @@ func waitAutoSyncedRemoteReport(t *testing.T, svc *core.Service, nodeID string, 
 		return false
 	})
 	return found
-}
-
-func serveNodeFakeEngine(args []string) {
-	if slices.Contains(args, "--version") {
-		fmt.Println("prism-b10743-adfffbe")
-		os.Exit(0)
-	}
-	o := parseFakeServerOpts(args, "8080", 4096)
-	if o.alias == "" && o.modelPath != "" {
-		o.alias = strings.TrimSuffix(filepath.Base(o.modelPath), filepath.Ext(o.modelPath))
-	}
-	chatTemplate := "{{ messages }}"
-	if o.tmplFile != "" {
-		if raw, err := os.ReadFile(o.tmplFile); err == nil {
-			chatTemplate = string(raw)
-		}
-	}
-
-	var mu sync.Mutex
-	params := DefaultGeneration()
-	mux := http.NewServeMux()
-	mux.HandleFunc("/health", func(w http.ResponseWriter, _ *http.Request) { writeJSON(w, map[string]any{"status": "ok"}) })
-	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
-		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		_, _ = fmt.Fprint(w, "llamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n")
-	})
-	mux.HandleFunc("/v1/models", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{"data": []map[string]any{{"id": o.alias, "object": "model"}}})
-	})
-	mux.HandleFunc("/props", func(w http.ResponseWriter, _ *http.Request) {
-		writeJSON(w, map[string]any{
-			"build_info": fakeBuildInfo, "total_slots": 1,
-			"default_generation_settings": map[string]any{"n_ctx": o.nCtx},
-			"model_path": o.modelPath, "chat_template": chatTemplate,
-		})
-	})
-	mux.HandleFunc("/slots", func(w http.ResponseWriter, _ *http.Request) {
-		mu.Lock()
-		cp := make(map[string]any, len(params))
-		for k, v := range params {
-			cp[k] = v
-		}
-		mu.Unlock()
-		writeJSON(w, []map[string]any{{"id": 0, "is_processing": false, "n_ctx": o.nCtx, "params": cp}})
-	})
-	mux.HandleFunc("/apply-template", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		readJSON(r, &body)
-		rendered := renderMessages(body["messages"])
-		if len(rendered) > 1000 {
-			rendered = "formal-rendered"
-		}
-		writeJSON(w, map[string]any{"prompt": rendered})
-	})
-	mux.HandleFunc("/tokenize", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		readJSON(r, &body)
-		content, _ := body["content"].(string)
-		n := max(1, tokenCount(content))
-		if content == "formal-rendered" {
-			n = 100
-		}
-		toks := make([]int, n)
-		for i := range toks {
-			toks[i] = i
-		}
-		writeJSON(w, map[string]any{"tokens": toks})
-	})
-	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, r *http.Request) {
-		var body map[string]any
-		readJSON(r, &body)
-		mu.Lock()
-		for k, v := range body {
-			params[k] = v
-		}
-		mu.Unlock()
-		rendered := renderMessages(body["messages"])
-		maxTok, _ := body["max_tokens"].(float64)
-		promptN := max(1, tokenCount(rendered))
-		if len(rendered) > 1000 {
-			promptN = 100
-		}
-		outText := `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 100 100"><circle cx="50" cy="50" r="40"/></svg>`
-		compN, finishReason := tokenCount(outText), "stop"
-		if int(maxTok) == 256 {
-			outText, compN, finishReason = "fixture", 256, "length"
-		}
-		usage := map[string]any{"prompt_tokens": promptN, "completion_tokens": compN}
-		timings := map[string]any{"cache_n": 0, "prompt_n": promptN, "prompt_ms": 400.0, "predicted_n": compN, "predicted_ms": 500.0}
-		if stream, _ := body["stream"].(bool); stream {
-			w.Header().Set("Content-Type", "text/event-stream")
-			flusher, _ := w.(http.Flusher)
-			writeSSE(w, flusher, map[string]any{
-				"choices": []map[string]any{{"index": 0, "delta": map[string]any{"content": outText}, "finish_reason": finishReason}},
-				"usage": usage, "timings": timings,
-			})
-			_, _ = fmt.Fprint(w, "data: [DONE]\n\n")
-			if flusher != nil {
-				flusher.Flush()
-			}
-			return
-		}
-		writeJSON(w, map[string]any{
-			"choices": []map[string]any{{"index": 0, "message": map[string]any{"role": "assistant", "content": outText}, "finish_reason": finishReason}},
-			"usage": usage, "timings": timings,
-		})
-	})
-	if err := http.ListenAndServe(o.host+":"+o.port, mux); err != nil {
-		os.Exit(1)
-	}
 }

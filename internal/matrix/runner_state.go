@@ -1,0 +1,239 @@
+package matrix
+
+import (
+	"bytes"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"time"
+
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
+)
+
+type matrixState struct {
+	StartedAt string
+	Trials    map[string]map[string]any
+	Smoke     map[string]map[string]any
+}
+
+func nowISO(nowFn func() time.Time) string {
+	if nowFn == nil {
+		nowFn = time.Now
+	}
+	return nowFn().UTC().Format(time.RFC3339)
+}
+
+func logMatrix(w io.Writer, msg string) {
+	if w == nil {
+		w = os.Stderr
+	}
+	_, _ = fmt.Fprintf(w, "[matrix] %s\n", msg)
+}
+
+func writePrettyJSON(path string, value any) error {
+	var buf bytes.Buffer
+	enc := json.NewEncoder(&buf)
+	enc.SetEscapeHTML(false)
+	enc.SetIndent("", "  ")
+	if err := enc.Encode(value); err != nil {
+		return err
+	}
+	return evidence.AtomicBytes(path, buf.Bytes())
+}
+
+func nullableNonEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func saveMatrixState(outDir string, st *matrixState) error {
+	doc := map[string]any{
+		"started_at": st.StartedAt,
+		"trials":     st.Trials,
+		"smoke":      st.Smoke,
+	}
+	return writePrettyJSON(filepath.Join(outDir, "state.json"), doc)
+}
+
+func openOutput(plan map[string]any, outDir string, nowFn func() time.Time) (*matrixState, error) {
+	effective := make(map[string]any, len(plan)+1)
+	for k, v := range plan {
+		effective[k] = v
+	}
+	if asString(effective["reasoning_mode"]) == "" {
+		effective["reasoning_mode"] = "on"
+	}
+
+	frozenPath := filepath.Join(outDir, "matrix-plan.json")
+	if info, err := os.Stat(frozenPath); err == nil && info.Mode().IsRegular() {
+		rawFrozen, err := os.ReadFile(frozenPath)
+		if err != nil {
+			return nil, err
+		}
+		parsedFrozen, err := canonicaljson.ParseStrict(rawFrozen)
+		if err != nil {
+			return nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
+		}
+		a, err1 := canonicaljson.Marshal(parsedFrozen, canonicaljson.Options{})
+		b, err2 := canonicaljson.Marshal(effective, canonicaljson.Options{})
+		if err1 != nil || err2 != nil || !bytes.Equal(a, b) {
+			return nil, &MatrixBlockedError{Reason: "matrix_plan_mismatch"}
+		}
+		return loadMatrixState(filepath.Join(outDir, "state.json"))
+	}
+
+	if entries, err := os.ReadDir(outDir); err == nil {
+		for _, entry := range entries {
+			if !privateEntries[entry.Name()] {
+				return nil, &MatrixBlockedError{Reason: "output_not_empty"}
+			}
+		}
+	}
+	if err := os.MkdirAll(outDir, 0o755); err != nil {
+		return nil, err
+	}
+	if err := writePrettyJSON(frozenPath, effective); err != nil {
+		return nil, err
+	}
+	st := &matrixState{
+		StartedAt: nowISO(nowFn),
+		Trials:    map[string]map[string]any{},
+		Smoke:     map[string]map[string]any{},
+	}
+	if err := saveMatrixState(outDir, st); err != nil {
+		return nil, err
+	}
+	return st, nil
+}
+
+func loadMatrixState(path string) (*matrixState, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	parsed, err := canonicaljson.ParseStrict(raw)
+	if err != nil {
+		return nil, err
+	}
+	doc, ok := parsed.(map[string]any)
+	if !ok {
+		return nil, errors.New("invalid state.json")
+	}
+	st := &matrixState{
+		StartedAt: asString(doc["started_at"]),
+		Trials:    map[string]map[string]any{},
+		Smoke:     map[string]map[string]any{},
+	}
+	for k, v := range asMap(doc["trials"]) {
+		if m := asMap(v); m != nil {
+			st.Trials[k] = m
+		}
+	}
+	for k, v := range asMap(doc["smoke"]) {
+		if m := asMap(v); m != nil {
+			st.Smoke[k] = m
+		}
+	}
+	return st, nil
+}
+
+func buildTrialParams(plan map[string]any, trial Trial, suite string) map[string]any {
+	reasoning := asString(plan["reasoning_mode"])
+	if reasoning == "" {
+		reasoning = "on"
+	}
+	params := map[string]any{
+		"model_path":     trial.Model.Path,
+		"model_name":     trial.Model.Name,
+		"engine_path":    trial.Engine.Path,
+		"engine_name":    trial.Engine.Name,
+		"bundles":        []string{suite},
+		"context_size":   trial.ContextSize,
+		"reasoning_mode": reasoning,
+	}
+	if trial.Engine.Family != "" {
+		params["engine_family"] = trial.Engine.Family
+	}
+	if trial.GPULayers != nil {
+		params["gpu_layers"] = *trial.GPULayers
+	}
+	if len(trial.ExtraArgs) > 0 {
+		extra := make([]string, len(trial.ExtraArgs))
+		copy(extra, trial.ExtraArgs)
+		params["extra_args"] = extra
+	}
+	return params
+}
+
+func nextAttemptDir(root string) (string, error) {
+	if err := os.MkdirAll(root, 0o755); err != nil {
+		return "", err
+	}
+	entries, err := os.ReadDir(root)
+	if err != nil {
+		return "", err
+	}
+	highest := 0
+	for _, entry := range entries {
+		name := entry.Name()
+		if len(name) > len("attempt-") && name[:len("attempt-")] == "attempt-" {
+			suffix := name[len("attempt-"):]
+			n := 0
+			valid := true
+			for i := 0; i < len(suffix); i++ {
+				if suffix[i] < '0' || suffix[i] > '9' {
+					valid = false
+					break
+				}
+				n = n*10 + int(suffix[i]-'0')
+			}
+			if valid && n > highest {
+				highest = n
+			}
+		}
+	}
+	return filepath.Join(root, fmt.Sprintf("attempt-%d", highest+1)), nil
+}
+
+func evalSpeed(trial Trial, metrics map[string]any) (any, any) {
+	for _, metric := range []string{"decode_tokens_per_second", "output_tokens_per_second"} {
+		if val, ok := asFloat64(metrics[metric]); ok {
+			if trial.MinSpeedTPS != nil {
+				return metric, val < *trial.MinSpeedTPS
+			}
+			return metric, nil
+		}
+	}
+	return nil, nil
+}
+
+func initialTrialRecord(plan map[string]any, trial Trial) map[string]any {
+	extra := make([]string, len(trial.ExtraArgs))
+	copy(extra, trial.ExtraArgs)
+	return map[string]any{
+		"trial_id":                 trial.TrialID,
+		"group":                    trial.Group,
+		"engine":                   trial.Engine.Name,
+		"model":                    trial.Model.Name,
+		"context_size":             trial.ContextSize,
+		"variant":                  trial.Variant,
+		"extra_args":               extra,
+		"suite":                    asString(plan["suite"]),
+		"status":                   "pending",
+		"reason":                   nil,
+		"passed":                   nil,
+		"total":                    nil,
+		"decode_tokens_per_second": nil,
+		"output_tokens_per_second": nil,
+		"speed_metric":             nil,
+		"below_speed_floor":        nil,
+		"peak_rss_bytes":           nil,
+		"run_path":                 nil,
+	}
+}

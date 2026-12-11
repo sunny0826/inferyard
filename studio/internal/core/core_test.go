@@ -3,6 +3,7 @@ package core
 import (
 	"context"
 	"fmt"
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -69,13 +70,17 @@ func mustResolve(t *testing.T, root, path string) string {
 
 func TestQueueCancellationAndExitMapping(t *testing.T) {
 	started := make(chan struct{}, 1)
-	s := testService(t, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
+	restoreCancel := SetTestExecuteSingleRun(func(ctx context.Context, _ iyruntime.SingleRunOptions) iyruntime.RunResult {
+		started <- struct{}{}
+		<-ctx.Done()
+		return iyruntime.RunResult{ExitCode: inferyard.ExitCancelled, Status: "interrupted", Completeness: "incomplete"}
+	})
+	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
-		started <- struct{}{}
-		<-ctx.Done()
-		return result(130), ctx.Err()
+		t.Fatalf("unexpected CLI execution in StartRuns: %v", args)
+		return inferyard.Execution{}, nil
 	})
 	ws := t.TempDir()
 	root := filepath.Join(ws, "results")
@@ -89,6 +94,7 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 	_, e = s.CancelRun(tasks[0].TaskId)
 	mustAPI(t, e)
 	wait(t, func() bool { v, _ := s.RunDetail(tasks[0].TaskId); return v.Task.State == "cancelled" })
+	restoreCancel()
 	if v, _ := s.RunDetail(tasks[0].TaskId); v.Task.Exit.ExitCode != 130 {
 		t.Fatal(v)
 	}
@@ -103,11 +109,15 @@ func TestQueueCancellationAndExitMapping(t *testing.T) {
 	wantStates := map[int]string{0: "done", 2: "failed", 3: "done", 4: "failed", 130: "cancelled"}
 	for _, code := range []int{0, 2, 3, 4, 130} {
 		t.Run(fmt.Sprint(code), func(t *testing.T) {
+			t.Cleanup(SetTestExecuteSingleRun(func(_ context.Context, _ iyruntime.SingleRunOptions) iyruntime.RunResult {
+				return iyruntime.RunResult{ExitCode: code, Status: "complete", Completeness: "complete", Limitations: []string{}}
+			}))
 			s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 				if v, ok := cliVersionReply(args); ok {
 					return v, nil
 				}
-				return result(code), nil
+				t.Fatalf("unexpected CLI execution in StartRuns(%d): %v", code, args)
+				return inferyard.Execution{}, nil
 			})
 			ws := t.TempDir()
 			s.settings.WorkspaceRoot = &ws

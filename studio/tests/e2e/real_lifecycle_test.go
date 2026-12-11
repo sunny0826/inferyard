@@ -149,17 +149,19 @@ func runRealEngineLifecycle(t *testing.T, spec realLifecycleSpec) {
 		t.Fatalf("expected owner file removed after stop, err=%v", err)
 	}
 
-	if got := countServePrepare(env.Recorder); got != 1 {
-		t.Fatalf("expected 1 serve prepare call after first start, got %d", got)
+	if got := countServePrepare(env.Recorder); got != 0 {
+		t.Fatalf("expected 0 serve prepare CLI subprocess calls in pure-Go Studio, got %d", got)
 	}
+	planMark := markCachedServePlan(t, env.Workspace)
 	if _, apiErr := service.StartStandalone(ctx, core.StandaloneStartRequest{
 		Model: modelAsset.Name, Engine: engineAsset.Name, ContextSize: spec.StandaloneCtx,
 	}); apiErr != nil {
 		t.Fatalf("StartStandalone #2 (cached plan) failed: %+v", apiErr)
 	}
 	waitEngineRunning(t, service, spec.StartTimeout)
-	if got := countServePrepare(env.Recorder); got != 1 {
-		t.Fatalf("expected cached serve-plan.json reuse for %s, serve prepare calls=%d", spec.Name, got)
+	assertServePlanReused(t, env.Workspace, planMark)
+	if got := countServePrepare(env.Recorder); got != 0 {
+		t.Fatalf("expected 0 serve prepare CLI subprocess calls on reuse for %s, got %d", spec.Name, got)
 	}
 	stopStandalone(2)
 

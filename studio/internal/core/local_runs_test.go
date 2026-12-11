@@ -2,8 +2,8 @@ package core
 
 import (
 	"context"
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/core/proctree"
-	"inferyard/studio/internal/inferyard"
 	"os"
 	"reflect"
 	"runtime"
@@ -80,33 +80,33 @@ func TestWithDirtyRecoveryArgsSafetyBoundaries(t *testing.T) {
 		}
 		return 0, os.ErrNotExist
 	}
-	base := []string{"run", "--config", "/tmp/config.toml"}
-	want := []string{"run", "--config", "/tmp/config.toml", "--recovery-confirm", "tok-dirty", "--recovery-note", studioDirtyRecoveryNote}
+	empty := dirtyRecovery{}
+	want := dirtyRecovery{Confirm: true, Token: "tok-dirty", Note: studioDirtyRecoveryNote}
 
 	writeDirtyHostMarker(t, s.hostStatePath, false, "tok-clean", 100, 1000, 0, 0)
-	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, base) {
-		t.Fatalf("unexpected recovery args on clean marker: %v", got)
+	if got := s.dirtyRecoveryForProcess(200, 2000); got != empty {
+		t.Fatalf("unexpected recovery on clean marker: %+v", got)
 	}
 
 	writeDirtyHostMarker(t, s.hostStatePath, true, "tok-dirty", 100, 1000, 101, 1001)
-	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, want) {
-		t.Fatalf("got %v, want %v", got, want)
+	if got := s.dirtyRecoveryForProcess(200, 2000); got != want {
+		t.Fatalf("got %+v, want %+v", got, want)
 	}
-	if got := s.withDirtyRecoveryArgs(base, 100, 1000); !slices.Equal(got, base) {
-		t.Fatalf("must not append recovery for same process: %v", got)
+	if got := s.dirtyRecoveryForProcess(100, 1000); got != empty {
+		t.Fatalf("must not recover for same process: %+v", got)
 	}
 	live[100] = 1000
-	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, base) {
-		t.Fatalf("must not append recovery while old server alive: %v", got)
+	if got := s.dirtyRecoveryForProcess(200, 2000); got != empty {
+		t.Fatalf("must not recover while old server alive: %+v", got)
 	}
 	delete(live, 100)
 	live[101] = 1001
-	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, base) {
-		t.Fatalf("must not append recovery while old worker alive: %v", got)
+	if got := s.dirtyRecoveryForProcess(200, 2000); got != empty {
+		t.Fatalf("must not recover while old worker alive: %+v", got)
 	}
 	live[101] = 9999
-	if got := s.withDirtyRecoveryArgs(base, 200, 2000); !slices.Equal(got, want) {
-		t.Fatalf("expected recovery when old PID has new start_ticks, got %v", got)
+	if got := s.dirtyRecoveryForProcess(200, 2000); got != want {
+		t.Fatalf("expected recovery when old PID has new start_ticks, got %+v", got)
 	}
 }
 
@@ -117,20 +117,16 @@ func TestLocalQueueAutoRecoversDirtyHostOnce(t *testing.T) {
 	f := newLocalQueueFixture(t, "polystrata")
 	writeDirtyHostMarker(t, f.s.hostStatePath, true, "tok-polystrata-cancel", 999991, 888881, 999992, 888882)
 
-	var recordedRunArgs [][]string
-	f.s.wrapExec(func(origExec Executor) Executor {
-		return func(ctx context.Context, bin string, args ...string) (inferyard.Execution, error) {
-			if len(args) > 0 && args[0] == "run" {
-				f.mu.Lock()
-				recordedRunArgs = append(recordedRunArgs, slices.Clone(args))
-				f.mu.Unlock()
-				if slices.Contains(args, "--recovery-confirm") {
-					writeDirtyHostMarker(t, f.s.hostStatePath, false, "tok-polystrata-cancel", 999991, 888881, 0, 0)
-				}
-			}
-			return origExec(ctx, bin, args...)
+	var recordedOpts []iyruntime.SingleRunOptions
+	t.Cleanup(SetTestExecuteSingleRun(func(ctx context.Context, opts iyruntime.SingleRunOptions) iyruntime.RunResult {
+		f.mu.Lock()
+		recordedOpts = append(recordedOpts, opts)
+		f.mu.Unlock()
+		if opts.RecoveryConfirm && opts.RecoveryToken != "" {
+			writeDirtyHostMarker(t, f.s.hostStatePath, false, "tok-polystrata-cancel", 999991, 888881, 0, 0)
 		}
-	})
+		return f.executeRun(ctx, opts)
+	}))
 
 	tasks, failure := f.s.StartCandidateRuns(CandidateRunsRequest{Candidates: f.candidates})
 	mustAPI(t, failure)
@@ -139,9 +135,10 @@ func TestLocalQueueAutoRecoversDirtyHostOnce(t *testing.T) {
 			t.Fatalf("%+v", task)
 		}
 	}
-	wantTail := []string{"--recovery-confirm", "tok-polystrata-cancel", "--recovery-note", studioDirtyRecoveryNote}
-	if len(recordedRunArgs) != 2 || !reflect.DeepEqual(recordedRunArgs[0][len(recordedRunArgs[0])-4:], wantTail) ||
-		slices.Contains(recordedRunArgs[1], "--recovery-confirm") {
-		t.Fatalf("unexpected run args: %v", recordedRunArgs)
+	if len(recordedOpts) != 2 || !recordedOpts[0].RecoveryConfirm ||
+		recordedOpts[0].RecoveryToken != "tok-polystrata-cancel" ||
+		recordedOpts[0].RecoveryNote != studioDirtyRecoveryNote ||
+		recordedOpts[1].RecoveryConfirm || recordedOpts[1].RecoveryToken != "" {
+		t.Fatalf("unexpected run recovery opts: %+v", recordedOpts)
 	}
 }

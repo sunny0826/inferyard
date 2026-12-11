@@ -3,6 +3,7 @@ package adapters
 import (
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -129,11 +130,16 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 		return nil, &evidence.PreflightError{Code: "local_engine_pid_reused"}
 	}
 	declExe := stringVal(decl["executable"])
+	declCWD := stringVal(decl["working_directory"])
+	expectedCWD := stringVal(eng["working_directory"])
+	if expectedCWD == "" {
+		expectedCWD = declCWD
+	}
 	if err := engines.ValidateLocalStartup(engines.StartupValidationInput{
 		Family:               family,
 		ExpectedExecutable:   declExe,
-		ExpectedCWD:          stringVal(eng["working_directory"]),
-		DeclarationCWD:       stringVal(decl["working_directory"]),
+		ExpectedCWD:          expectedCWD,
+		DeclarationCWD:       declCWD,
 		StartupArgs:          startupArgs,
 		ModelPath:            stringVal(modelCfg["local_path"]),
 		ContextSize:          int(ctxSize),
@@ -152,7 +158,7 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
-	_, listenerID, err := platforms.VerifyTCPListenerOwner(address, port, pid, runtime.GOOS == "windows")
+	ownerPID, rawListenerID, err := platforms.VerifyTCPListenerOwner(address, port, pid, runtime.GOOS == "windows")
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
@@ -164,7 +170,10 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 	if err != nil {
 		return nil, &evidence.PreflightError{Code: "local_engine_service_unavailable"}
 	}
-	modelDev, modelIno, _ := platforms.FileDeviceInode(modelRes)
+	modelDev, modelIno, okDev := platforms.FileDeviceInode(modelRes)
+	if !okDev || modelIno == 0 {
+		return nil, &evidence.PreflightError{Code: "local_engine_service_unavailable"}
+	}
 	afterSnap, err := platforms.InspectLiveProcess(pid)
 	if err != nil {
 		return nil, mapBindErr(err)
@@ -179,11 +188,12 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 	if err != nil {
 		return nil, mapBindErr(err)
 	}
-	canonicalArgv := append([]string{declExe}, startupArgs...)
-	listenerSource := "psutil:TCP:LISTEN:pid"
-	if runtime.GOOS == "darwin" {
-		listenerSource = "lsof:TCP:LISTEN:pid"
+	workersAny := make([]any, len(workers))
+	for i, w := range workers {
+		workersAny[i] = w
 	}
+	canonicalArgv := append([]string{declExe}, startupArgs...)
+	listenerSource, listenerID := formatAdapterListenerIdentity(family, address, port, ownerPID, rawListenerID)
 	modelSource := "verified_startup_file_identity"
 	if modelInfo.IsDir() {
 		modelSource = "verified_startup_directory_identity"
@@ -207,7 +217,7 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 			"inode":  int64(modelIno),
 			"source": modelSource,
 		},
-		"workers": workers,
+		"workers": workersAny,
 	}
 	result := map[string]any{
 		"schema_version":      int64(evidence.SchemaVersion),
@@ -219,6 +229,13 @@ func bindLiveLocalService(ctx context.Context, cfg, runtimeDoc map[string]any) (
 		return nil, err
 	}
 	return result, nil
+}
+
+func formatAdapterListenerIdentity(family, address string, port, ownerPID int, rawListenerID string) (string, string) {
+	if runtime.GOOS == "darwin" || (!strataFamilySet[family] && family != "llama-cpp") {
+		return "lsof:TCP:LISTEN:pid", fmt.Sprintf("macos:tcp:%s:%d:pid:%d", address, port, ownerPID)
+	}
+	return "psutil:TCP:LISTEN:pid", rawListenerID
 }
 
 func mapBindErr(err error) error {

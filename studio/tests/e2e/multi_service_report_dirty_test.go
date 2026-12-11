@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"net/http"
 	"os"
+	"path/filepath"
 	"slices"
 	"testing"
 	"time"
@@ -242,18 +243,14 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 
 	writeDirty("tok-dead-proc", liveB)
 	recovered := runSingleSVGBenchmark(t, svc, engineName, models[0], liveA)
-	if recovered.State != "done" {
+	if recovered.State != "done" || recovered.RunPath == nil || *recovered.RunPath == "" {
 		t.Fatalf("expected auto-recovery run to complete once old process is dead, got %+v", recovered)
 	}
-	sawRecoveryConfirm := false
+	assertRecoveryObservationRecorded(t, *recovered.RunPath, "tok-dead-proc", "run-prior-dirty")
 	for _, rec := range env.Recorder.Records() {
-		if slices.Contains(rec.Argv, "--recovery-confirm") && slices.Contains(rec.Argv, "tok-dead-proc") {
-			sawRecoveryConfirm = true
-			break
+		if slices.Contains(rec.Argv, "--recovery-confirm") {
+			t.Fatalf("pure-Go run must not spawn CLI subprocess for --recovery-confirm: %v", rec.Argv)
 		}
-	}
-	if !sawRecoveryConfirm {
-		t.Fatal("expected CLI invocation to include --recovery-confirm tok-dead-proc")
 	}
 	var hostAfter struct {
 		Dirty bool `json:"dirty"`
@@ -262,4 +259,30 @@ func TestDirtyHostRecoveryRealCLI(t *testing.T) {
 	if err != nil || json.Unmarshal(rawAfter, &hostAfter) != nil || hostAfter.Dirty {
 		t.Fatalf("expected host-state.json cleared (dirty=false) after recovery, raw=%s err=%v", string(rawAfter), err)
 	}
+}
+
+func assertRecoveryObservationRecorded(t *testing.T, runPath, wantToken, wantOldRunID string) {
+	t.Helper()
+	obsPath := filepath.Join(runPath, "observations.jsonl")
+	raw, err := os.ReadFile(obsPath)
+	if err != nil {
+		t.Fatalf("read recovery observations %s: %v", obsPath, err)
+	}
+	for _, line := range splitLines(raw) {
+		var obs struct {
+			Kind    string `json:"kind"`
+			Payload struct {
+				DirtyToken     string `json:"dirty_token"`
+				OldProcessGone bool   `json:"old_process_gone"`
+				OldRunID       string `json:"old_run_id"`
+			} `json:"payload"`
+		}
+		if json.Unmarshal(line, &obs) == nil && obs.Kind == "recovery" {
+			if obs.Payload.DirtyToken == wantToken && obs.Payload.OldProcessGone && obs.Payload.OldRunID == wantOldRunID {
+				return
+			}
+		}
+	}
+	t.Fatalf("expected recovery observation (token=%q old_run_id=%q old_process_gone=true) in %s:\n%s",
+		wantToken, wantOldRunID, obsPath, string(raw))
 }

@@ -1,14 +1,18 @@
 package e2e
 
 import (
+	"encoding/json"
+	"maps"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 
+	"inferyard/internal/bundles"
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
@@ -17,31 +21,114 @@ func TestContextSpeedPublicCLI(t *testing.T) {
 	if strings.TrimSpace(os.Getenv("STUDIO_SPEED_E2E_ROOT")) == "" {
 		allowParallel(t)
 	}
-	uv, err := exec.LookPath("uv")
-	if err != nil {
-		skipOrFailOnCI(t, "mise uv required for public CLI fixture")
-	}
+	cli := ResolveCLI(t)
+	env := NewEnv(t, cli)
 	root := t.TempDir()
 	if keep := os.Getenv("STUDIO_SPEED_E2E_ROOT"); keep != "" {
 		root = keep
 	}
-	if err := os.MkdirAll(root, 0700); err != nil {
+	if err := os.MkdirAll(root, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	root = evalPath(root)
 	output := filepath.Join(root, "output")
-	project := filepath.Join(repoRoot(t), "cli")
-	helper := filepath.Join(repoRoot(t), "studio", "tests", "e2e", "context_speed_bridge.py")
-	cmd := exec.CommandContext(t.Context(), uv, "run", "--project", project, "--frozen", "pytest", "-p", "no:cacheprovider", helper, "--basetemp", filepath.Join(root, "fixture"), "-q")
-	cmd.Dir = project
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+project, "PYTHONDONTWRITEBYTECODE=1", "STUDIO_BRIDGE_OUTPUT="+output)
-	log, err := cmd.CombinedOutput()
-	if err != nil {
-		t.Fatalf("CLI fixture failed: %v\n%s", err, log)
-	}
-	raw, err := os.ReadFile(filepath.Join(output, "result.json"))
-	if err != nil {
+	if err := os.MkdirAll(output, 0o700); err != nil {
 		t.Fatal(err)
 	}
+	work := filepath.Join(root, "fixture")
+	if err := os.MkdirAll(work, 0o700); err != nil {
+		t.Fatal(err)
+	}
+
+	// 1. Public CLI `init --bundle zh-context-speed` accepts the approved bundle.
+	accepted := filepath.Join(work, "draft-accepted")
+	code, _, initResp, initErr := runGoCLICommand(t, env, "init", "--bundle", "zh-context-speed", "--out", accepted)
+	if code != 0 || initResp["status"] != "prepared" {
+		t.Fatalf("init accepted failed: code=%d resp=%+v stderr=%s", code, initResp, initErr)
+	}
+	bundlePath := filepath.Join(accepted, "bundles", "zh-context-speed.json")
+	if _, err := os.Stat(bundlePath); err != nil {
+		t.Fatalf("expected exported bundle at %s: %v", bundlePath, err)
+	}
+
+	// 2. Public CLI `init --bundle <invalid>` rejects empty cases without creating target dir.
+	rawBundle, err := bundles.BundleBytes("zh-context-speed")
+	if err != nil {
+		t.Fatalf("BundleBytes: %v", err)
+	}
+	var broken map[string]any
+	if err := json.Unmarshal(rawBundle, &broken); err != nil {
+		t.Fatalf("unmarshal bundle: %v", err)
+	}
+	broken["cases"] = []any{}
+	brokenPath := filepath.Join(work, "broken-bundle.json")
+	writeJSONFile(t, brokenPath, broken)
+	refused := filepath.Join(work, "invalid-refused")
+	badCode, _, badResp, _ := runGoCLICommand(t, env, "init", "--bundle", brokenPath, "--out", refused)
+	writeJSONFile(t, filepath.Join(output, "validation-rejection.json"), map[string]any{
+		"exit_code": badCode, "response": badResp,
+	})
+	if badCode != 2 || badResp["status"] != "blocked" || badResp["details"] != nil {
+		t.Fatalf("invalid bundle rejection mismatch: code=%d resp=%+v", badCode, badResp)
+	}
+	if _, statErr := os.Stat(refused); !os.IsNotExist(statErr) {
+		t.Fatalf("refused output dir must not be created: %v", statErr)
+	}
+
+	// 3. Public CLI `plan --preset context-speed` + in-process Prism run + CLI `speed-results`.
+	const nCtx = 65536
+	server := newFakeSpeedPrism(t, filepath.Join(work, "fixture-model.gguf"), nCtx)
+	cfgPath, _, _ := writeSpeedFixtureConfig(t, work, bundlePath, server.srv.URL, nCtx)
+	planDir := filepath.Join(work, "plan")
+	planCode, _, planResp, planErr := runGoCLICommand(t, env,
+		"plan", "--preset", "context-speed", "--config", cfgPath, "--out", planDir,
+	)
+	if planCode != 0 || planResp["status"] != "frozen" {
+		t.Fatalf("plan --preset context-speed failed: code=%d resp=%+v stderr=%s", planCode, planResp, planErr)
+	}
+
+	batchDir := filepath.Join(work, "batch")
+	runRes := iyruntime.ExecuteBatchRun(t.Context(), iyruntime.BatchRunOptions{
+		PlanDir:        filepath.Join(planDir, "plan.json"),
+		OutputRoot:     batchDir,
+		LockPath:       filepath.Join(env.HostLockDir, "host.lock"),
+		StatePath:      filepath.Join(env.HostLockDir, "host-state.json"),
+		PreflightFn:    syntheticSpeedPreflight(server.srv.URL),
+		EnvironmentFn:  syntheticSpeedEnvSnapshot,
+		SamplerFactory: syntheticSpeedSampler,
+	})
+	if runRes.ExitCode != 0 || runRes.Status != "finished" || runRes.Completeness != "complete" {
+		t.Fatalf("context-speed batch run failed: %+v", runRes)
+	}
+	if got := server.RequestCount(); got != 5 {
+		t.Fatalf("expected 5 formal requests to fake Prism server, got %d", got)
+	}
+
+	beforeHashes := treeHashes(t, batchDir)
+	beforeCalls := server.CallsSnapshot()
+	resCode, raw, _, resErr := runGoCLICommand(t, env, "speed-results", "--batch", batchDir)
+	if resCode != 0 {
+		t.Fatalf("speed-results failed: code=%d stderr=%s stdout=%s", resCode, resErr, string(raw))
+	}
+	afterHashes := treeHashes(t, batchDir)
+	if !maps.Equal(beforeHashes, afterHashes) {
+		t.Fatalf("speed-results mutated batch directory")
+	}
+	if afterCalls := server.CallsSnapshot(); !slices.Equal(beforeCalls, afterCalls) {
+		t.Fatalf("speed-results triggered extra HTTP requests: before=%v after=%v", beforeCalls, afterCalls)
+	}
+	if htmlCount := countHTMLFiles(t, batchDir); htmlCount != 0 {
+		t.Fatalf("expected zero HTML files under batch dir, got %d", htmlCount)
+	}
+	if err := os.WriteFile(filepath.Join(output, "result.json"), raw, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	writeJSONFile(t, filepath.Join(output, "evidence.json"), map[string]any{
+		"batch": batchDir, "exit_code": resCode, "request_count": 5, "read_added_requests": 0,
+		"before": beforeHashes, "after": afterHashes, "html_count": 0,
+		"fixture_boundary": "synthetic host and localhost httptest Prism engine",
+	})
+
 	result, err := inferyard.ParseContextSpeed(raw, 0)
 	if err != nil {
 		t.Fatalf("Studio rejected real CLI: %v", err)
@@ -118,24 +205,25 @@ func TestStartContextSpeed64KFreshWorkspace(t *testing.T) {
 	})
 	_, _ = service.CancelRun(started.TaskId)
 
-	var preBindCLICmds []string
+	var unexpectedCLICmds []string
 	for _, rec := range env.Recorder.Records()[beforeSeq:] {
 		if len(rec.Argv) < 2 {
 			continue
 		}
 		cmd := strings.Join(rec.Argv[1:min(len(rec.Argv), 3)], " ")
-		if strings.HasPrefix(cmd, "--versions") {
+		if strings.HasPrefix(cmd, "--version") {
 			continue
 		}
-		if cmd == "config bind" {
-			break
-		}
-		preBindCLICmds = append(preBindCLICmds, cmd)
+		unexpectedCLICmds = append(unexpectedCLICmds, cmd)
 	}
-	if len(preBindCLICmds) != 1 || preBindCLICmds[0] != "config create" {
-		t.Fatalf("expected strictly 1 pre-engine CLI call ('config create'), got %v", preBindCLICmds)
+	if len(unexpectedCLICmds) != 0 {
+		t.Fatalf("expected 0 CLI subprocess calls during pure-Go context-speed prep, got %v", unexpectedCLICmds)
 	}
-	for _, rel := range []string{filepath.Join("bound", "selected", "config.toml"), filepath.Join("plans", "selected", "plan.json")} {
+	for _, rel := range []string{
+		filepath.Join("candidates", "selected", "candidate.toml"),
+		filepath.Join("bound", "selected", "config.toml"),
+		filepath.Join("plans", "selected", "plan.json"),
+	} {
 		if _, err := os.Stat(filepath.Join(opsDir, rel)); err != nil {
 			t.Fatalf("expected %s to exist: %v", rel, err)
 		}

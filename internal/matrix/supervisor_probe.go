@@ -1,0 +1,312 @@
+package matrix
+
+import (
+	"bytes"
+	"context"
+	"crypto/rand"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
+	"inferyard/internal/platforms"
+)
+
+func (s *ServiceSupervisor) loadReceipts() {
+	matches, err := filepath.Glob(filepath.Join(s.root, "*", "receipt.json"))
+	if err != nil {
+		return
+	}
+	for _, path := range matches {
+		raw, err := os.ReadFile(path)
+		if err != nil {
+			continue
+		}
+		var rec map[string]any
+		dec := json.NewDecoder(bytes.NewReader(raw))
+		dec.UseNumber()
+		if err := dec.Decode(&rec); err != nil || rec == nil {
+			continue
+		}
+		sid := asString(rec["service_id"])
+		if sid == "" {
+			continue
+		}
+		pid, _ := strictInt64(rec["pid"])
+		ticks, _ := strictInt64(rec["start_ticks"])
+		port, _ := strictInt64(rec["port"])
+		status := asString(rec["status"])
+		svc := &managedService{
+			id:         sid,
+			dir:        filepath.Dir(path),
+			logPath:    asString(rec["log_path"]),
+			port:       int(port),
+			pid:        int(pid),
+			startTicks: ticks,
+			status:     status,
+			served:     asString(rec["served_model"]),
+			record:     rec,
+		}
+		if (status == "starting" || status == "running" || status == "stopping") && !processIdentityMatches(svc.pid, svc.startTicks) {
+			svc.status = "exited"
+			if status == "stopping" {
+				svc.status = "stopped"
+			}
+			svc.record["status"] = svc.status
+			svc.record["state"] = svc.status
+			s.saveReceipt(svc)
+		}
+		s.services[sid] = svc
+	}
+}
+
+func processIdentityMatches(pid int, ticks int64) bool {
+	if pid <= 0 || ticks <= 0 {
+		return false
+	}
+	cur, err := platforms.ProcessStartTicks(pid)
+	return err == nil && cur == ticks
+}
+
+func (s *ServiceSupervisor) saveReceipt(svc *managedService) {
+	if svc == nil || svc.record == nil {
+		return
+	}
+	raw, err := canonicaljson.MarshalCompact(svc.record)
+	if err != nil {
+		return
+	}
+	_ = evidence.AtomicBytes(filepath.Join(svc.dir, "receipt.json"), raw)
+}
+
+func (s *ServiceSupervisor) allocatePortLocked(preferred int) (int, error) {
+	active := make(map[int]bool, len(s.services)+len(s.reserved))
+	for p := range s.reserved {
+		active[p] = true
+	}
+	for _, svc := range s.services {
+		if svc.port > 0 && (svc.status == "starting" || svc.status == "running" || svc.status == "stopping") {
+			active[svc.port] = true
+		}
+	}
+	if preferred > 0 {
+		if preferred > 65535 {
+			return 0, errors.New("invalid service port")
+		}
+		if active[preferred] || !isLoopbackPortAvailable(preferred) {
+			return 0, errors.New("service_port_in_use")
+		}
+		s.reserved[preferred] = true
+		return preferred, nil
+	}
+	for port := defaultStartPort; port <= 65535; port++ {
+		if !active[port] && isLoopbackPortAvailable(port) {
+			s.reserved[port] = true
+			return port, nil
+		}
+	}
+	return 0, errors.New("no free loopback port")
+}
+
+func isLoopbackPortAvailable(port int) bool {
+	ln, err := net.Listen("tcp4", fmt.Sprintf("127.0.0.1:%d", port))
+	if err != nil {
+		return false
+	}
+	_ = ln.Close()
+	return true
+}
+
+func allocateFreeLoopbackPort() (int, error) {
+	for port := defaultStartPort; port <= 65535; port++ {
+		if isLoopbackPortAvailable(port) {
+			return port, nil
+		}
+	}
+	return 0, errors.New("no free loopback port")
+}
+
+func (s *ServiceSupervisor) waitForReady(ctx context.Context, svc *managedService) (bool, string, string) {
+	deadline := time.Now().Add(s.readyTimeout)
+	backoff := []time.Duration{
+		5 * time.Millisecond,
+		10 * time.Millisecond,
+		25 * time.Millisecond,
+		50 * time.Millisecond,
+		200 * time.Millisecond,
+	}
+	attempt := 0
+	for {
+		if ctx != nil && ctx.Err() != nil {
+			return false, "", "cancelled"
+		}
+		select {
+		case <-svc.exitedCh:
+			return false, "", "exited"
+		default:
+		}
+		remaining := time.Until(deadline)
+		if remaining <= 0 {
+			return false, "", "timeout"
+		}
+		probeTimeout := 1500 * time.Millisecond
+		if remaining < probeTimeout {
+			probeTimeout = remaining
+		}
+		if probeTimeout < 100*time.Millisecond {
+			probeTimeout = 100 * time.Millisecond
+		}
+		if ready, served := s.probeOnce(ctx, svc.port, probeTimeout); ready {
+			select {
+			case <-svc.exitedCh:
+				return false, "", "exited"
+			default:
+				return true, served, ""
+			}
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return false, "", "cancelled"
+		}
+		select {
+		case <-svc.exitedCh:
+			return false, "", "exited"
+		default:
+		}
+		remaining = time.Until(deadline)
+		if remaining <= 0 {
+			return false, "", "timeout"
+		}
+		idx := attempt
+		if idx >= len(backoff) {
+			idx = len(backoff) - 1
+		}
+		step := backoff[idx]
+		if step > s.probeInterval {
+			step = s.probeInterval
+		}
+		if step > remaining {
+			step = remaining
+		}
+		attempt++
+		timer := time.NewTimer(step)
+		if ctx != nil {
+			select {
+			case <-ctx.Done():
+				timer.Stop()
+				return false, "", "cancelled"
+			case <-svc.exitedCh:
+				timer.Stop()
+				return false, "", "exited"
+			case <-timer.C:
+			}
+		} else {
+			select {
+			case <-svc.exitedCh:
+				timer.Stop()
+				return false, "", "exited"
+			case <-timer.C:
+			}
+		}
+	}
+}
+
+func (s *ServiceSupervisor) probeOnce(ctx context.Context, port int, timeout time.Duration) (bool, string) {
+	base := fmt.Sprintf("http://127.0.0.1:%d", port)
+	status, _ := s.httpGet(ctx, base+"/health", timeout)
+	if status == http.StatusOK {
+		_, body := s.httpGet(ctx, base+"/v1/models", timeout)
+		return true, extractServedModel(body)
+	}
+	if status == http.StatusNotFound || status == http.StatusMethodNotAllowed {
+		mStatus, mBody := s.httpGet(ctx, base+"/v1/models", timeout)
+		if mStatus == http.StatusOK {
+			return true, extractServedModel(mBody)
+		}
+	}
+	return false, ""
+}
+
+func (s *ServiceSupervisor) httpGet(ctx context.Context, rawURL string, timeout time.Duration) (int, []byte) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	reqCtx, cancel := context.WithTimeout(ctx, timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(reqCtx, http.MethodGet, rawURL, nil)
+	if err != nil {
+		return 0, nil
+	}
+	resp, err := s.httpClient.Do(req)
+	if err != nil {
+		return 0, nil
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 65536))
+	return resp.StatusCode, body
+}
+
+func extractServedModel(raw []byte) string {
+	var payload map[string]any
+	if err := json.Unmarshal(raw, &payload); err != nil || payload == nil {
+		return ""
+	}
+	data, ok := payload["data"].([]any)
+	if !ok || len(data) == 0 {
+		return ""
+	}
+	first, ok := data[0].(map[string]any)
+	if !ok {
+		return ""
+	}
+	return strings.TrimSpace(asString(first["id"]))
+}
+
+func mergeProcessEnv(raw any) []string {
+	env := os.Environ()
+	overrides := asMap(raw)
+	if len(overrides) == 0 {
+		return env
+	}
+	byKey := make(map[string]string, len(env)+len(overrides))
+	order := make([]string, 0, len(env)+len(overrides))
+	for _, item := range env {
+		k, v, ok := strings.Cut(item, "=")
+		if !ok {
+			continue
+		}
+		if _, exists := byKey[k]; !exists {
+			order = append(order, k)
+		}
+		byKey[k] = v
+	}
+	for k, v := range overrides {
+		if str, ok := v.(string); ok {
+			if _, exists := byKey[k]; !exists {
+				order = append(order, k)
+			}
+			byKey[k] = str
+		}
+	}
+	out := make([]string, 0, len(order))
+	for _, k := range order {
+		out = append(out, k+"="+byKey[k])
+	}
+	return out
+}
+
+func randomHex16() string {
+	var b [16]byte
+	if _, err := rand.Read(b[:]); err != nil {
+		return fmt.Sprintf("%x", time.Now().UnixNano())
+	}
+	return hex.EncodeToString(b[:])
+}

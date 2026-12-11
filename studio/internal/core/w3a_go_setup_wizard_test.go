@@ -4,6 +4,7 @@ import (
 	"context"
 	"inferyard/internal/engines"
 	"inferyard/internal/provisioning"
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/inferyard"
 	"path/filepath"
 	"slices"
@@ -175,10 +176,17 @@ func TestW3aWorkspaceInitAndWizardExecuteWithoutCLI(t *testing.T) {
 	if cfgRes.ExitCode != inferyard.ExitBlocked || cfgRes.Status != inferyard.Blocked {
 		t.Fatalf("expected config create to execute in Go and return blocked WizardResult, got %+v", cfgRes)
 	}
-	// run stays on external CLI path for Wave 4!
-	if _, runErr := s.WizardExecute(context.Background(), WizardRequest{
-		Command: "inferyard run --config " + filepath.Join(t.TempDir(), "config.toml"),
-	}); runErr == nil || runErr.Code != "cli_unavailable" {
-		t.Fatalf("expected run to remain on external CLI path (cli_unavailable), got %+v", runErr)
+	// run executes directly in Go (Wave 4c) without any CLI binary!
+	t.Cleanup(SetTestExecuteSingleRun(func(_ context.Context, _ iyruntime.SingleRunOptions) iyruntime.RunResult {
+		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
+	}))
+	runCfg := config(t, filepath.Join(wizWS, "results"), "zh-core")
+	runRes, runErr := s.WizardExecute(context.Background(), WizardRequest{
+		Command: "inferyard run --config " + runCfg,
+	})
+	mustAPI(t, runErr)
+	if runRes.ExitCode != 0 || runRes.Status != inferyard.Complete || len(runRes.Tasks) != 1 {
+		t.Fatalf("expected wizard run to enqueue in Go without CLI, got %+v", runRes)
 	}
+	wait(t, func() bool { d, _ := s.RunDetail(runRes.Tasks[0].TaskId); return d.Task.State == "done" })
 }

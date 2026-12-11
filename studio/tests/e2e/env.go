@@ -2,12 +2,13 @@ package e2e
 
 import (
 	"context"
-	_ "embed"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -16,18 +17,60 @@ import (
 )
 
 type Env struct {
-	Workspace  string
-	Results    string
-	Models     string
-	Settings   string
-	CLIPath    string
-	PythonPath string
-	Recorder   *Recorder
-	Options    core.Options
+	Workspace   string
+	Results     string
+	Models      string
+	Settings    string
+	CLIPath     string
+	HostLockDir string
+	Recorder    *Recorder
+	Options     core.Options
 }
 
-//go:embed cli_bootstrap.py
-var cliBootstrap []byte
+var (
+	sharedCLIOnce sync.Once
+	sharedCLIDir  string
+	sharedCLIPath string
+	sharedCLIErr  error
+)
+
+func cliBinName() string {
+	if runtime.GOOS == "windows" {
+		return "inferyard.exe"
+	}
+	return "inferyard"
+}
+
+func sharedCLIBinary(t *testing.T) string {
+	t.Helper()
+	sharedCLIOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "inferyard-e2e-cli-*")
+		if err != nil {
+			sharedCLIErr = fmt.Errorf("mkdir temp cli dir: %w", err)
+			return
+		}
+		sharedCLIDir = dir
+		binPath := filepath.Join(dir, cliBinName())
+		cmd := exec.Command("go", "build", "-o", binPath, "./cmd/inferyard")
+		cmd.Dir = repoRoot(t)
+		cmd.Env = withEnvOverride(os.Environ(), "CGO_ENABLED", "0")
+		if out, err := cmd.CombinedOutput(); err != nil {
+			sharedCLIErr = fmt.Errorf("go build ./cmd/inferyard: %v\n%s", err, string(out))
+			return
+		}
+		sharedCLIPath = binPath
+	})
+	if sharedCLIErr != nil {
+		t.Fatal(sharedCLIErr)
+	}
+	return sharedCLIPath
+}
+
+func cleanupSharedCLIBinary() {
+	if sharedCLIDir != "" {
+		_ = os.RemoveAll(sharedCLIDir)
+	}
+}
 
 func allowParallel(t *testing.T) {
 	t.Helper()
@@ -58,13 +101,13 @@ func withEnvOverride(environ []string, key, value string) []string {
 
 func (e *Env) Command(name string, args ...string) *exec.Cmd {
 	cmd := exec.Command(name, args...)
-	cmd.Env = withEnvOverride(os.Environ(), "PYTHONPATH", e.PythonPath)
+	cmd.Env = withEnvOverride(os.Environ(), "INFERYARD_HOST_LOCK_DIR", e.HostLockDir)
 	return cmd
 }
 
 func (e *Env) CommandContext(ctx context.Context, name string, args ...string) *exec.Cmd {
 	cmd := exec.CommandContext(ctx, name, args...)
-	cmd.Env = withEnvOverride(os.Environ(), "PYTHONPATH", e.PythonPath)
+	cmd.Env = withEnvOverride(os.Environ(), "INFERYARD_HOST_LOCK_DIR", e.HostLockDir)
 	return cmd
 }
 
@@ -87,26 +130,19 @@ func NewEnv(t *testing.T, cliPath string) *Env {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := os.WriteFile(filepath.Join(hostRoot, "sitecustomize.py"), cliBootstrap, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	pythonPath := hostRoot
-	if inherited := os.Getenv("PYTHONPATH"); inherited != "" {
-		pythonPath += string(os.PathListSeparator) + inherited
-	}
 	workspace := filepath.Join(root, "workspace")
 	env := &Env{
-		Workspace:  workspace,
-		Results:    filepath.Join(workspace, "results"),
-		Models:     filepath.Join(workspace, "models"),
-		Settings:   filepath.Join(root, "settings.json"),
-		CLIPath:    cliPath,
-		PythonPath: pythonPath,
+		Workspace:   workspace,
+		Results:     filepath.Join(workspace, "results"),
+		Models:      filepath.Join(workspace, "models"),
+		Settings:    filepath.Join(root, "settings.json"),
+		CLIPath:     cliPath,
+		HostLockDir: hostRoot,
 	}
 	real := func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
 		return (inferyard.Client{
 			Path: path,
-			Env:  []string{"PYTHONPATH=" + pythonPath},
+			Env:  []string{"INFERYARD_HOST_LOCK_DIR=" + hostRoot},
 		}).Exec(ctx, args...)
 	}
 	env.Recorder = NewRecorder(t, filepath.Join(root, "transcript"), real)
@@ -137,56 +173,5 @@ func ResolveCLI(t *testing.T) string {
 		}
 		return abs
 	}
-	project := filepath.Join(repoRoot(t), "cli")
-	for _, rel := range []string{
-		filepath.Join(".venv", "bin", "inferyard"),
-		filepath.Join(".venv", "Scripts", "inferyard.exe"),
-	} {
-		candidate := filepath.Join(project, rel)
-		if _, err := os.Stat(candidate); err == nil {
-			return candidate
-		}
-	}
-	if path, err := resolvePath("inferyard"); err == nil {
-		if _, helpErr := exec.Command(path, "config", "describe", "--help").CombinedOutput(); helpErr == nil {
-			return path
-		}
-	}
-	uv, err := resolvePath("uv")
-	if err != nil || runtime.GOOS == "windows" {
-		skipOrFailOnCI(t, "inferyard CLI not available (set INFERYARD_E2E_CLI or uv sync cli/)")
-	}
-	if _, err := os.Stat(filepath.Join(project, "pyproject.toml")); err != nil {
-		skipOrFailOnCI(t, "in-repo cli project not found")
-	}
-	wrapper := filepath.Join(t.TempDir(), "inferyard-e2e")
-	script := "#!/bin/sh\nexec " + uv + " run --frozen --project " + shellQuote(project) + " inferyard \"$@\"\n"
-	if err := os.WriteFile(wrapper, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
-	return wrapper
-}
-
-func resolvePath(name string) (string, error) {
-	path, err := exec.LookPath(name)
-	if err != nil {
-		return "", err
-	}
-	return filepath.Abs(path)
-}
-
-func shellQuote(s string) string {
-	return "'" + s + "'"
-}
-
-func isCI() bool {
-	return os.Getenv("CI") != "" || os.Getenv("GITHUB_ACTIONS") == "true"
-}
-
-func skipOrFailOnCI(t *testing.T, msg string) {
-	t.Helper()
-	if isCI() {
-		t.Fatalf("CI precondition missing: %s", msg)
-	}
-	t.Skip(msg)
+	return sharedCLIBinary(t)
 }

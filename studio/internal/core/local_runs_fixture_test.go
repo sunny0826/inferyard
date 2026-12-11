@@ -17,6 +17,7 @@ import (
 	"inferyard/internal/evidence"
 	"inferyard/internal/preparation"
 	"inferyard/internal/provisioning"
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -209,6 +210,7 @@ func newLocalQueueFixture(t *testing.T, family string) *localQueueFixture {
 		cfgPath := filepath.Join(opts.OutDir, "config.toml")
 		return map[string]any{"config": cfgPath}, f.writeConfig(cfgPath, bundle)
 	}))
+	t.Cleanup(SetTestExecuteSingleRun(f.executeRun))
 	f.s = testService(t, f.execute)
 	f.s.settings.WorkspaceRoot = &f.workspace
 	f.s.engineTimeout = 3 * time.Second
@@ -253,27 +255,28 @@ func (f *localQueueFixture) writeConfig(path, bundle string) error {
 	return os.WriteFile(path, []byte(body), 0o600)
 }
 
-func (f *localQueueFixture) execute(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
+func (f *localQueueFixture) execute(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 	if out, ok := cliVersionReply(args); ok {
 		return out, nil
 	}
-	if args[0] == "run" {
-		_, _, bundle, err := readConfig(argValue(args, "--config"))
-		if err != nil {
-			return inferyard.Execution{}, err
-		}
-		f.mu.Lock()
-		f.runBundles = append(f.runBundles, bundle)
-		block := f.blockRun
-		f.mu.Unlock()
-		f.runStarted <- bundle
-		if block {
-			<-ctx.Done()
-			return result(130), ctx.Err()
-		}
-		return result(0), nil
+	return inferyard.Execution{}, fmt.Errorf("unexpected CLI fixture command %v", args)
+}
+
+func (f *localQueueFixture) executeRun(ctx context.Context, opts iyruntime.SingleRunOptions) iyruntime.RunResult {
+	_, _, bundle, err := readConfig(opts.ConfigPath)
+	if err != nil {
+		return iyruntime.RunResult{ExitCode: inferyard.ExitToolError, Status: "error", Completeness: "incomplete", Stderr: err.Error()}
 	}
-	return inferyard.Execution{}, fmt.Errorf("unexpected fixture command %v", args)
+	f.mu.Lock()
+	f.runBundles = append(f.runBundles, bundle)
+	block := f.blockRun
+	f.mu.Unlock()
+	f.runStarted <- bundle
+	if block {
+		<-ctx.Done()
+		return iyruntime.RunResult{ExitCode: inferyard.ExitCancelled, Status: "interrupted", Completeness: "incomplete"}
+	}
+	return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
 }
 
 func (f *localQueueFixture) done(t *testing.T, tasks []RunTask) []RunTask {

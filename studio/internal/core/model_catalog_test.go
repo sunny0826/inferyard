@@ -227,33 +227,37 @@ func TestModelCatalogForHardwareFallsBackToCLIOnRefreshedCacheOrEmptyHardware(t 
 		}
 	})
 
-	t.Run("empty hardware falls back to CLI and updates live snapshot", func(t *testing.T) {
+	t.Run("empty hardware evaluates local hardware in pure Go and updates live snapshot", func(t *testing.T) {
 		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
 		prevLive := LiveModelCatalogSnapshot()
 		t.Cleanup(func() { SetLiveModelCatalogSnapshot(prevLive) })
 		SetLiveModelCatalogSnapshot(nil)
 
-		var gotArgs []string
-		svc := newMockService(t, func(args []string) { gotArgs = append([]string(nil), args...) })
+		var called atomic.Int32
+		svc := newMockService(t, func(_ []string) { called.Add(1) })
 		snap, apiErr := svc.ModelCatalogForHardware(t.Context(), nil)
 		if apiErr != nil {
 			t.Fatalf("ModelCatalogForHardware(nil) failed: %+v", apiErr)
 		}
-		if !slices.Equal(gotArgs, []string{"catalog", "recommend"}) || snap.SourceKind != "cached" {
-			t.Fatalf("expected CLI catalog recommend fallback, got args=%v source=%q", gotArgs, snap.SourceKind)
+		if called.Load() != 0 || len(snap.Families) == 0 || snap.Hardware.Platform == "" {
+			t.Fatalf("expected pure-Go local catalog evaluation with 0 CLI calls, got calls=%d families=%d hw=%+v",
+				called.Load(), len(snap.Families), snap.Hardware)
 		}
-		if live := LiveModelCatalogSnapshot(); live == nil || live.SourceKind != "cached" {
+		if live := LiveModelCatalogSnapshot(); live == nil || len(live.Families) != len(snap.Families) {
 			t.Fatalf("expected live snapshot updated on empty hardware call, got %+v", live)
 		}
 	})
 
-	t.Run("non-object hardware JSON does not bypass validation", func(t *testing.T) {
+	t.Run("non-object hardware JSON returns invalid_request without invoking CLI", func(t *testing.T) {
 		t.Setenv("INFERYARD_CATALOG_CACHE_DIR", t.TempDir())
 		var called atomic.Int32
 		svc := newMockService(t, func(_ []string) { called.Add(1) })
-		_, _ = svc.ModelCatalogForHardware(t.Context(), json.RawMessage(`["not-an-object"]`))
-		if called.Load() != 1 {
-			t.Fatalf("expected non-object hardware JSON to fall through to CLI validation, calls=%d", called.Load())
+		_, apiErr := svc.ModelCatalogForHardware(t.Context(), json.RawMessage(`["not-an-object"]`))
+		if apiErr == nil || apiErr.Code != "invalid_request" {
+			t.Fatalf("expected invalid_request for non-object hardware JSON, got %+v", apiErr)
+		}
+		if called.Load() != 0 {
+			t.Fatalf("expected 0 CLI calls on invalid hardware JSON, got %d", called.Load())
 		}
 	})
 }

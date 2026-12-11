@@ -8,6 +8,7 @@ import (
 	"runtime"
 	"time"
 
+	iyconfig "inferyard/internal/config"
 	"inferyard/internal/preparation"
 	"inferyard/studio/internal/inferyard"
 )
@@ -30,7 +31,12 @@ func applySpeedFailureMessage(failure *ApiError) *ApiError {
 	for _, reason := range failure.Limitations {
 		if message := speedFailureMessage(reason); message != "" {
 			failure.Message = message
-			break
+			return failure
+		}
+	}
+	if reason, _ := failure.Details["reason"].(string); reason != "" {
+		if message := speedFailureMessage(reason); message != "" {
+			failure.Message = message
 		}
 	}
 	return failure
@@ -149,15 +155,30 @@ func (s *Service) speedBindService(ctx context.Context, candidate, bound string,
 
 func (s *Service) planContextSpeed(ctx context.Context, t *runEntry, ops, bound string) (SpeedPlanRef, *ApiError) {
 	s.speedStage(t, "planning")
+	if ctx != nil && ctx.Err() != nil {
+		return SpeedPlanRef{}, Err("cancelled")
+	}
 	planRoot := filepath.Join(ops, "plans", "selected")
 	if _, err := Resolve(ops, planRoot); err != nil {
 		return SpeedPlanRef{}, Err("invalid_request")
 	}
+	if e := s.validateSpeedOutPath(planRoot); e != nil {
+		return SpeedPlanRef{}, e
+	}
 	if err := os.MkdirAll(filepath.Dir(planRoot), 0o700); err != nil {
 		return SpeedPlanRef{}, Err("internal_error")
 	}
-	if e := s.speedCommand(ctx, t, "plan", "--preset", "context-speed", "--config", filepath.Join(bound, "config.toml"), "--out", planRoot); e != nil {
-		return SpeedPlanRef{}, e
+	opts := iyconfig.ContextSpeedPlanOptions{
+		ConfigPath: filepath.Join(bound, "config.toml"),
+		OutDir:     planRoot,
+	}
+	if _, err := s.runPreparation(ctx, func(_ context.Context) (map[string]any, error) {
+		return getWriteContextSpeedPlan()(opts)
+	}); err != nil {
+		return SpeedPlanRef{}, applySpeedFailureMessage(preparationErrorToAPI(ctx, err))
+	}
+	if ctx != nil && ctx.Err() != nil {
+		return SpeedPlanRef{}, Err("cancelled")
 	}
 	return readSpeedPlan(filepath.Join(planRoot, "plan.json"))
 }
@@ -222,5 +243,4 @@ func (s *Service) recordPreparedSpeedPlan(t *runEntry, engine EngineState, plan 
 	}
 	t.Task.ContextSpeed.Plan = &plan
 	t.Task.ContextSpeed.Batch = &SpeedBatchRef{Path: t.root, Runs: []inferyard.SpeedRunRef{}}
-	t.args = []string{"run", "--plan", plan.Path, "--output-root", t.root}
 }

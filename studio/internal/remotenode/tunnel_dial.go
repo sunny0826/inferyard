@@ -19,10 +19,12 @@ type tunnelTracker struct {
 	tlsConfig   *tls.Config
 	dialTimeout time.Duration
 
-	mu     sync.Mutex
-	closed bool
-	conns  map[net.Conn]struct{}
-	wg     sync.WaitGroup
+	mu         sync.Mutex
+	closed     bool
+	conns      map[net.Conn]struct{}
+	portActive map[int]int
+	portOpened map[int]int
+	wg         sync.WaitGroup
 }
 
 func newTunnelTracker(receipts *ReceiptStore, tlsCfg *tls.Config, dialTimeout time.Duration) *tunnelTracker {
@@ -34,6 +36,36 @@ func newTunnelTracker(receipts *ReceiptStore, tlsCfg *tls.Config, dialTimeout ti
 		tlsConfig:   tlsCfg,
 		dialTimeout: dialTimeout,
 		conns:       make(map[net.Conn]struct{}),
+		portActive:  make(map[int]int),
+		portOpened:  make(map[int]int),
+	}
+}
+
+func (t *tunnelTracker) portStats(port int) (int, int) {
+	if t == nil || port <= 0 {
+		return 0, 0
+	}
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.portActive[port], t.portOpened[port]
+}
+
+func (t *tunnelTracker) beginPortStream(port int) func() {
+	if t == nil || port <= 0 {
+		return func() {}
+	}
+	t.mu.Lock()
+	t.portActive[port]++
+	t.portOpened[port]++
+	t.mu.Unlock()
+	return func() {
+		t.mu.Lock()
+		if t.portActive[port] > 1 {
+			t.portActive[port]--
+		} else {
+			delete(t.portActive, port)
+		}
+		t.mu.Unlock()
 	}
 }
 
@@ -73,6 +105,8 @@ func (t *tunnelTracker) runStream(ctx context.Context, hubAddr string, frame rem
 		return
 	}
 	defer t.untrack(localConn, hubConn)
+	endPort := t.beginPortStream(frame.TargetPort)
+	defer endPort()
 	bridgeBidirectional(localConn, hubConn)
 }
 

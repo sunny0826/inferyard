@@ -10,6 +10,7 @@ import (
 	"sync"
 	"time"
 
+	rt "inferyard/internal/runtime"
 	"inferyard/studio/internal/remote"
 )
 
@@ -18,8 +19,6 @@ const (
 	jobFileName             = "job.json"
 	cancelMarkerFileName    = "cancel.json"
 	speedResultFileName     = "context_speed_result.json"
-	jobEventFramePrefix     = "\x1eINFERYARD_JOB:"
-	maxJobWorkerLineBytes   = 1024 * 1024
 	defaultJobDrainTimeout  = 30 * time.Second
 	forceCancelCleanupLimit = 5 * time.Second
 )
@@ -46,11 +45,13 @@ type activeJobEntry struct {
 }
 
 // JobManager owns node-local benchmark job state, FIFO execution exclusivity,
-// cooperative cancellation, and short-lived per-job Python workers.
+// cooperative cancellation, and pure-Go in-process job execution.
 type JobManager struct {
-	stateDir   string
-	onEvent    func(remote.ControlV2Frame)
-	pythonOpts func() PythonExecOptions
+	stateDir       string
+	services       *ServiceManager
+	tunnels        *tunnelTracker
+	onEvent        func(remote.ControlV2Frame)
+	execStandardFn func(ctx context.Context, req preparedCommandRequest) rt.RunResult
 
 	prepareMu sync.Mutex
 	mu        sync.Mutex
@@ -63,14 +64,16 @@ type JobManager struct {
 
 func newJobManager(
 	stateDir string,
+	services *ServiceManager,
+	tunnels *tunnelTracker,
 	onEvent func(remote.ControlV2Frame),
-	pythonOpts func() PythonExecOptions,
 ) *JobManager {
 	return &JobManager{
-		stateDir:   stateDir,
-		onEvent:    onEvent,
-		pythonOpts: pythonOpts,
-		active:     make(map[string]*activeJobEntry),
+		stateDir: stateDir,
+		services: services,
+		tunnels:  tunnels,
+		onEvent:  onEvent,
+		active:   make(map[string]*activeJobEntry),
 	}
 }
 
@@ -88,7 +91,7 @@ func (m *JobManager) isExecBusy() bool {
 	return m.running || len(m.queue) > 0
 }
 
-// Close cancels queued jobs, stops any running per-job worker, and waits for exit.
+// Close cancels queued jobs, cancels any running in-process job, and waits for exit.
 func (m *JobManager) Close() {
 	m.mu.Lock()
 	m.closed = true
@@ -124,7 +127,7 @@ func (m *JobManager) Close() {
 	}
 }
 
-// List reads all persisted job.json records in sorted job_id order without spawning Python.
+// List reads all persisted job.json records in sorted job_id order.
 func (m *JobManager) List() []map[string]any {
 	jobsDir := filepath.Join(m.stateDir, jobsDirName)
 	entries, err := os.ReadDir(jobsDir)
@@ -146,7 +149,7 @@ func (m *JobManager) List() []map[string]any {
 	return out
 }
 
-// Progress returns the latest job record with cancel_requested reflected from cancel.marker.
+// Progress returns the latest job record with cancel_requested reflected from cancel.json.
 func (m *JobManager) Progress(jobID string) (map[string]any, *remote.RPCError) {
 	rec, rpcErr := m.requireJobRecord(jobID)
 	if rpcErr != nil {
@@ -158,7 +161,7 @@ func (m *JobManager) Progress(jobID string) (map[string]any, *remote.RPCError) {
 	return rec, nil
 }
 
-// SpeedResult reads context_speed_result.json for jobID without spawning Python.
+// SpeedResult reads context_speed_result.json for jobID.
 func (m *JobManager) SpeedResult(jobID string) (map[string]any, *remote.RPCError) {
 	if _, rpcErr := m.requireJobRecord(jobID); rpcErr != nil {
 		return nil, rpcErr
@@ -174,7 +177,7 @@ func (m *JobManager) SpeedResult(jobID string) (map[string]any, *remote.RPCError
 	return doc, nil
 }
 
-// Start validates params and allocates initial job records via a one-shot helper,
+// Start validates params and allocates initial job records in-process,
 // then enqueues them on Go's serial FIFO worker queue.
 func (m *JobManager) Start(ctx context.Context, params map[string]any) (any, *remote.RPCError) {
 	m.prepareMu.Lock()
@@ -185,16 +188,11 @@ func (m *JobManager) Start(ctx context.Context, params map[string]any) (any, *re
 	if closed {
 		return nil, &remote.RPCError{Code: "operation_failed", Message: "job manager is closed"}
 	}
-	raw, rpcErr := runOneShotPythonWorker(ctx, m.pythonOpts(), "job-prepare", map[string]any{
-		"state_dir": m.stateDir,
-		"params":    params,
-		"queued":    m.isExecBusy(),
-	})
+	prep, rpcErr := m.prepareJobs(ctx, params)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	var prep preparedJobsResponse
-	if err := json.Unmarshal(raw, &prep); err != nil || len(prep.Jobs) == 0 {
+	if len(prep.Jobs) == 0 {
 		return nil, &remote.RPCError{Code: "operation_failed", Message: "invalid job prepare response"}
 	}
 	records := make([]map[string]any, 0, len(prep.Jobs))
@@ -232,7 +230,7 @@ func (m *JobManager) enqueuePreparedJob(item preparedJobItem) {
 	m.mu.Unlock()
 }
 
-// Cancel writes cancel.marker and cooperatively drains or terminates the active job worker.
+// Cancel writes cancel.json and cooperatively drains or cancels the active job.
 func (m *JobManager) Cancel(params map[string]any) (map[string]any, *remote.RPCError) {
 	jobID, ok := params["job_id"].(string)
 	if !ok || strings.TrimSpace(jobID) == "" {
@@ -274,11 +272,15 @@ func (m *JobManager) cancelActiveEntry(
 	entry.mu.Lock()
 	entry.cancelled = true
 	started := entry.started
+	cancelFn := entry.cancel
 	entry.mu.Unlock()
 
 	if !started {
 		m.removeQueuedEntry(entry.jobID)
 		return m.finalizeCancelledRecord(entry.jobID, force, false), nil
+	}
+	if force && cancelFn != nil {
+		cancelFn()
 	}
 	waitTimeout := drainTimeout
 	if force && waitTimeout > forceCancelCleanupLimit {
@@ -292,7 +294,7 @@ func (m *JobManager) cancelActiveEntry(
 	case <-timer.C:
 		timedOut = true
 		entry.mu.Lock()
-		cancelFn := entry.cancel
+		cancelFn = entry.cancel
 		entry.mu.Unlock()
 		if cancelFn != nil {
 			cancelFn()

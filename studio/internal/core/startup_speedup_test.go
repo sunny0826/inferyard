@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -18,29 +19,38 @@ func TestExecuteRunLiveEventsImmediateRunningAndNoExitSleep(t *testing.T) {
 	fixtureInputs, err := os.ReadFile(filepath.Join("..", "..", "..", "internal", "evidence", "testdata", "run", "inputs.json"))
 	must(t, err)
 	var runningObservedAt atomic.Int64
-	s := testService(t, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
+	t.Cleanup(SetTestExecuteSingleRun(func(_ context.Context, opts iyruntime.SingleRunOptions) iyruntime.RunResult {
+		if opts.LiveEvents == nil {
+			t.Error("expected LiveEvents emitter attached to SingleRunOptions")
+		}
+		_, outRoot, _, _ := readConfig(opts.ConfigPath)
+		runDir := filepath.Join(outRoot, "live-run-1")
+		mustWriteFile(t, filepath.Join(runDir, "inputs.json"), fixtureInputs, 0o600)
+		if opts.LiveEvents != nil {
+			opts.LiveEvents.Emit(inferyard.LiveEventRunCreated, map[string]any{"run_id": "fixture-run", "run_path": runDir})
+			opts.LiveEvents.Emit(inferyard.LiveEventTrialEvent, map[string]any{
+				"run_id": "fixture-run",
+				"row": map[string]any{
+					"seq": 1, "utc": "2026-12-04T00:00:00Z", "phase": "formal", "request_id": "req-1",
+					"event_type": "request_started", "data": map[string]any{"case_id": "c1", "plan_index": 0},
+				},
+			})
+			opts.LiveEvents.Emit(inferyard.LiveEventTrialEvent, map[string]any{
+				"run_id": "fixture-run",
+				"row": map[string]any{
+					"seq": 2, "utc": "2026-12-04T00:00:01Z", "phase": "formal", "request_id": "req-1",
+					"event_type": "request_finished", "data": map[string]any{"execution_state": "completed", "content": "42", "t_send_ns": 1000000, "t_terminal_ns": 5000000},
+				},
+			})
+		}
+		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
+	}))
+	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
-		onEvent := inferyard.EventHandlerFrom(ctx)
-		if onEvent == nil {
-			t.Error("expected LiveEvent handler attached to executeRun ctx")
-		}
-		_, outRoot, _, _ := readConfig(argValue(args, "--config"))
-		runDir := filepath.Join(outRoot, "live-run-1")
-		mustWriteFile(t, filepath.Join(runDir, "inputs.json"), fixtureInputs, 0o600)
-		if onEvent != nil {
-			onEvent(inferyard.LiveEvent{Kind: inferyard.LiveEventRunCreated, RunID: "fixture-run", RunPath: runDir})
-			onEvent(inferyard.LiveEvent{
-				Kind: inferyard.LiveEventTrialEvent, RunID: "fixture-run",
-				Row: json.RawMessage(`{"seq":1,"utc":"2026-12-04T00:00:00Z","phase":"formal","request_id":"req-1","event_type":"request_started","data":{"case_id":"c1","plan_index":0}}`),
-			})
-			onEvent(inferyard.LiveEvent{
-				Kind: inferyard.LiveEventTrialEvent, RunID: "fixture-run",
-				Row: json.RawMessage(`{"seq":2,"utc":"2026-12-04T00:00:01Z","phase":"formal","request_id":"req-1","event_type":"request_finished","data":{"execution_state":"completed","content":"42","t_send_ns":1000000,"t_terminal_ns":5000000}}`),
-			})
-		}
-		return result(0), nil
+		t.Fatalf("unexpected CLI call in TestExecuteRunLiveEventsImmediateRunningAndNoExitSleep: %v", args)
+		return inferyard.Execution{}, nil
 	})
 
 	wake, unsub, cursor := s.Bus.Subscribe()
@@ -79,16 +89,20 @@ func TestExecuteRunLiveEventsImmediateRunningAndNoExitSleep(t *testing.T) {
 func TestExecuteContextSpeedLiveBatchTrialSealed(t *testing.T) {
 	observedCompleted := make(chan int, 8)
 	release := make(chan struct{})
-	s := testService(t, func(ctx context.Context, _ string, args ...string) (inferyard.Execution, error) {
+	t.Cleanup(SetTestExecuteBatchRun(func(_ context.Context, opts iyruntime.BatchRunOptions) iyruntime.RunResult {
+		if opts.LiveEvents != nil {
+			opts.LiveEvents.Emit(inferyard.LiveEventBatchTrialSealed, map[string]any{"trial_id": "t0", "completed": 1})
+			opts.LiveEvents.Emit(inferyard.LiveEventBatchTrialSealed, map[string]any{"trial_id": "t2", "completed": 3})
+		}
+		<-release
+		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
+	}))
+	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
-		if onEvent := inferyard.EventHandlerFrom(ctx); onEvent != nil {
-			onEvent(inferyard.LiveEvent{Kind: inferyard.LiveEventBatchTrialSealed, TrialID: "t0", Completed: 1})
-			onEvent(inferyard.LiveEvent{Kind: inferyard.LiveEventBatchTrialSealed, TrialID: "t2", Completed: 3})
-		}
-		<-release
-		return result(0), nil
+		t.Fatalf("unexpected CLI call in TestExecuteContextSpeedLiveBatchTrialSealed: %v", args)
+		return inferyard.Execution{}, nil
 	})
 	ws, err := canonical(t.TempDir())
 	must(t, err)
@@ -129,7 +143,7 @@ func TestExecuteContextSpeedLiveBatchTrialSealed(t *testing.T) {
 				Operations: filepath.Join(ws, "ops"), Plan: &planRef, Batch: &SpeedBatchRef{Path: batchRoot},
 			},
 		},
-		root: batchRoot, binary: os.Args[0], args: []string{"run", "--plan", planPath}, recordRoot: recordRoot,
+		root: batchRoot, recordRoot: recordRoot,
 	})
 	s.mu.Unlock()
 	s.signal()
@@ -151,11 +165,17 @@ done:
 }
 
 func TestResumeSingleDirDirectCheckParityAndSpeed(t *testing.T) {
+	var resumedFrom atomic.Value
+	t.Cleanup(SetTestExecuteBatchRun(func(_ context.Context, opts iyruntime.BatchRunOptions) iyruntime.RunResult {
+		resumedFrom.Store(opts.ResumeFrom)
+		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
+	}))
 	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
 		if v, ok := cliVersionReply(args); ok {
 			return v, nil
 		}
-		return result(0), nil
+		t.Fatalf("unexpected CLI call in TestResumeSingleDirDirectCheckParityAndSpeed: %v", args)
+		return inferyard.Execution{}, nil
 	})
 	ws := t.TempDir()
 	results := filepath.Join(ws, "results")
@@ -204,4 +224,8 @@ func TestResumeSingleDirDirectCheckParityAndSpeed(t *testing.T) {
 		t.Fatalf("unexpected resumed task: %+v", task)
 	}
 	wait(t, func() bool { d, _ := s.RunDetail(task.TaskId); return terminal(d.Task.State) })
+	gotFrom, _ := resumedFrom.Load().(string)
+	if gotFrom != mustResolve(t, results, runDir) {
+		t.Fatalf("expected ResumeFrom=%q, got %q", mustResolve(t, results, runDir), gotFrom)
+	}
 }

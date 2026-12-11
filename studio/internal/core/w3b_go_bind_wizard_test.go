@@ -112,9 +112,10 @@ func TestW3bContextSpeedCreateAndBindWithoutCLI(t *testing.T) {
 		t.Fatalf("expected localized context_unsupported error, got %+v", ctxErr)
 	}
 
-	// 2. prepareContextSpeed executes create + engine start + bind in Go; CLI only invoked at Wave 4 `plan`.
+	// 2. prepareContextSpeed executes create + engine start + bind + plan all in Go with zero CLI calls!
 	var createOpts preparation.CreateCandidateOptions
 	var bindOpts preparation.BindServiceOptions
+	var planOpts iyconfig.ContextSpeedPlanOptions
 	t.Cleanup(SetTestCreateCandidate(func(_ context.Context, opts preparation.CreateCandidateOptions) (map[string]any, error) {
 		createOpts = opts
 		portStr := strconv.Itoa(freePort(t))
@@ -137,29 +138,23 @@ func TestW3bContextSpeedCreateAndBindWithoutCLI(t *testing.T) {
 		bindOpts = opts
 		return map[string]any{"config": filepath.Join(opts.OutDir, "config.toml")}, nil
 	}))
-	var planArgs []string
-	s.execMu.Lock()
-	s.execFn = func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if len(args) > 0 && args[0] == "plan" {
-			planArgs = append([]string(nil), args...)
-			return cliJSONExec(2, "plan", "blocked", "none", []string{"plan_wave4_sentinel"}, nil), nil
-		}
-		panic(fmt.Sprintf("unexpected non-plan CLI call during context speed prepare: %v", args))
-	}
-	s.execMu.Unlock()
+	t.Cleanup(SetTestWriteContextSpeedPlan(func(opts iyconfig.ContextSpeedPlanOptions) (map[string]any, error) {
+		planOpts = opts
+		return nil, provisioning.NewPrepError("plan_pure_go_sentinel", 2, nil)
+	}))
 
 	opsDir := filepath.Join(ws, "context-speed-operations", "w3b-1")
 	entry := &runEntry{
 		Task: RunTask{TaskId: "w3b-1", Kind: "context_speed", ContextSpeed: &ContextSpeedTask{Model: "qwen.gguf", Engine: engName, Context: 65536, Stage: "preparing", Operations: opsDir}},
-		root: filepath.Join(ws, "results", "context-speed-w3b-1"), binary: "/unused/wave4-cli",
+		root: filepath.Join(ws, "results", "context-speed-w3b-1"),
 	}
 	prepErr := s.prepareContextSpeed(context.Background(), entry, StartContextSpeedRequest{Model: "qwen.gguf", Engine: engName, Context: 65536})
-	if prepErr == nil || !slices.Equal(prepErr.Limitations, []string{"plan_wave4_sentinel"}) {
-		t.Fatalf("expected prepareContextSpeed to reach Wave 4 plan sentinel, got %+v", prepErr)
+	if prepErr == nil || !slices.Equal(prepErr.Limitations, []string{"plan_pure_go_sentinel"}) {
+		t.Fatalf("expected prepareContextSpeed to reach pure-Go plan sentinel, got %+v", prepErr)
 	}
 	if createOpts.Profile != "context-speed" || createOpts.ContextSize == nil || *createOpts.ContextSize != 65536 ||
-		createOpts.Bundle != inferyard.ContextSpeedBundleID || bindOpts.PID <= 0 || len(planArgs) == 0 {
-		t.Fatalf("unexpected create/bind/plan capture: create=%+v bind=%+v plan=%v", createOpts, bindOpts, planArgs)
+		createOpts.Bundle != inferyard.ContextSpeedBundleID || bindOpts.PID <= 0 || !strings.HasSuffix(planOpts.ConfigPath, "config.toml") {
+		t.Fatalf("unexpected create/bind/plan capture: create=%+v bind=%+v plan=%+v", createOpts, bindOpts, planOpts)
 	}
 }
 

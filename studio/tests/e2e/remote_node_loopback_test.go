@@ -23,7 +23,7 @@ import (
 
 func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	allowParallel(t)
-	env, svc, hub, stateDir, agentHostDir := setupLoopbackHub(t, "0.0.24")
+	_, svc, hub, stateDir, agentHostDir := setupLoopbackHub(t, "0.0.24")
 
 	session, apiErr := svc.StartNodePairing(context.Background(), remote.PairingSessionOptions{})
 	if apiErr != nil {
@@ -69,7 +69,7 @@ func TestRemoteNodeGoHubPythonAgentLoopback(t *testing.T) {
 	ssePort, _ := strconv.Atoi(parsedSSE.Port())
 	allowAgentTunnelPort(t, stateDir, ssePort)
 
-	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, env.CLIPath, stateDir, hub.Addr(), agentHostDir)
+	agentCmd, cancelAgent, agentOut := startLoopbackNodeAgent(t, stateDir, hub.Addr(), agentHostDir)
 	defer func() {
 		cancelAgent()
 		_ = agentCmd.Wait()

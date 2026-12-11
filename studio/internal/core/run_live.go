@@ -8,7 +8,6 @@ import (
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
-	"sync"
 	"time"
 )
 
@@ -18,35 +17,6 @@ const (
 	fallbackTailInterval      = 200 * time.Millisecond
 )
 
-type liveEventInbox struct {
-	mu     sync.Mutex
-	events []inferyard.LiveEvent
-	wake   chan struct{}
-}
-
-func newLiveEventInbox() *liveEventInbox { return &liveEventInbox{wake: make(chan struct{}, 1)} }
-
-func (q *liveEventInbox) push(ev inferyard.LiveEvent) {
-	q.mu.Lock()
-	q.events = append(q.events, ev)
-	q.mu.Unlock()
-	select {
-	case q.wake <- struct{}{}:
-	default:
-	}
-}
-
-func (q *liveEventInbox) drain() []inferyard.LiveEvent {
-	q.mu.Lock()
-	defer q.mu.Unlock()
-	if len(q.events) == 0 {
-		return nil
-	}
-	out := q.events
-	q.events = nil
-	return out
-}
-
 func readDirNames(root string) map[string]bool {
 	out := map[string]bool{}
 	if entries, err := os.ReadDir(root); err == nil {
@@ -55,6 +25,29 @@ func readDirNames(root string) map[string]bool {
 		}
 	}
 	return out
+}
+
+func discoverBatchSubRun(candidate string) (evidence.Run, bool) {
+	batchPath := filepath.Join(candidate, "batch.json")
+	if _, err := os.Lstat(batchPath); err != nil {
+		return evidence.Run{}, false
+	}
+	if _, err := evidence.ReadRegularJSONObject(batchPath); err != nil {
+		return evidence.Run{}, false
+	}
+	subEntries, err := os.ReadDir(filepath.Join(candidate, "runs"))
+	if err != nil {
+		return evidence.Run{}, false
+	}
+	for _, sub := range subEntries {
+		if !sub.IsDir() {
+			continue
+		}
+		if run, err := evidence.ReadRun(filepath.Join(candidate, "runs", sub.Name()), candidate); err == nil {
+			return run, true
+		}
+	}
+	return evidence.Run{}, false
 }
 
 func discoverNewRunOutsideLock(root string, beforeNames map[string]bool) (evidence.Run, bool) {
@@ -70,20 +63,8 @@ func discoverNewRunOutsideLock(root string, beforeNames map[string]bool) (eviden
 		if run, err := evidence.ReadRun(candidate, ""); err == nil {
 			return run, true
 		}
-		batchPath := filepath.Join(candidate, "batch.json")
-		if _, err := os.Lstat(batchPath); err == nil {
-			if _, err := evidence.ReadRegularJSONObject(batchPath); err == nil {
-				runsDir := filepath.Join(candidate, "runs")
-				if subEntries, subErr := os.ReadDir(runsDir); subErr == nil {
-					for _, sub := range subEntries {
-						if sub.IsDir() {
-							if run, err := evidence.ReadRun(filepath.Join(runsDir, sub.Name()), candidate); err == nil {
-								return run, true
-							}
-						}
-					}
-				}
-			}
+		if run, ok := discoverBatchSubRun(candidate); ok {
+			return run, true
 		}
 	}
 	return evidence.Run{}, false
@@ -98,15 +79,294 @@ func recordFromRawRow(raw json.RawMessage) (evidence.Record, bool) {
 	return rec, true
 }
 
-func (s *Service) executeStandardRun(t *runEntry) {
-	ctx, cancel := context.WithCancel(s.ctx)
-	defer cancel()
+type liveRunMonitor struct {
+	s               *Service
+	t               *runEntry
+	cancel          context.CancelFunc
+	inbox           *liveEventInbox
+	beforeNames     map[string]bool
+	curInterval     time.Duration
+	ticker          *time.Ticker
+	flushTimer      *time.Timer
+	flushCh         <-chan time.Time
+	agg             *aggregate
+	ec, mc          evidence.Cursor
+	lastEventSeq    int64
+	lastMemSeq      int64
+	streamedEvents  bool
+	streamedMemory  bool
+	pending         bool
+	tailErr         error
+	lastProgress    time.Time
+	lastResources   time.Time
+	resourcePending []ResourceSample
+}
+
+func newLiveRunMonitor(s *Service, t *runEntry, cancel context.CancelFunc, inbox *liveEventInbox) *liveRunMonitor {
+	return &liveRunMonitor{
+		s:           s,
+		t:           t,
+		cancel:      cancel,
+		inbox:       inbox,
+		beforeNames: readDirNames(t.root),
+		curInterval: fallbackDiscoveryInterval,
+		ticker:      time.NewTicker(fallbackDiscoveryInterval),
+	}
+}
+
+func (m *liveRunMonitor) close() {
+	m.ticker.Stop()
+	if m.flushTimer != nil {
+		m.flushTimer.Stop()
+	}
+}
+
+func (m *liveRunMonitor) bindRun(runPath, runID string, inputs json.RawMessage) {
+	if m.agg != nil {
+		return
+	}
+	m.agg = newAggregate(inputs)
+	m.s.mu.Lock()
+	m.t.Task.RunPath, m.t.Task.RunId = ptr(runPath), ptr(runID)
+	if m.t.Task.State != "cancelling" {
+		m.t.Task.State = "running"
+	}
+	m.t.Progress = clone(&m.agg.Progress)
+	m.s.state(m.t)
+	m.s.mu.Unlock()
+	if m.curInterval != fallbackTailInterval {
+		m.curInterval = fallbackTailInterval
+		m.ticker.Reset(m.curInterval)
+	}
+}
+
+func (m *liveRunMonitor) ensureRunBound() {
+	if m.agg != nil {
+		return
+	}
+	if newRun, ok := discoverNewRunOutsideLock(m.t.root, m.beforeNames); ok {
+		m.bindRun(newRun.Path, newRun.ID, newRun.Inputs)
+	}
+}
+
+func (m *liveRunMonitor) applyResourceRows(rows []evidence.Record) {
+	prevPhase := str(m.agg.Progress.Phase)
+	pts := m.agg.resources(rows)
+	if str(m.agg.Progress.Phase) != prevPhase {
+		m.pending = true
+	}
+	if len(pts) == 0 {
+		return
+	}
+	m.s.mu.Lock()
+	m.t.Resources = appendResources(m.t.Resources, pts)
+	m.s.mu.Unlock()
+	m.resourcePending = appendResources(m.resourcePending, pts)
+}
+
+func (m *liveRunMonitor) scheduleDeferredFlush() {
+	wait := max(liveProgressInterval-time.Since(m.lastProgress), time.Millisecond)
+	if m.flushTimer == nil {
+		m.flushTimer = time.NewTimer(wait)
+	} else {
+		m.flushTimer.Reset(wait)
+	}
+	m.flushCh = m.flushTimer.C
+}
+
+func (m *liveRunMonitor) shouldPublishProgress(force bool) bool {
+	if !m.pending {
+		return false
+	}
+	if force || m.lastProgress.IsZero() || time.Since(m.lastProgress) >= liveProgressInterval {
+		m.pending = false
+		m.lastProgress = time.Now()
+		if m.flushTimer != nil {
+			m.flushTimer.Stop()
+			m.flushCh = nil
+		}
+		return true
+	}
+	if m.flushCh == nil {
+		m.scheduleDeferredFlush()
+	}
+	return false
+}
+
+func (m *liveRunMonitor) takePendingResources(force bool) []ResourceSample {
+	if len(m.resourcePending) == 0 {
+		return nil
+	}
+	if !force && !m.lastResources.IsZero() && time.Since(m.lastResources) < time.Second {
+		return nil
+	}
+	out := m.resourcePending
+	m.resourcePending = nil
+	m.lastResources = time.Now()
+	return out
+}
+
+func (m *liveRunMonitor) flushUpdates(force bool) {
+	if m.agg == nil {
+		return
+	}
+	progSnap := clone(&m.agg.Progress)
+	publishProg := m.shouldPublishProgress(force)
+	publishRes := m.takePendingResources(force)
+	m.s.mu.Lock()
+	m.t.Progress = progSnap
+	taskID, runID := m.t.Task.TaskId, cloneValPtr(m.t.Task.RunId)
+	m.s.mu.Unlock()
+	if publishProg {
+		_ = m.s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": *progSnap})
+	}
+	if len(publishRes) > 0 {
+		_ = m.s.Bus.Publish("run.resources", map[string]any{"task_id": taskID, "points": publishRes})
+	}
+}
+
+func (m *liveRunMonitor) handleRunCreated(ev inferyard.LiveEvent) {
+	if m.agg != nil || ev.RunPath == "" {
+		return
+	}
+	if run, err := evidence.ReadRun(ev.RunPath, ""); err == nil {
+		m.bindRun(ev.RunPath, cmp.Or(ev.RunID, run.ID), run.Inputs)
+	}
+}
+
+func (m *liveRunMonitor) handleTrialEvent(ev inferyard.LiveEvent) {
+	m.ensureRunBound()
+	if m.agg == nil {
+		return
+	}
+	if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastEventSeq {
+		m.lastEventSeq, m.streamedEvents, m.pending = rec.Seq, true, true
+		m.agg.events([]evidence.Record{rec})
+	}
+}
+
+func (m *liveRunMonitor) handleMemorySample(ev inferyard.LiveEvent) {
+	m.ensureRunBound()
+	if m.agg == nil {
+		return
+	}
+	if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > m.lastMemSeq {
+		m.lastMemSeq, m.streamedMemory = rec.Seq, true
+		m.applyResourceRows([]evidence.Record{rec})
+	}
+}
+
+func (m *liveRunMonitor) processLive(force bool) {
+	evs := m.inbox.drain()
+	if len(evs) == 0 && !force {
+		return
+	}
+	for _, ev := range evs {
+		switch ev.Kind {
+		case inferyard.LiveEventRunCreated:
+			m.handleRunCreated(ev)
+		case inferyard.LiveEventTrialEvent:
+			m.handleTrialEvent(ev)
+		case inferyard.LiveEventMemorySample:
+			m.handleMemorySample(ev)
+		}
+	}
+	m.flushUpdates(force)
+}
+
+func (m *liveRunMonitor) tailRows(filePath string, cursor *evidence.Cursor, lastSeq *int64) ([]evidence.Record, bool) {
+	rows, c, e := evidence.Tail(filePath, *cursor)
+	if e != nil && !os.IsNotExist(e) {
+		m.tailErr = e
+		m.cancel()
+		return nil, false
+	}
+	*cursor = c
+	filtered := rows[:0]
+	for _, r := range rows {
+		if r.Seq > *lastSeq {
+			*lastSeq = r.Seq
+			filtered = append(filtered, r)
+		}
+	}
+	return filtered, true
+}
+
+func (m *liveRunMonitor) pollFallback(force bool) {
+	m.ensureRunBound()
+	if m.agg == nil {
+		return
+	}
+	m.s.mu.Lock()
+	path := str(m.t.Task.RunPath)
+	m.s.mu.Unlock()
+	if path == "" {
+		return
+	}
+	if !m.streamedEvents {
+		rows, ok := m.tailRows(filepath.Join(path, "events.jsonl"), &m.ec, &m.lastEventSeq)
+		if !ok {
+			return
+		}
+		if len(rows) > 0 {
+			m.agg.events(rows)
+			m.pending = true
+		}
+	}
+	if !m.streamedMemory {
+		rows, ok := m.tailRows(filepath.Join(path, "memory.jsonl"), &m.mc, &m.lastMemSeq)
+		if !ok {
+			return
+		}
+		if len(rows) > 0 {
+			m.applyResourceRows(rows)
+		}
+	}
+	m.flushUpdates(force)
+}
+
+func (m *liveRunMonitor) waitForDone(ctx context.Context, done <-chan runExecResult, exclusivity *runExclusivityTracker) runExecResult {
+	for {
+		select {
+		case <-m.inbox.wake:
+			m.processLive(false)
+		case <-m.flushCh:
+			m.flushCh = nil
+			m.flushUpdates(true)
+		case <-m.ticker.C:
+			m.processLive(false)
+			if m.agg == nil || !m.streamedEvents || !m.streamedMemory {
+				m.pollFallback(false)
+			}
+			exclusivity.poll(ctx, m.t)
+		case outcome := <-done:
+			m.processLive(false)
+			m.pollFallback(true)
+			m.flushUpdates(true)
+			return outcome
+		}
+	}
+}
+
+func (s *Service) attachRunCancel(t *runEntry, cancel context.CancelFunc) {
 	s.mu.Lock()
 	t.cancel = cancel
 	if t.Task.State == "cancelling" {
 		cancel()
 	}
 	s.mu.Unlock()
+}
+
+func (s *Service) setRunCommandActive(t *runEntry, active bool) {
+	s.mu.Lock()
+	t.commandActive = active
+	s.mu.Unlock()
+}
+
+func (s *Service) executeStandardRun(t *runEntry) {
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	s.attachRunCancel(t, cancel)
 	if t.local != nil {
 		defer s.cleanupCancelledCandidate(ctx, t)
 		if failure := s.prepareCandidateRun(ctx, t); failure != nil {
@@ -115,272 +375,19 @@ func (s *Service) executeStandardRun(t *runEntry) {
 		}
 	}
 
-	beforeNames := readDirNames(t.root)
-	type execResult struct {
-		out inferyard.Execution
-		err error
-	}
-	done := make(chan execResult, 1)
 	inbox := newLiveEventInbox()
-	execCtx := inferyard.WithEventHandler(ctx, inbox.push)
-	execArgs := s.executionArgsWithRecovery(t)
+	emitter := newInboxLiveEmitter(inbox)
+	mon := newLiveRunMonitor(s, t, cancel, inbox)
+	defer mon.close()
+
 	exclusivity := s.startRunExclusivity(ctx, t)
-	s.mu.Lock()
-	t.commandActive = true
-	s.mu.Unlock()
+	s.setRunCommandActive(t, true)
+	done := make(chan runExecResult, 1)
 	go func() {
-		out, e := s.exec(execCtx, t.binary, execArgs...)
-		done <- execResult{out, e}
+		done <- s.executeRunInProcess(ctx, t, emitter)
 	}()
 
-	curInterval := fallbackDiscoveryInterval
-	ticker := time.NewTicker(curInterval)
-	defer ticker.Stop()
-	var flushTimer *time.Timer
-	var flushCh <-chan time.Time
-	defer func() {
-		if flushTimer != nil {
-			flushTimer.Stop()
-		}
-	}()
-
-	var a *aggregate
-	var ec, mc evidence.Cursor
-	var lastEventSeq, lastMemSeq int64
-	var streamedEvents, streamedMemory, pending bool
-	var tailErr error
-	var lastProgress, lastResources time.Time
-	var resourcePending []ResourceSample
-
-	bindRun := func(runPath, runID string, inputs json.RawMessage) {
-		if a != nil {
-			return
-		}
-		a = newAggregate(inputs)
-		s.mu.Lock()
-		t.Task.RunPath, t.Task.RunId = ptr(runPath), ptr(runID)
-		if t.Task.State != "cancelling" {
-			t.Task.State = "running"
-		}
-		t.Progress = clone(&a.Progress)
-		s.state(t)
-		s.mu.Unlock()
-		if curInterval != fallbackTailInterval {
-			curInterval = fallbackTailInterval
-			ticker.Reset(curInterval)
-		}
-	}
-	ensureRunBound := func() {
-		if a == nil {
-			if newRun, ok := discoverNewRunOutsideLock(t.root, beforeNames); ok {
-				bindRun(newRun.Path, newRun.ID, newRun.Inputs)
-			}
-		}
-	}
-	applyPoints := func(points []ResourceSample) {
-		if len(points) == 0 {
-			return
-		}
-		s.mu.Lock()
-		t.Resources = appendResources(t.Resources, points)
-		s.mu.Unlock()
-		resourcePending = appendResources(resourcePending, points)
-	}
-	applyResourceRows := func(rows []evidence.Record) {
-		prevPhase := str(a.Progress.Phase)
-		pts := a.resources(rows)
-		if str(a.Progress.Phase) != prevPhase {
-			pending = true
-		}
-		applyPoints(pts)
-	}
-	flushUpdates := func(force bool) {
-		if a == nil {
-			return
-		}
-		progSnap := clone(&a.Progress)
-		publishProg := false
-		if pending && (force || lastProgress.IsZero() || time.Since(lastProgress) >= liveProgressInterval) {
-			publishProg, pending, lastProgress = true, false, time.Now()
-			if flushTimer != nil {
-				flushTimer.Stop()
-				flushCh = nil
-			}
-		} else if pending && flushCh == nil {
-			wait := max(liveProgressInterval-time.Since(lastProgress), time.Millisecond)
-			if flushTimer == nil {
-				flushTimer = time.NewTimer(wait)
-			} else {
-				flushTimer.Reset(wait)
-			}
-			flushCh = flushTimer.C
-		}
-		var publishRes []ResourceSample
-		if len(resourcePending) > 0 && (force || lastResources.IsZero() || time.Since(lastResources) >= time.Second) {
-			publishRes, resourcePending, lastResources = resourcePending, nil, time.Now()
-		}
-		s.mu.Lock()
-		t.Progress = progSnap
-		taskID, runID := t.Task.TaskId, cloneValPtr(t.Task.RunId)
-		s.mu.Unlock()
-		if publishProg {
-			_ = s.Bus.Publish("run.progress", map[string]any{"task_id": taskID, "run_id": runID, "progress": *progSnap})
-		}
-		if len(publishRes) > 0 {
-			_ = s.Bus.Publish("run.resources", map[string]any{"task_id": taskID, "points": publishRes})
-		}
-	}
-	processLive := func(force bool) {
-		evs := inbox.drain()
-		if len(evs) == 0 && !force {
-			return
-		}
-		for _, ev := range evs {
-			switch ev.Kind {
-			case inferyard.LiveEventRunCreated:
-				if a == nil && ev.RunPath != "" {
-					if run, err := evidence.ReadRun(ev.RunPath, ""); err == nil {
-						bindRun(ev.RunPath, cmp.Or(ev.RunID, run.ID), run.Inputs)
-					}
-				}
-			case inferyard.LiveEventTrialEvent:
-				ensureRunBound()
-				if a != nil {
-					if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > lastEventSeq {
-						lastEventSeq, streamedEvents, pending = rec.Seq, true, true
-						a.events([]evidence.Record{rec})
-					}
-				}
-			case inferyard.LiveEventMemorySample:
-				ensureRunBound()
-				if a != nil {
-					if rec, ok := recordFromRawRow(ev.Row); ok && rec.Seq > lastMemSeq {
-						lastMemSeq, streamedMemory = rec.Seq, true
-						applyResourceRows([]evidence.Record{rec})
-					}
-				}
-			}
-		}
-		flushUpdates(force)
-	}
-	tailRows := func(filePath string, cursor *evidence.Cursor, lastSeq *int64) ([]evidence.Record, bool) {
-		rows, c, e := evidence.Tail(filePath, *cursor)
-		if e != nil && !os.IsNotExist(e) {
-			tailErr = e
-			cancel()
-			return nil, false
-		}
-		*cursor = c
-		filtered := rows[:0]
-		for _, r := range rows {
-			if r.Seq > *lastSeq {
-				*lastSeq = r.Seq
-				filtered = append(filtered, r)
-			}
-		}
-		return filtered, true
-	}
-	pollFallback := func(force bool) {
-		ensureRunBound()
-		if a == nil {
-			return
-		}
-		s.mu.Lock()
-		path := str(t.Task.RunPath)
-		s.mu.Unlock()
-		if path == "" {
-			return
-		}
-		if !streamedEvents {
-			rows, ok := tailRows(filepath.Join(path, "events.jsonl"), &ec, &lastEventSeq)
-			if !ok {
-				return
-			}
-			if len(rows) > 0 {
-				a.events(rows)
-				pending = true
-			}
-		}
-		if !streamedMemory {
-			rows, ok := tailRows(filepath.Join(path, "memory.jsonl"), &mc, &lastMemSeq)
-			if !ok {
-				return
-			}
-			if len(rows) > 0 {
-				applyResourceRows(rows)
-			}
-		}
-		flushUpdates(force)
-	}
-
-	var resultValue execResult
-loop:
-	for {
-		select {
-		case <-inbox.wake:
-			processLive(false)
-		case <-flushCh:
-			flushCh = nil
-			flushUpdates(true)
-		case <-ticker.C:
-			processLive(false)
-			if a == nil || !streamedEvents || !streamedMemory {
-				pollFallback(false)
-			}
-			exclusivity.poll(ctx, t)
-		case resultValue = <-done:
-			processLive(false)
-			pollFallback(true)
-			flushUpdates(true)
-			break loop
-		}
-	}
-
+	outcome := mon.waitForDone(ctx, done, exclusivity)
 	exclusivity.finish(t)
-	s.finalizeStandardRun(ctx, t, a, tailErr, resultValue.out, resultValue.err)
-}
-
-func (s *Service) finalizeStandardRun(ctx context.Context, t *runEntry, a *aggregate, tailErr error, out inferyard.Execution, err error) {
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	t.commandActive, t.Task.FinishedAt = false, ptr(now())
-	r, parseErr := inferyard.Parse(out.Stdout)
-	limits := r.Limitations
-	if limits == nil {
-		limits = []string{}
-	}
-	t.Task.Exit = &RunExit{ExitCode: int64(out.ExitCode), CliStatus: text(r.Status), Completeness: text(r.Completeness), Limitations: limits}
-	if a != nil {
-		t.Task.Exit.StopReason = a.stop
-	}
-	if t.Task.Exit.StopReason == nil {
-		details := document(r.Details)
-		t.Task.Exit.StopReason = text(details["stop_reason"])
-		if t.Task.Exit.StopReason == nil {
-			t.Task.Exit.StopReason = text(details["last_stop_reason"])
-		}
-	}
-	if out.ExitCode == inferyard.ExitIncomplete {
-		t.Task.Exit.Completeness = ptr("incomplete")
-	}
-	switch {
-	case tailErr != nil:
-		t.Task.State, t.Task.Error = "failed", Err("internal_error")
-	case out.ExitCode == inferyard.ExitCancelled || ctx.Err() != nil:
-		t.Task.State = "cancelled"
-		if ctx.Err() != nil {
-			t.Task.Exit.ExitCode = inferyard.ExitCancelled
-		}
-	case err != nil:
-		t.Task.State, t.Task.Error = "failed", Err("internal_error")
-	case out.ExitCode == inferyard.ExitComplete || out.ExitCode == inferyard.ExitIncomplete:
-		if parseErr != nil {
-			t.Task.State, t.Task.Error = "failed", Err("internal_error")
-		} else {
-			t.Task.State = "done"
-		}
-	default:
-		t.Task.State, t.Task.Error = "failed", exitError(out, nil)
-	}
-	s.state(t)
+	s.finalizeStandardRun(ctx, t, mon.agg, mon.tailErr, outcome)
 }
