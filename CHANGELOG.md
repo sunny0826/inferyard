@@ -1,5 +1,30 @@
 # Changelog
 
+## 0.0.50
+
+- fix(provisioning,remotenode): retry transient Windows staged renames and align fallback context-speed GPU offload (#515)
+- feat(community,catalog): upload and publish VRAM, latency, decode/output throughput, and context size metrics (#514)
+- fix(ci,go,studio): resolve post-Go-switchover Nightly cross-platform regressions (#506)
+- chore(cli): retire Python cli/ package, PyPI publishing, and switch to pure-Go control plane and install channels (W6b) (#513)
+- refactor(studio): retire external Python CLI bridge, worker pool, cli_probe, and python_exec (W6a) (#512)
+- feat(release): Bridge Release Go-native upgrade, 2-hop recovery, self-exec dispatch, and 5-target packaging (W5) (#511)
+- feat(go): implement matrix, CLI MCP, and pure-Go Studio/RemoteNode execution switchover (W4c) (#510)
+- feat(go): implement overhead, prepare-length, compare-plan, catalog curation, engine-fit, and extensions (W4b) (#509)
+- feat(go): implement redaction, adapters, Layout v2 TrialJournal, samplers, and plan/probe/run/resume runtime (W4a) (#508)
+- feat(go): implement serve prepare, config create/bind, and Studio/remotenode preparation switchover (W3b) (#507)
+- feat(go): implement workspace init, parallel range downloads, engine/strata/polystrata provisioning, and Studio/remotenode download switchover (W3a) (#505)
+- feat(go): implement asset scan, CGO-free service discovery, engine lifecycle, and Studio/remotenode switchover (W2b) (#504)
+- feat(go): implement bidirectional hostlock, CGO-free OS probes, device-check, killable memory sampler, and Studio/remotenode switchover (W2a) (#503)
+- feat(go): migrate compare, compare-engines, repeat-summary, public, filter-candidates, and full 14-kind verify dispatch (W1b-2b) (#502)
+- feat(studio): optimize multi-version engine management, defaults, and cleanup (#501)
+- feat(go): migrate config describe, frozen plan, batch history, speed-results, progress, Studio read-only paths, and tools scoring (W1b-2a) (#500)
+- ci(catalog): configure R2 CORS and trigger website static deploy on publish (#499)
+- feat(go): consolidate evidence v1/v2, core analysis, reporting, and pure-Go Studio report creation (W1b-1) (#498)
+- feat(go): consolidate bundles, catalog, catalogue, community, and W1a CLI commands (#497)
+- feat(catalog,report): import Batch 2 thinking-on benchmarks for 13 Qwen4 variants (#496)
+- feat(go): establish Route B W0 Go foundation, l10n decoupling, and cross-language parity gates (#495)
+- fix(catalog): remove SmolLM2 official evidence (#494)
+
 ## 0.0.49
 
 - feat(studio): surface native InferYard account bar, GitHub avatar, and polished OAuth callback page (#492)
