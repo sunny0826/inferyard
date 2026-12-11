@@ -60,3 +60,15 @@ func ShareableSVGCount(bundleLabel string, outputs []analysis.SVGRequestOutput) 
 	}
 	return len(selectSubmissionSVGs(outputs))
 }
+
+func attachEvidenceSVGs(runDir string, fields *projectedRunFields) error {
+	if fields.suite != svgSuite {
+		return nil
+	}
+	svgs, err := evidenceSVGOutputs(runDir)
+	if err != nil {
+		return err
+	}
+	fields.svgOutputs = svgs
+	return nil
+}

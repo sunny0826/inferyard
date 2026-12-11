@@ -489,15 +489,3 @@ func ProjectRunDir(runDir string, opts ProjectOptions) (SubmissionPayload, error
 	}
 	return finalizeSubmission(manifestSHA, fields, visibility, note, opts)
 }
-
-func attachEvidenceSVGs(runDir string, fields *projectedRunFields) error {
-	if fields.suite != svgSuite {
-		return nil
-	}
-	svgs, err := evidenceSVGOutputs(runDir)
-	if err != nil {
-		return err
-	}
-	fields.svgOutputs = svgs
-	return nil
-}
