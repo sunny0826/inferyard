@@ -91,5 +91,6 @@
   "err.polystrata.venv_failed": "创建 PolyStrata 虚拟环境失败。",
   "err.polystrata.venv_invalid": "PolyStrata 虚拟环境无效，请重新准备环境。",
   "err.polystrata.venv_missing": "缺少 PolyStrata 虚拟环境，请先准备环境。",
-  "err.polystrata.xcode_clt_missing": "缺少 Xcode Command Line Tools，请先安装。"
+  "err.polystrata.xcode_clt_missing": "缺少 Xcode Command Line Tools，请先安装。",
+  "err.unsafe_archive_entry": "引擎压缩包包含不安全条目，已阻止解包，请检查来源后重试。"
 }
