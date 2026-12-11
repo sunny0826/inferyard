@@ -7,52 +7,29 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"inferyard/internal/analysis"
 )
 
-const testPelicanSVG = `<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4"/></svg>`
-
-func svgOutput(caseID, status, svg string) map[string]any {
-	out := map[string]any{"case_id": caseID, "prompt": "p", "status": status, "svg": nil, "bytes": len(svg)}
-	if status == "ok" {
-		out["svg"] = svg
-	}
-	return out
-}
-
-func TestPelicanSubmissionCarriesInspectedSVGs(t *testing.T) {
+func TestPelicanSubmissionFailsWhenEvidenceCannotYieldSVGs(t *testing.T) {
 	tmp := t.TempDir()
 	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "empty-cache"))
-	oversized := "<svg>" + strings.Repeat("x", maxSubmissionSVGBytes) + "</svg>"
-	outputs := []any{
-		svgOutput("svg-pelican-01", "ok", testPelicanSVG),
-		svgOutput("svg-pelican-02", "not_found", ""),
-		svgOutput("svg-pelican-03", "ok", oversized),
-		svgOutput("svg-pelican-01", "ok", testPelicanSVG),
+	run := filepath.Join(tmp, "run-pelican")
+	writeTestSealedRun(t, run, testSealedRunOpts{bundleLabel: "zh-svg-pelican · 1.0.0", complete: true})
+	_, err := SubmitRunDir(context.Background(), run, ProjectOptions{}, true, nil)
+	if err == nil || !strings.Contains(err.Error(), "svg_outputs_unavailable") {
+		t.Fatalf("err = %v, want svg_outputs_unavailable", err)
 	}
+}
 
-	pelican := filepath.Join(tmp, "run-pelican")
-	writeTestSealedRun(t, pelican, testSealedRunOpts{
-		bundleLabel: "zh-svg-pelican · 1.0.0",
-		complete:    true,
-		runExtra:    map[string]any{"svg_outputs": outputs},
-	})
-	res, err := SubmitRunDir(context.Background(), pelican, ProjectOptions{}, true, nil)
+func TestNonPelicanSubmissionOmitsSVGOutputs(t *testing.T) {
+	tmp := t.TempDir()
+	t.Setenv("INFERYARD_CATALOG_CACHE_DIR", filepath.Join(tmp, "empty-cache"))
+	run := filepath.Join(tmp, "run-core")
+	writeTestSealedRun(t, run, testSealedRunOpts{complete: true})
+	res, err := SubmitRunDir(context.Background(), run, ProjectOptions{}, true, nil)
 	if err != nil {
-		t.Fatalf("SubmitRunDir pelican: %v", err)
-	}
-	want := []SubmissionSVG{{CaseID: "svg-pelican-01", SVG: testPelicanSVG}}
-	if got := res.Submission.SVGOutputs; len(got) != 1 || got[0] != want[0] {
-		t.Fatalf("svg_outputs = %+v, want %+v", got, want)
-	}
-
-	core := filepath.Join(tmp, "run-core")
-	writeTestSealedRun(t, core, testSealedRunOpts{
-		complete: true,
-		runExtra: map[string]any{"svg_outputs": outputs},
-	})
-	res, err = SubmitRunDir(context.Background(), core, ProjectOptions{}, true, nil)
-	if err != nil {
-		t.Fatalf("SubmitRunDir core: %v", err)
+		t.Fatalf("SubmitRunDir: %v", err)
 	}
 	raw, _ := json.Marshal(res.Submission)
 	if strings.Contains(string(raw), "svg_outputs") {
@@ -60,15 +37,30 @@ func TestPelicanSubmissionCarriesInspectedSVGs(t *testing.T) {
 	}
 }
 
-func TestSelectSubmissionSVGsCapsAndRejectsUnsafeCaseIDs(t *testing.T) {
-	svg := testPelicanSVG
-	var in []RunSVGOutput
-	in = append(in, RunSVGOutput{CaseID: "../escape", Status: "ok", SVG: &svg})
+func TestSelectSubmissionSVGsFiltersAndCaps(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"/>`
+	oversized := "<svg>" + strings.Repeat("x", maxSubmissionSVGBytes) + "</svg>"
+	in := []analysis.SVGRequestOutput{
+		{CaseID: "../escape", Status: "ok", SVG: &svg},
+		{CaseID: "missing", Status: "not_found"},
+		{CaseID: "big", Status: "ok", SVG: &oversized},
+	}
 	for i := range maxSubmissionSVGs + 2 {
-		in = append(in, RunSVGOutput{CaseID: fmt.Sprintf("case-%d", i), Status: "ok", SVG: &svg})
+		in = append(in, analysis.SVGRequestOutput{CaseID: fmt.Sprintf("case-%d", i%(maxSubmissionSVGs+1)), Status: "ok", SVG: &svg})
 	}
 	got := selectSubmissionSVGs(in)
-	if len(got) != maxSubmissionSVGs || got[0].CaseID != "case-0" {
+	if len(got) != maxSubmissionSVGs || got[0].CaseID != "case-0" || got[maxSubmissionSVGs-1].CaseID != fmt.Sprintf("case-%d", maxSubmissionSVGs-1) {
 		t.Fatalf("selected = %+v", got)
+	}
+}
+
+func TestShareableSVGCountOnlyForPelican(t *testing.T) {
+	svg := `<svg xmlns="http://www.w3.org/2000/svg"/>`
+	outputs := []analysis.SVGRequestOutput{{CaseID: "svg-pelican-01", Status: "ok", SVG: &svg}, {CaseID: "x", Status: "malformed"}}
+	if n := ShareableSVGCount("zh-svg-pelican · 1.0.0", outputs); n != 1 {
+		t.Fatalf("pelican count = %d", n)
+	}
+	if n := ShareableSVGCount("zh-core-v3 · 3.1.0", outputs); n != 0 {
+		t.Fatalf("core count = %d", n)
 	}
 }

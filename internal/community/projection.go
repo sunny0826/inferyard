@@ -46,7 +46,6 @@ type StudioRunInput struct {
 	LatencyP50Ms            *float64
 	LatencyP95Ms            *float64
 	ContextSize             *int64
-	SVGOutputs              []RunSVGOutput
 }
 
 type projectedRunFields struct {
@@ -385,7 +384,6 @@ func extractFromStudioRunInput(runDir string, in StudioRunInput) (projectedRunFi
 		peakMemBytes:    peakMem,
 		hardwareLabel:   formatHardwareLabel(in.MachineGPU, in.MachineCPU, in.MachineRAMLabel, in.MachineMemoryTotalBytes, in.ProfileHardwareLabel),
 		metrics:         reportMetricsFromInput(runDir, in),
-		svgOutputs:      selectSubmissionSVGs(in.SVGOutputs),
 	}, nil
 }
 
@@ -465,6 +463,9 @@ func ProjectStudioRun(runDir string, in StudioRunInput, opts ProjectOptions) (Su
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
+	if err := attachEvidenceSVGs(runDir, &fields); err != nil {
+		return SubmissionPayload{}, err
+	}
 	return finalizeSubmission(manifestSHA, fields, visibility, note, opts)
 }
 
@@ -483,5 +484,20 @@ func ProjectRunDir(runDir string, opts ProjectOptions) (SubmissionPayload, error
 	if err != nil {
 		return SubmissionPayload{}, err
 	}
+	if err := attachEvidenceSVGs(runDir, &fields); err != nil {
+		return SubmissionPayload{}, err
+	}
 	return finalizeSubmission(manifestSHA, fields, visibility, note, opts)
+}
+
+func attachEvidenceSVGs(runDir string, fields *projectedRunFields) error {
+	if fields.suite != svgSuite {
+		return nil
+	}
+	svgs, err := evidenceSVGOutputs(runDir)
+	if err != nil {
+		return err
+	}
+	fields.svgOutputs = svgs
+	return nil
 }

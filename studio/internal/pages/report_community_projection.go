@@ -64,9 +64,6 @@ func buildSubmissionFromReportRun(report *reportViewState, run core.ReportRun, v
 		v := int64(*run.Dashboard.Quality.Denominator)
 		in.QualityDenominator = &v
 	}
-	for _, item := range run.SVGOutputs {
-		in.SVGOutputs = append(in.SVGOutputs, community.RunSVGOutput{CaseID: item.CaseID, Status: item.Status, SVG: item.SVG})
-	}
 	if visibility != "anonymous" {
 		visibility = "public"
 	}

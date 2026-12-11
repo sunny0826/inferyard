@@ -9,7 +9,6 @@ import (
 	"inferyard/internal/analysis"
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
-	"inferyard/internal/scoring"
 )
 
 // StudioReportKind is the schema kind identifier for studio.json v3 documents.
@@ -109,26 +108,21 @@ func ProfileView(data *analysis.TrialData) map[string]any {
 
 func buildSVGOutputs(data *analysis.TrialData, prompts map[string]string) []map[string]any {
 	out := []map[string]any{}
-	for _, req := range data.Requests {
-		if asString(req["category"]) != "svg" {
-			continue
-		}
-		cid := asString(req["case_id"])
-		prompt := prompts[cid]
+	for _, item := range analysis.InspectSVGRequests(data) {
+		prompt := prompts[item.CaseID]
 		if prompt == "" {
-			prompt = cid
+			prompt = item.CaseID
 		}
-		insp := scoring.InspectSVGContent(asString(req["content"]))
 		var svgVal any
-		if insp.SVG != nil {
-			svgVal = *insp.SVG
+		if item.SVG != nil {
+			svgVal = *item.SVG
 		}
 		out = append(out, map[string]any{
-			"case_id": cid,
+			"case_id": item.CaseID,
 			"prompt":  prompt,
-			"status":  insp.Status,
+			"status":  item.Status,
 			"svg":     svgVal,
-			"bytes":   insp.Bytes,
+			"bytes":   item.Bytes,
 		})
 	}
 	return out

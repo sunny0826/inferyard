@@ -185,6 +185,7 @@
   "reports.exclusivity.external": "External connections",
   "reports.community.share_button": "Share to Community",
   "reports.community.heading": "Share Benchmark Summary",
+  "reports.community.includes_svg": "Includes {count} SVG artwork(s); it will be shown publicly in the website gallery once verified.",
   "reports.community.visibility_label": "Attribution",
   "reports.community.visibility_public": "Public (@GitHub)",
   "reports.community.visibility_anonymous": "Anonymous",

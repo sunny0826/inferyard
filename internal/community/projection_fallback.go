@@ -64,8 +64,7 @@ type rawStudioRun struct {
 		SampledPeakRSSBytes       *float64 `json:"sampled_peak_rss_bytes"`
 		SampledPeakGPUMemoryBytes *float64 `json:"sampled_peak_gpu_memory_bytes"`
 	} `json:"dashboard"`
-	ContextSize *int64         `json:"context_size"`
-	SVGOutputs  []RunSVGOutput `json:"svg_outputs"`
+	ContextSize *int64 `json:"context_size"`
 }
 
 func (r rawStudioRun) toInput() StudioRunInput {
@@ -91,7 +90,6 @@ func (r rawStudioRun) toInput() StudioRunInput {
 		LatencyP50Ms:            r.Dashboard.Latency.P50,
 		LatencyP95Ms:            r.Dashboard.Latency.P95,
 		ContextSize:             r.ContextSize,
-		SVGOutputs:              r.SVGOutputs,
 	}
 	if r.Dashboard.Throughput != nil {
 		in.DecodeTokensPerSecond = r.Dashboard.Throughput.DecodeTokensPerSecond

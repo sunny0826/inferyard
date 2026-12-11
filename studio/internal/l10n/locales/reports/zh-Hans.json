@@ -185,6 +185,7 @@
   "reports.exclusivity.external": "有外部连接",
   "reports.community.share_button": "分享到社区",
   "reports.community.heading": "分享测评摘要到社区",
+  "reports.community.includes_svg": "包含 {count} 幅 SVG 作品，核实后会公开展示在网站画廊中。",
   "reports.community.visibility_label": "署名方式",
   "reports.community.visibility_public": "公开署名",
   "reports.community.visibility_anonymous": "匿名上榜",

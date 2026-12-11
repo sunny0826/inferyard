@@ -1,6 +1,11 @@
 package community
 
-import "regexp"
+import (
+	"fmt"
+	"regexp"
+
+	"inferyard/internal/analysis"
+)
 
 const (
 	svgSuite          = "zh-svg-pelican"
@@ -17,14 +22,18 @@ type SubmissionSVG struct {
 	SVG    string `json:"svg"`
 }
 
-// RunSVGOutput is an SVG inspection result as recorded in a run's Studio report.
-type RunSVGOutput struct {
-	CaseID string  `json:"case_id"`
-	Status string  `json:"status"`
-	SVG    *string `json:"svg"`
+// evidenceSVGOutputs reads SVG artworks from the sealed run evidence itself, so CLI and Studio
+// submissions agree regardless of where (or whether) a Studio report was written.
+// The website deduplicates by manifest, so an unreadable run must fail instead of uploading without art.
+func evidenceSVGOutputs(runDir string) ([]SubmissionSVG, error) {
+	data, err := analysis.ReadTrial(runDir, analysis.ReadTrialOptions{})
+	if err != nil {
+		return nil, fmt.Errorf("svg_outputs_unavailable: %w", err)
+	}
+	return selectSubmissionSVGs(analysis.InspectSVGRequests(data)), nil
 }
 
-func selectSubmissionSVGs(outputs []RunSVGOutput) []SubmissionSVG {
+func selectSubmissionSVGs(outputs []analysis.SVGRequestOutput) []SubmissionSVG {
 	var out []SubmissionSVG
 	seen := map[string]bool{}
 	for _, item := range outputs {
@@ -41,4 +50,13 @@ func selectSubmissionSVGs(outputs []RunSVGOutput) []SubmissionSVG {
 		out = append(out, SubmissionSVG{CaseID: item.CaseID, SVG: *item.SVG})
 	}
 	return out
+}
+
+// ShareableSVGCount reports how many artworks a submission of a run with this bundle label would attach.
+func ShareableSVGCount(bundleLabel string, outputs []analysis.SVGRequestOutput) int {
+	suite, _ := parseBundleLabelParts(bundleLabel)
+	if normalizeSuiteName(suite) != svgSuite {
+		return 0
+	}
+	return len(selectSubmissionSVGs(outputs))
 }

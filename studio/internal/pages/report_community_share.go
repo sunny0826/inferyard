@@ -2,10 +2,12 @@ package pages
 
 import (
 	"context"
+	"strconv"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
+	"inferyard/internal/analysis"
 	"inferyard/internal/community"
 	"inferyard/studio/internal/core"
 )
@@ -19,6 +21,7 @@ func (s *viewState) syncShareStateForReport(report *reportViewState, run core.Re
 	runDir := resolveLocalRunDirForReport(report, run)
 	_, err := community.ManifestSHA256(runDir)
 	s.community.shareEligible = !run.Diagnostic && err == nil
+	s.community.shareSVGCount = shareableSVGCount(run)
 	s.community.shareOpen = false
 	s.community.shareVisibility = "public"
 	s.community.shareNote = ""
@@ -58,6 +61,9 @@ func (s *viewState) renderReportSharePanel(c *ui.Context, report *reportViewStat
 	}
 	sunkenColumn(c.Key("report-share-panel"), t.Density.Stack, t.Density.Stack, t.Density.Row, func() {
 		heading(c, tr(c, "reports.community.heading"), 3)
+		if s.community.shareSVGCount > 0 {
+			secondaryCaption(c, trf(c, "reports.community.includes_svg", "count", strconv.Itoa(s.community.shareSVGCount)))
+		}
 		visOpts := []components.NativeSelectOption[string]{
 			{Value: "public", Label: tr(c, "reports.community.visibility_public")},
 			{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous")},
@@ -126,4 +132,12 @@ func (s *viewState) submitOpenedReportToCommunity(c *ui.Context, report *reportV
 			}
 		})
 	}()
+}
+
+func shareableSVGCount(run core.ReportRun) int {
+	outputs := make([]analysis.SVGRequestOutput, 0, len(run.SVGOutputs))
+	for _, item := range run.SVGOutputs {
+		outputs = append(outputs, analysis.SVGRequestOutput{CaseID: item.CaseID, Status: item.Status, SVG: item.SVG, Bytes: int(item.Bytes)})
+	}
+	return community.ShareableSVGCount(run.Facets.BundleLabel, outputs)
 }
