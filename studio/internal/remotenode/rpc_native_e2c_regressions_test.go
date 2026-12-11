@@ -13,6 +13,7 @@ import (
 	"testing"
 	"time"
 
+	rt "inferyard/internal/runtime"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/remote"
 )
@@ -248,12 +249,23 @@ func TestNativeE2CRound1QueuedConfigFrozenAndGracefulCloseCancelsQueue(t *testin
 	}
 
 	agent1, err := NewAgent(AgentOptions{
-		StateDir:         h.stateDir,
-		InitialBackoff:   20 * time.Millisecond,
-		PythonExecutable: repoPy,
+		StateDir:       h.stateDir,
+		InitialBackoff: 20 * time.Millisecond,
 	})
 	if err != nil {
 		t.Fatalf("NewAgent 1: %v", err)
+	}
+	agent1.jobs.execStandardFn = func(ctx context.Context, _ preparedCommandRequest) rt.RunResult {
+		req, _ := http.NewRequestWithContext(ctx, http.MethodGet, slowSrv.URL, nil)
+		client := &http.Client{Transport: loopbackProbeTransport}
+		resp, reqErr := client.Do(req)
+		if resp != nil {
+			_ = resp.Body.Close()
+		}
+		if ctx.Err() != nil || reqErr != nil {
+			return rt.RunResult{ExitCode: 130, Status: "interrupted", Completeness: "incomplete"}
+		}
+		return rt.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete"}
 	}
 	ctx1, cancel1 := context.WithCancel(context.Background())
 	done1 := make(chan struct{})

@@ -6,6 +6,7 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -107,6 +108,49 @@ func countServePrepare(recorder *Recorder) int {
 		}
 	}
 	return n
+}
+
+type servePlanCacheMark struct {
+	path    string
+	modTime time.Time
+	sha256  string
+}
+
+func markCachedServePlan(t *testing.T, workspace string) servePlanCacheMark {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(workspace, "serve", "*", "serve-plan.json"))
+	if err != nil || len(matches) != 1 {
+		t.Fatalf("expected 1 serve-plan.json under %s/serve, got %v (err=%v)", workspace, matches, err)
+	}
+	planPath := matches[0]
+	sentinel := time.Now().Add(-10 * time.Minute).Truncate(time.Second)
+	if err := os.Chtimes(planPath, sentinel, sentinel); err != nil {
+		t.Fatalf("chtimes %s: %v", planPath, err)
+	}
+	info, err := os.Stat(planPath)
+	if err != nil {
+		t.Fatalf("stat %s: %v", planPath, err)
+	}
+	return servePlanCacheMark{
+		path:    planPath,
+		modTime: info.ModTime(),
+		sha256:  sha256File(t, planPath),
+	}
+}
+
+func assertServePlanReused(t *testing.T, workspace string, mark servePlanCacheMark) {
+	t.Helper()
+	matches, err := filepath.Glob(filepath.Join(workspace, "serve", "*", "serve-plan.json"))
+	if err != nil || len(matches) != 1 || matches[0] != mark.path {
+		t.Fatalf("expected cached serve-plan.json %s reused, got %v (err=%v)", mark.path, matches, err)
+	}
+	info, err := os.Stat(mark.path)
+	if err != nil {
+		t.Fatalf("stat %s: %v", mark.path, err)
+	}
+	if !info.ModTime().Equal(mark.modTime) || sha256File(t, mark.path) != mark.sha256 {
+		t.Fatalf("serve-plan.json %s was rewritten instead of reused (mtime %v -> %v)", mark.path, mark.modTime, info.ModTime())
+	}
 }
 
 func httpGetBody(t *testing.T, rawURL string) (int, []byte) {

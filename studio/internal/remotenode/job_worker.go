@@ -1,22 +1,15 @@
 package remotenode
 
 import (
-	"bufio"
-	"bytes"
 	"context"
-	"encoding/json"
-	"io"
-	"os/exec"
+	"path/filepath"
 	"strings"
 	"time"
 
 	"inferyard/studio/internal/remote"
 )
 
-type jobWorkerEvent struct {
-	Event string          `json:"event"`
-	Data  json.RawMessage `json:"data"`
-}
+const cancelMarkerPollInterval = 50 * time.Millisecond
 
 func (m *JobManager) runQueueLoop(doneCh chan struct{}) {
 	defer close(doneCh)
@@ -82,76 +75,53 @@ func (m *JobManager) executeSingleJob(entry *activeJobEntry) {
 		m.ensureTerminalJobState(entry.jobID, true, "job cancelled before start")
 		return
 	}
-	errMsg := m.runJobWorkerProcess(jobCtx, entry)
-	m.ensureTerminalJobState(entry.jobID, jobCtx.Err() != nil, errMsg)
+	jobDir := filepath.Join(m.stateDir, jobsDirName, entry.jobID)
+	stopWatcher := startCancelMarkerWatcher(jobCtx, cancel, filepath.Join(jobDir, cancelMarkerFileName))
+	m.runJobInProcess(jobCtx, jobDir, entry)
+	stopWatcher()
+	m.ensureTerminalJobState(entry.jobID, jobCtx.Err() != nil, "")
 }
 
-func (m *JobManager) runJobWorkerProcess(ctx context.Context, entry *activeJobEntry) string {
-	opts := m.pythonOpts()
-	pythonExe, err := ResolvePythonExecutable(opts)
-	if err != nil {
-		return err.Error()
-	}
-	rawIn, err := json.Marshal(map[string]any{
-		"state_dir": m.stateDir,
-		"job_id":    entry.jobID,
-		"params":    entry.params,
-	})
-	if err != nil {
-		return err.Error()
-	}
-	cmd := exec.Command(pythonExe, "-P", "-u", "-m", "inferyard.node.rpc_workers", "job-run")
-	cmd.Env = statelessPythonEnv(opts.Env)
-	configureDownloadWorkerCmd(cmd)
-	cmd.Stdin = bytes.NewReader(rawIn)
-	stdout, err := cmd.StdoutPipe()
-	if err != nil {
-		return err.Error()
-	}
-	var stderr bytes.Buffer
-	cmd.Stderr = &stderr
-	if err := cmd.Start(); err != nil {
-		return err.Error()
-	}
-	waitDone := make(chan struct{})
+func startCancelMarkerWatcher(ctx context.Context, cancel context.CancelFunc, markerPath string) func() {
+	stopCh := make(chan struct{})
+	doneCh := make(chan struct{})
 	go func() {
-		select {
-		case <-ctx.Done():
-			stopDownloadWorker(cmd, waitDone)
-		case <-waitDone:
-		}
-	}()
-	m.consumeJobWorkerOutput(stdout)
-	waitErr := cmd.Wait()
-	close(waitDone)
-	if waitErr != nil {
-		if msg := strings.TrimSpace(stderr.String()); msg != "" {
-			return msg
-		}
-		return waitErr.Error()
-	}
-	return ""
-}
-
-func (m *JobManager) consumeJobWorkerOutput(stdout io.Reader) {
-	reader := bufio.NewReaderSize(stdout, 64*1024)
-	for {
-		line, err := reader.ReadString('\n')
-		trimmed := strings.TrimRight(line, "\r\n")
-		if strings.HasPrefix(trimmed, jobEventFramePrefix) {
-			raw := strings.TrimPrefix(trimmed, jobEventFramePrefix)
-			var evt jobWorkerEvent
-			if json.Unmarshal([]byte(raw), &evt) == nil && evt.Event != "" && m.onEvent != nil {
-				m.onEvent(remote.ControlV2Frame{
-					Type:  remote.ControlV2FrameEvent,
-					Event: evt.Event,
-					Data:  evt.Data,
-				})
+		defer close(doneCh)
+		ticker := time.NewTicker(cancelMarkerPollInterval)
+		defer ticker.Stop()
+		for {
+			if isPlainRegularFile(markerPath) {
+				cancel()
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-stopCh:
+				return
+			case <-ticker.C:
 			}
 		}
-		if err != nil {
-			return
-		}
+	}()
+	return func() {
+		close(stopCh)
+		<-doneCh
+	}
+}
+
+func (m *JobManager) runJobInProcess(ctx context.Context, jobDir string, entry *activeJobEntry) {
+	rec := m.readNormalizedJob(entry.jobID)
+	if rec == nil {
+		rec = map[string]any{"job_id": entry.jobID, "task_id": entry.jobID}
+	}
+	action := strings.ToLower(strings.TrimSpace(stringField(entry.params, "action")))
+	switch action {
+	case "candidate_run":
+		m.runCandidateJob(ctx, jobDir, entry.params, rec)
+	case "context_speed":
+		m.runContextSpeedJob(ctx, jobDir, entry.params, rec)
+	default:
+		m.runStandardJob(ctx, jobDir, entry.params, rec)
 	}
 }
 

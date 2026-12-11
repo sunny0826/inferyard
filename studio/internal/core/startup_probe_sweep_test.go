@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"inferyard/internal/platforms"
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/inferyard"
 	"os"
 	"path/filepath"
@@ -99,15 +100,19 @@ func TestAsyncExclusivityNonBlockingAndNoCrossRunContamination(t *testing.T) {
 	unblockExec1 := func() { closeExec1.Do(func() { close(releaseExec1) }) }
 	t.Cleanup(unblockExec1)
 	var execCalls atomic.Int32
-	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
+	t.Cleanup(SetTestExecuteSingleRun(func(_ context.Context, _ iyruntime.SingleRunOptions) iyruntime.RunResult {
 		if execCalls.Add(1) == 1 {
 			close(exec1Started)
 			<-releaseExec1
 		}
-		return result(0), nil
+		return iyruntime.RunResult{ExitCode: 0, Status: "finished", Completeness: "complete", Limitations: []string{}}
+	}))
+	s := testService(t, func(_ context.Context, _ string, args ...string) (inferyard.Execution, error) {
+		if v, ok := cliVersionReply(args); ok {
+			return v, nil
+		}
+		t.Fatalf("unexpected CLI call during pure-Go StartRuns: %v", args)
+		return inferyard.Execution{}, nil
 	})
 	ws := t.TempDir()
 	s.mu.Lock()

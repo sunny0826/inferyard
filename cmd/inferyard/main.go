@@ -118,6 +118,10 @@ func run(args []string) int {
 		return runEngine(args[1:])
 	case "engine-fit":
 		return runEngineFit(args[1:])
+	case "matrix":
+		return runMatrix(args[1:])
+	case "mcp":
+		return runMCP(args[1:])
 	case "_internal":
 		return runInternal(args[1:])
 	default:
@@ -145,5 +149,5 @@ func runSchema(args []string) int {
 func printUsage() {
 	_, _ = fmt.Fprintln(os.Stdout, "InferYard CLI (Go core)")
 	_, _ = fmt.Fprintln(os.Stdout, "usage: inferyard [--version | --versions | --schema <name> | <command> ...]")
-	_, _ = fmt.Fprintln(os.Stdout, "commands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, plan, probe, run, resume, overhead, prepare-length, extension, verify, speed-results, report, rescore, export, public, compare, compare-engines, compare-plan, repeat-summary, filter-candidates, assets, service, serve, model, runtime, engine, engine-fit")
+	_, _ = fmt.Fprintln(os.Stdout, "commands: init, bundles, progress, device-check, memory-check, catalogue, catalog, config, auth, submit, plan, probe, run, resume, overhead, prepare-length, extension, verify, speed-results, report, rescore, export, public, compare, compare-engines, compare-plan, repeat-summary, filter-candidates, assets, service, serve, model, runtime, engine, engine-fit, matrix, mcp")
 }

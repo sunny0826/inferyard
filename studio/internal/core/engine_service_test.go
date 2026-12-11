@@ -25,10 +25,6 @@ func TestMain(m *testing.M) {
 		return
 	}
 	if os.Getenv("ENGINE_HELPER") == "1" {
-		if len(os.Args) > 1 && os.Args[1] == "run" {
-			runDrainingHelper()
-			return
-		}
 		runEngineHelper(os.Args[1:])
 		return
 	}

@@ -87,6 +87,7 @@ func TestMain(m *testing.M) {
 	}
 	code := m.Run()
 	cleanupSharedInferyarddBinary()
+	cleanupSharedCLIBinary()
 	os.Exit(code)
 }
 

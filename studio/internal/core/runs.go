@@ -6,8 +6,6 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
-	"slices"
-	"strconv"
 	"strings"
 )
 
@@ -18,8 +16,6 @@ type runEntry struct {
 	Progress           *RunProgress
 	Resources          []ResourceSample
 	root               string
-	args               []string
-	binary             string
 	cancel             context.CancelFunc
 	recordRoot         string
 	commandActive      bool
@@ -27,6 +23,8 @@ type runEntry struct {
 	initialExclusivity string
 	probeEndpoint      string
 	probePID           int
+	resumeEndpoint     string
+	resumeServerPID    *int
 }
 
 func (s *Service) enqueueRunsLocked(entries []*runEntry) []RunTask {
@@ -40,40 +38,46 @@ func (s *Service) enqueueRunsLocked(entries []*runEntry) []RunTask {
 	return out
 }
 
+func buildStandardRunEntries(results string, req StartRunsRequest) ([]*runEntry, map[string]bool, *ApiError) {
+	entries := make([]*runEntry, 0, len(req.ConfigPaths))
+	seen, bundles := map[string]bool{}, map[string]bool{}
+	exclusivity := normalizeInitialExclusivity(req.InitialExclusivity)
+	for _, path := range req.ConfigPaths {
+		config, root, bundle, e := readConfig(path)
+		if e != nil {
+			return nil, nil, Err("invalid_request")
+		}
+		if root, e = Resolve(results, root); e != nil {
+			return nil, nil, Conflict("output_root_outside_results")
+		}
+		if seen[config] || bundles[bundle] {
+			return nil, nil, Err("invalid_request")
+		}
+		seen[config], bundles[bundle] = true, true
+		entries = append(entries, &runEntry{
+			Task: RunTask{
+				TaskId: uuid(), Kind: "run", State: "starting", Queued: true,
+				ConfigPath: &config, Bundle: &bundle, ReasoningMode: readConfigReasoning(config), CreatedAt: now(),
+			},
+			root: root, Resources: []ResourceSample{}, initialExclusivity: exclusivity,
+		})
+	}
+	return entries, seen, nil
+}
+
 func (s *Service) StartRuns(req StartRunsRequest) ([]RunTask, *ApiError) {
 	s.settingsMu.Lock()
 	defer s.settingsMu.Unlock()
 	if len(req.ConfigPaths) < 1 || (len(req.ConfigPaths) == 1 && (req.AllowSingleBundle == nil || !*req.AllowSingleBundle)) {
 		return nil, Err("invalid_request")
 	}
-	u := s.userSettings()
-	results := s.resultsRoot(u)
+	results := s.resultsRoot(s.userSettings())
 	if results == nil {
 		return nil, Conflict("settings_incomplete")
 	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return nil, cliProbeError(p)
-	}
-	entries := make([]*runEntry, 0, len(req.ConfigPaths))
-	seen, bundles := map[string]bool{}, map[string]bool{}
-	for _, path := range req.ConfigPaths {
-		config, root, bundle, e := readConfig(path)
-		if e != nil {
-			return nil, Err("invalid_request")
-		}
-		if root, e = Resolve(*results, root); e != nil {
-			return nil, Conflict("output_root_outside_results")
-		}
-		if seen[config] || bundles[bundle] {
-			return nil, Err("invalid_request")
-		}
-		seen[config], bundles[bundle] = true, true
-		entries = append(entries, &runEntry{
-			Task: RunTask{TaskId: uuid(), Kind: "run", State: "starting", Queued: true, ConfigPath: &config, Bundle: &bundle, ReasoningMode: readConfigReasoning(config), CreatedAt: now()},
-			root: root, binary: *p.Path, args: []string{"run", "--config", config}, Resources: []ResourceSample{},
-			initialExclusivity: normalizeInitialExclusivity(req.InitialExclusivity),
-		})
+	entries, seen, apiErr := buildStandardRunEntries(*results, req)
+	if apiErr != nil {
+		return nil, apiErr
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -88,16 +92,44 @@ func (s *Service) StartRuns(req StartRunsRequest) ([]RunTask, *ApiError) {
 	return s.enqueueRunsLocked(entries), nil
 }
 
-func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
-	s.settingsMu.Lock()
-	defer s.settingsMu.Unlock()
+func validateResumeRequest(req ResumeRunRequest) *ApiError {
 	if req.FromRun == "" || (req.EndpointUrl == nil) != (req.ServerPid == nil) || (req.ServerPid != nil && *req.ServerPid <= 0) {
-		return RunTask{}, Err("invalid_request")
+		return Err("invalid_request")
 	}
 	if req.EndpointUrl != nil {
 		if u, e := url.Parse(*req.EndpointUrl); e != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" {
-			return RunTask{}, Err("invalid_request")
+			return Err("invalid_request")
 		}
+	}
+	return nil
+}
+
+func buildResumeEntry(path string, bundle *string, req ResumeRunRequest) *runEntry {
+	var endpoint string
+	var serverPID *int
+	var probePID int
+	if req.EndpointUrl != nil {
+		endpoint = *req.EndpointUrl
+		pid := int(*req.ServerPid)
+		serverPID = &pid
+		probePID = pid
+	}
+	return &runEntry{
+		Task: RunTask{
+			TaskId: uuid(), Kind: "resume", State: "starting", Queued: true,
+			ResumeFrom: &path, Bundle: bundle, ReasoningMode: readFrozenReasoning(path), CreatedAt: now(),
+		},
+		root: filepath.Dir(path), Resources: []ResourceSample{},
+		probeEndpoint: endpoint, probePID: probePID,
+		resumeEndpoint: endpoint, resumeServerPID: serverPID,
+	}
+}
+
+func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
+	s.settingsMu.Lock()
+	defer s.settingsMu.Unlock()
+	if apiErr := validateResumeRequest(req); apiErr != nil {
+		return RunTask{}, apiErr
 	}
 	u := s.userSettings()
 	results := s.resultsRoot(u)
@@ -115,21 +147,7 @@ func (s *Service) Resume(req ResumeRunRequest) (RunTask, *ApiError) {
 	if !found.Resumable {
 		return RunTask{}, Conflict("not_resumable")
 	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return RunTask{}, cliProbeError(p)
-	}
-	args := []string{"resume", "--from-run", path}
-	var probeEndpoint string
-	var probePID int
-	if req.EndpointUrl != nil {
-		args = append(args, "--endpoint-url", *req.EndpointUrl, "--server-pid", strconv.FormatInt(*req.ServerPid, 10))
-		probeEndpoint, probePID = *req.EndpointUrl, int(*req.ServerPid)
-	}
-	t := &runEntry{
-		Task: RunTask{TaskId: uuid(), Kind: "resume", State: "starting", Queued: true, ResumeFrom: &path, Bundle: found.Bundle, ReasoningMode: readFrozenReasoning(path), CreatedAt: now()},
-		root: filepath.Dir(path), binary: *p.Path, args: args, Resources: []ResourceSample{}, probeEndpoint: probeEndpoint, probePID: probePID,
-	}
+	t := buildResumeEntry(path, found.Bundle, req)
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	if e := s.admitRunLocked(); e != nil {
@@ -251,66 +269,6 @@ func (s *Service) resolveHostStatePath() (string, error) {
 		return s.hostStatePath, nil
 	}
 	return evidence.HostStatePath()
-}
-
-func (s *Service) withDirtyRecoveryArgs(args []string, newPID, newStartTicks int64) []string {
-	if newPID <= 0 || newStartTicks <= 0 || slices.Contains(args, "--recovery-confirm") {
-		return args
-	}
-	host, err := s.resolveHostStatePath()
-	if err != nil || host == "" {
-		return args
-	}
-	dirty, err := evidence.ReadDirtyState(host)
-	if err != nil || dirty == nil || dirty.DirtyToken == "" || dirty.ServerPID <= 0 || dirty.ProcessStartTicks <= 0 {
-		return args
-	}
-	checkStale := func(pid, ticks int64) bool {
-		if newPID == pid && newStartTicks == ticks {
-			return false
-		}
-		alive, err := s.sameEngineProcess(engineProcessIdentity{PID: pid, StartTicks: ticks})
-		return err == nil && !alive
-	}
-	if !checkStale(dirty.ServerPID, dirty.ProcessStartTicks) {
-		return args
-	}
-	for _, proc := range dirty.LocalProcesses {
-		if !checkStale(proc.PID, proc.StartTicks) {
-			return args
-		}
-	}
-	return append(slices.Clone(args), "--recovery-confirm", dirty.DirtyToken, "--recovery-note", studioDirtyRecoveryNote)
-}
-
-func (s *Service) executionArgsWithRecovery(t *runEntry) []string {
-	if t == nil || len(t.args) == 0 {
-		return nil
-	}
-	if t.local != nil && t.local.bound != nil {
-		return s.withDirtyRecoveryArgs(t.args, t.local.bound.Pid, t.local.bound.StartTicks)
-	}
-	if t.Task.ConfigPath != nil && *t.Task.ConfigPath != "" {
-		if _, _, _, pid, ticks, err := readConfigWithEndpoint(*t.Task.ConfigPath); err == nil {
-			if alive, checkErr := s.sameEngineProcess(engineProcessIdentity{PID: pid, StartTicks: ticks}); checkErr == nil && alive {
-				return s.withDirtyRecoveryArgs(t.args, pid, ticks)
-			}
-		}
-		return t.args
-	}
-	if t.Task.Kind == "resume" {
-		for i := 0; i+1 < len(t.args); i++ {
-			if t.args[i] == "--server-pid" {
-				if pid, err := strconv.ParseInt(t.args[i+1], 10, 64); err == nil && pid > 0 {
-					if ticks, tickErr := s.processTicks(pid); tickErr == nil && ticks > 0 {
-						return s.withDirtyRecoveryArgs(t.args, pid, ticks)
-					}
-				}
-				break
-			}
-		}
-	}
-	return t.args
 }
 
 func (s *Service) inspectRunForResume(u UserSettings, path string) (RunSummary, *ApiError) {

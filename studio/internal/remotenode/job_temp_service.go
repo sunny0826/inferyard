@@ -1,0 +1,293 @@
+package remotenode
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"strings"
+	"time"
+
+	"inferyard/internal/config"
+	"inferyard/internal/evidence"
+	"inferyard/internal/hostlock"
+	"inferyard/internal/platforms"
+	rt "inferyard/internal/runtime"
+	"inferyard/studio/internal/core/proctree"
+)
+
+const dirtyRecoveryNote = "node_replaced_service_process"
+
+type serviceStartupError struct {
+	code     string
+	exitCode *int
+	logTail  string
+}
+
+func (e *serviceStartupError) Error() string { return e.code }
+
+func (e *serviceStartupError) asErrorMap() map[string]any {
+	out := map[string]any{
+		"code":        e.code,
+		"message":     e.code,
+		"limitations": []string{e.code},
+	}
+	details := map[string]any{}
+	if e.exitCode != nil {
+		details["exit_code"] = *e.exitCode
+	}
+	if e.logTail != "" {
+		details["log_tail"] = e.logTail
+	}
+	if len(details) > 0 {
+		out["details"] = details
+	}
+	return out
+}
+
+func newServiceStartupError(rec ServiceRecord) *serviceStartupError {
+	code := strings.TrimSpace(rec.Error)
+	if code == "" {
+		code = "engine_start_failed"
+	}
+	lines := rec.LogTail
+	if len(lines) > 20 {
+		lines = lines[len(lines)-20:]
+	}
+	cleaned := make([]string, 0, len(lines))
+	for _, line := range lines {
+		if s := sanitizeDiagnosticLine(line, 512); s != "" {
+			cleaned = append(cleaned, s)
+		}
+	}
+	tail := strings.Join(cleaned, "\n")
+	if len(tail) > 2048 {
+		tail = tail[:2048]
+	}
+	return &serviceStartupError{
+		code:     code,
+		exitCode: rec.ExitCode,
+		logTail:  tail,
+	}
+}
+
+func formatJobError(err error) map[string]any {
+	if startup, ok := errors.AsType[*serviceStartupError](err); ok {
+		return startup.asErrorMap()
+	}
+	msg := strings.TrimSpace(err.Error())
+	if msg == "" {
+		msg = "job_failed"
+	}
+	return map[string]any{
+		"code":        msg,
+		"message":     msg,
+		"limitations": []string{msg},
+	}
+}
+
+func buildTempServicePlan(
+	ctx context.Context, candidateTOML, defaultFamily, defaultAdapter string,
+) (servicePlanResult, error) {
+	desc, err := config.DescribeCandidate(ctx, candidateTOML, config.DescribeOptions{})
+	if err != nil {
+		return servicePlanResult{}, err
+	}
+	launch, _ := desc["launch"].(map[string]any)
+	argv, ok := extractStringSlice(launch["argv"])
+	if !ok || len(argv) == 0 {
+		return servicePlanResult{}, errors.New("serve plan has invalid argv")
+	}
+	epMap, _ := desc["endpoint"].(map[string]any)
+	assetsMap, _ := desc["assets"].(map[string]any)
+	modelMap, _ := assetsMap["model"].(map[string]any)
+	condMap, _ := desc["conditions"].(map[string]any)
+	family := firstNonEmptyString(desc["family"], defaultFamily)
+	adapter := firstNonEmptyString(desc["adapter"], defaultAdapter)
+	return servicePlanResult{
+		Argv:             argv,
+		EndpointURL:      stringField(epMap, "url"),
+		WorkingDirectory: stringField(launch, "working_directory"),
+		Environment:      extractStringMap(launch["environment"]),
+		Family:           family,
+		Adapter:          adapter,
+		ModelPath:        stringField(modelMap, "path"),
+		ContextSize:      extractOptionalInt(condMap["context_size"]),
+		ExtraArgs:        []string{},
+		Command:          encodeDisplayCommand(argv),
+		Engine:           family,
+		EnginePath:       argv[0],
+	}, nil
+}
+
+func verifyJobServiceIdentity(ep jobServiceEndpoint) error {
+	if ep.ServerPID == nil || ep.ProcessStartTicks == nil {
+		return errors.New("service_identity_changed")
+	}
+	ticks, err := platforms.ProcessStartTicks(*ep.ServerPID)
+	if err != nil || ticks != *ep.ProcessStartTicks {
+		return errors.New("service_identity_changed")
+	}
+	return nil
+}
+
+func (m *JobManager) resolveServiceManager() (*ServiceManager, bool) {
+	if m.services != nil {
+		return m.services, false
+	}
+	receipts := NewReceiptStore(ReceiptStoreOptions{StateDir: m.stateDir, Ops: proctree.Ops{}})
+	return newServiceManager(m.stateDir, receipts, m.onEvent), true
+}
+
+type tempServiceLaunchReq struct {
+	plan         servicePlanResult
+	port         int
+	modelName    string
+	engineName   string
+	cancelMarker string
+}
+
+func (m *JobManager) startTempService(
+	ctx context.Context, svcMgr *ServiceManager, req tempServiceLaunchReq,
+) (string, jobServiceEndpoint, error) {
+	parsed := parsedServiceStart{
+		serviceID:     randomHexID(),
+		requestedPort: req.port,
+		readyTimeout:  defaultReadyTimeout,
+	}
+	serviceDir, actualPort, rpcErr := svcMgr.reserveServiceSlot(parsed)
+	if rpcErr != nil {
+		return "", jobServiceEndpoint{}, errors.New(rpcErr.Message)
+	}
+	metaParams := map[string]any{
+		"model_name":  req.modelName,
+		"engine_name": req.engineName,
+	}
+	rec, rpcErr := svcMgr.launchPreparedService(parsed, metaParams, serviceDir, actualPort, req.plan)
+	if rpcErr != nil {
+		return "", jobServiceEndpoint{}, errors.New(rpcErr.Message)
+	}
+	if err := waitTempServiceReady(ctx, svcMgr, rec.ServiceID, req.cancelMarker); err != nil {
+		_ = stopTempService(svcMgr, rec.ServiceID, nil)
+		return "", jobServiceEndpoint{}, err
+	}
+	ep, err := liveServiceEndpointByID(svcMgr, rec.ServiceID)
+	if err != nil {
+		_ = stopTempService(svcMgr, rec.ServiceID, nil)
+		return "", jobServiceEndpoint{}, err
+	}
+	return rec.ServiceID, ep, nil
+}
+
+func liveServiceEndpointByID(svcMgr *ServiceManager, serviceID string) (jobServiceEndpoint, error) {
+	rec, err := svcMgr.receipts.GetService(serviceID)
+	if err != nil {
+		return jobServiceEndpoint{}, errors.New("unknown service_id")
+	}
+	if rec.Status != "running" {
+		return jobServiceEndpoint{}, errors.New("service_not_running")
+	}
+	pid := int(rec.PID)
+	ticks := rec.StartTicks
+	return jobServiceEndpoint{
+		URL:               fmt.Sprintf("http://127.0.0.1:%d", rec.Port),
+		ServerPID:         &pid,
+		ProcessStartTicks: &ticks,
+		ServedModel:       rec.ServedModel,
+	}, nil
+}
+
+func waitTempServiceReady(ctx context.Context, svcMgr *ServiceManager, serviceID, cancelMarker string) error {
+	ticker := time.NewTicker(50 * time.Millisecond)
+	defer ticker.Stop()
+	for {
+		if ctx.Err() != nil || isPlainRegularFile(cancelMarker) {
+			return context.Canceled
+		}
+		rec, err := readManagedOrDiskService(svcMgr, serviceID)
+		if err != nil {
+			return newServiceStartupError(ServiceRecord{Error: "engine_start_failed"})
+		}
+		if rec.Status == "running" {
+			return nil
+		}
+		if rec.Status != "starting" {
+			return newServiceStartupError(rec)
+		}
+		select {
+		case <-ctx.Done():
+			return context.Canceled
+		case <-ticker.C:
+		}
+	}
+}
+
+func readManagedOrDiskService(svcMgr *ServiceManager, serviceID string) (ServiceRecord, error) {
+	svcMgr.mu.Lock()
+	ms := svcMgr.managed[serviceID]
+	svcMgr.mu.Unlock()
+	if ms != nil {
+		ms.mu.Lock()
+		rec := ms.record
+		ms.mu.Unlock()
+		return rec, nil
+	}
+	return svcMgr.receipts.GetService(serviceID)
+}
+
+func stopTempService(svcMgr *ServiceManager, serviceID string, record map[string]any) string {
+	if svcMgr == nil || serviceID == "" {
+		return ""
+	}
+	if rec, err := readManagedOrDiskService(svcMgr, serviceID); err == nil {
+		if rec.Status == "exited" || rec.Status == "stopped" {
+			return ""
+		}
+	}
+	if _, err := svcMgr.Stop(context.Background(), serviceID, defaultStopTimeout); err != nil {
+		reason := strings.TrimSpace(err.Error())
+		if reason == "" {
+			reason = "service_stop_failed"
+		}
+		if record != nil {
+			record["temp_service_stop_error"] = reason
+		}
+		return reason
+	}
+	return ""
+}
+
+func dirtyRecoveryFields(ep jobServiceEndpoint) (string, string) {
+	state, err := hostlock.ReadStateFile(hostlock.DefaultStatePath())
+	if err != nil || state == nil || !state.Dirty || state.DirtyToken == "" {
+		return "", ""
+	}
+	if ep.ServerPID != nil && ep.ProcessStartTicks != nil &&
+		state.ServerPID == int64(*ep.ServerPID) && state.ProcessStartTicks == *ep.ProcessStartTicks {
+		return "", ""
+	}
+	if !isRecordedProcessGone(state.ServerPID, state.ProcessStartTicks) {
+		return "", ""
+	}
+	if state.LocalService != nil {
+		if err := rt.RequireGone(state.LocalService.Service, platforms.ProcessStartTicks); err != nil {
+			return "", ""
+		}
+	}
+	return state.DirtyToken, dirtyRecoveryNote
+}
+
+func isRecordedProcessGone(pid, expectedTicks int64) bool {
+	if pid <= 0 {
+		return false
+	}
+	ticks, err := platforms.ProcessStartTicks(int(pid))
+	if err == nil {
+		return ticks != expectedTicks
+	}
+	var pfe *evidence.PreflightError
+	if errors.As(err, &pfe) {
+		return pfe.Code == "service_process_unavailable"
+	}
+	return errors.Is(err, os.ErrNotExist)
+}

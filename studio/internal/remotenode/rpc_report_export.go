@@ -3,10 +3,17 @@ package remotenode
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"regexp"
 
+	"inferyard/internal/analysis"
+	"inferyard/internal/bundles"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
+	"inferyard/internal/reporting"
 	"inferyard/studio/internal/remote"
 )
 
@@ -16,59 +23,280 @@ func validReportID(id string) bool {
 	return id != "." && id != ".." && validReportIDPattern.MatchString(id)
 }
 
+type reportExportRequest struct {
+	stateDir           string
+	runPath            string
+	runPaths           []string
+	reportPath         string
+	out                string
+	fromJobRecords     bool
+	allowedInputRoots  []string
+	allowedOutputRoots []string
+}
+
 func (a *Agent) handleReportExport(ctx context.Context, rawParams json.RawMessage) (any, *remote.RPCError) {
+	if ctx == nil {
+		ctx = context.Background()
+	}
+	if ctx.Err() != nil {
+		return nil, cancelledRPCError()
+	}
 	params, rpcErr := decodeRPCParamsObject(rawParams)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	req, rpcErr := a.buildReportExportWorkerPayload(params)
+	req, rpcErr := a.buildReportExportRequest(params)
 	if rpcErr != nil {
 		return nil, rpcErr
 	}
-	rawResult, rpcErr := runOneShotPythonWorker(ctx, a.pythonOpts(), "report-export", req)
-	if rpcErr != nil {
-		return nil, rpcErr
-	}
-	return rawResult, nil
+	return exportReportDirect(ctx, req)
 }
 
-func (a *Agent) buildReportExportWorkerPayload(params map[string]any) (map[string]any, *remote.RPCError) {
-	runPath := params["run_path"]
-	runPaths := params["run_paths"]
-	reportPath := params["report_path"]
+func (a *Agent) buildReportExportRequest(params map[string]any) (reportExportRequest, *remote.RPCError) {
+	runPath, _ := params["run_path"].(string)
+	runPaths := coerceReportStringList(params["run_paths"])
+	reportPath, _ := params["report_path"].(string)
+	outPath, _ := params["out"].(string)
 	fromJobRecords := false
 
-	hasDirectSource := isTruthyJSONValue(runPath) || isTruthyJSONValue(runPaths) || isTruthyJSONValue(reportPath)
-	reportID := params["remote_report_id"]
-	if !isTruthyJSONValue(reportID) {
-		reportID = params["report_id"]
-	}
-	if !hasDirectSource {
-		if idStr, ok := reportID.(string); ok {
-			if !validReportID(idStr) {
-				return nil, &remote.RPCError{Code: "invalid_params", Message: "invalid report_id"}
-			}
-			candidateReport := filepath.Join(a.creds.StateDir, "reports", idStr)
-			if isPlainRegularFile(filepath.Join(candidateReport, "studio.json")) {
-				reportPath = candidateReport
-			} else if resolved := a.resolveJobRunPaths(idStr); len(resolved) > 0 {
-				runPaths = resolved
-				fromJobRecords = true
-			} else {
-				reportPath = candidateReport
-			}
+	hasDirect := runPath != "" || len(runPaths) > 0 || reportPath != ""
+	if !hasDirect {
+		var rpcErr *remote.RPCError
+		reportPath, runPaths, fromJobRecords, rpcErr = a.resolveReportIDSource(params)
+		if rpcErr != nil {
+			return reportExportRequest{}, rpcErr
 		}
 	}
 	currentWS, _ := loadWorkspaces(a.creds.StateDir)
-	return map[string]any{
-		"state_dir":        a.creds.StateDir,
-		"workspace":        currentWS,
-		"run_path":         runPath,
-		"run_paths":        runPaths,
-		"report_path":      reportPath,
-		"out":              params["out"],
-		"from_job_records": fromJobRecords,
+	var inputRoots []string
+	if !fromJobRecords {
+		inputRoots = []string{a.creds.StateDir, currentWS}
+	}
+	return reportExportRequest{
+		stateDir:           a.creds.StateDir,
+		runPath:            runPath,
+		runPaths:           runPaths,
+		reportPath:         reportPath,
+		out:                outPath,
+		fromJobRecords:     fromJobRecords,
+		allowedInputRoots:  inputRoots,
+		allowedOutputRoots: []string{filepath.Join(a.creds.StateDir, "reports"), filepath.Join(currentWS, "reports")},
 	}, nil
+}
+
+func (a *Agent) resolveReportIDSource(params map[string]any) (string, []string, bool, *remote.RPCError) {
+	rawID := params["remote_report_id"]
+	if !isTruthyJSONValue(rawID) {
+		rawID = params["report_id"]
+	}
+	idStr, ok := rawID.(string)
+	if !ok {
+		return "", nil, false, nil
+	}
+	if !validReportID(idStr) {
+		return "", nil, false, &remote.RPCError{Code: "invalid_params", Message: "invalid report_id"}
+	}
+	candidate := filepath.Join(a.creds.StateDir, "reports", idStr)
+	if isPlainRegularFile(filepath.Join(candidate, "studio.json")) {
+		return candidate, nil, false, nil
+	}
+	if resolved := a.resolveJobRunPaths(idStr); len(resolved) > 0 {
+		return "", resolved, true, nil
+	}
+	return candidate, nil, false, nil
+}
+
+func exportReportDirect(ctx context.Context, req reportExportRequest) (map[string]any, *remote.RPCError) {
+	rawInputs, resolvedReport, rpcErr := resolveReportExportInputs(req)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	verifiedFromRaw := len(rawInputs) > 0
+	doc, reportFile, rpcErr := executeReportExportIO(ctx, req, rawInputs, resolvedReport, verifiedFromRaw)
+	if rpcErr != nil {
+		return nil, rpcErr
+	}
+	sourcePaths := extractExportSourcePaths(doc, rawInputs, verifiedFromRaw)
+	resumable, rerunnable := classifyReportRunPaths(sourcePaths)
+	verification := "schema_only"
+	if verifiedFromRaw {
+		verification = "raw_evidence"
+	}
+	out := map[string]any{
+		"path":                 reportFile,
+		"report":               doc,
+		"verified_from_raw":    verifiedFromRaw,
+		"verification":         verification,
+		"remote_run_paths":     sourcePaths,
+		"resumable_run_paths":  resumable,
+		"rerunnable_run_paths": rerunnable,
+	}
+	if req.reportPath != "" && req.out == "" {
+		overlayReportProvenance(out, req.reportPath)
+	}
+	return out, nil
+}
+
+func resolveReportExportInputs(req reportExportRequest) ([]string, string, *remote.RPCError) {
+	candidates := req.runPaths
+	if len(candidates) == 0 && req.runPath != "" {
+		candidates = []string{req.runPath}
+	}
+	rawInputs := make([]string, 0, len(candidates))
+	for _, p := range candidates {
+		resolved, rpcErr := requireWithinAllowedRoots(p, req.allowedInputRoots, "run_path")
+		if rpcErr != nil {
+			return nil, "", rpcErr
+		}
+		rawInputs = append(rawInputs, resolved)
+	}
+	if (len(rawInputs) > 0) == (req.reportPath != "") {
+		return nil, "", &remote.RPCError{
+			Code:    "invalid_params",
+			Message: "exactly one run_path/run_paths or report_path is required",
+		}
+	}
+	resolvedReport := ""
+	if req.reportPath != "" {
+		var rpcErr *remote.RPCError
+		resolvedReport, rpcErr = requireWithinAllowedRoots(req.reportPath, req.allowedInputRoots, "report_path")
+		if rpcErr != nil {
+			return nil, "", rpcErr
+		}
+	}
+	return rawInputs, resolvedReport, nil
+}
+
+func executeReportExportIO(
+	ctx context.Context, req reportExportRequest, rawInputs []string, resolvedReport string, verifiedFromRaw bool,
+) (map[string]any, string, *remote.RPCError) {
+	if !verifiedFromRaw && req.out == "" {
+		return readExistingStudioReport(resolvedReport)
+	}
+	destination, rpcErr := resolveExportDestination(req)
+	if rpcErr != nil {
+		return nil, "", rpcErr
+	}
+	if verifiedFromRaw {
+		doc, err := writeVerifiedRawReport(ctx, rawInputs, destination)
+		if err != nil {
+			return nil, "", mapReportExportError(ctx, err)
+		}
+		return doc, filepath.Join(destination, "studio.json"), nil
+	}
+	doc, err := copyExistingStudioReport(resolvedReport, destination)
+	if err != nil {
+		return nil, "", mapReportExportError(ctx, err)
+	}
+	return doc, filepath.Join(destination, "studio.json"), nil
+}
+
+func resolveExportDestination(req reportExportRequest) (string, *remote.RPCError) {
+	if req.out != "" {
+		return requireWithinAllowedRoots(req.out, req.allowedOutputRoots, "out")
+	}
+	return filepath.Join(req.stateDir, "reports", "export-"+randomHexID()), nil
+}
+
+func readExistingStudioReport(resolvedReport string) (map[string]any, string, *remote.RPCError) {
+	doc, err := reporting.ReadStudioReport(resolvedReport)
+	if err != nil {
+		return nil, "", mapReportExportError(context.Background(), err)
+	}
+	reportDir := resolvedReport
+	if !isExistingDir(resolvedReport) {
+		reportDir = filepath.Dir(resolvedReport)
+	}
+	return doc, filepath.Join(reportDir, "studio.json"), nil
+}
+
+func copyExistingStudioReport(resolvedReport, destination string) (map[string]any, error) {
+	doc, err := reporting.ReadStudioReport(resolvedReport)
+	if err != nil {
+		return nil, err
+	}
+	raw, err := canonicaljson.MarshalCompact(doc)
+	if err != nil {
+		return nil, err
+	}
+	if err := reporting.WriteFiles(destination, []string{resolvedReport}, map[string][]byte{"studio.json": raw}); err != nil {
+		return nil, err
+	}
+	return doc, nil
+}
+
+func writeVerifiedRawReport(ctx context.Context, sources []string, destination string) (map[string]any, error) {
+	for _, src := range sources {
+		if ctx.Err() != nil {
+			return nil, ctx.Err()
+		}
+		res, err := analysis.VerifyRun(src)
+		verified, _ := res.Details["verified"].(bool)
+		if err != nil || res.ExitCode != 0 || !verified {
+			return nil, errRawVerificationFailed
+		}
+	}
+	written, err := reporting.WriteStudioReportContext(ctx, sources, destination)
+	if err != nil {
+		return nil, err
+	}
+	return written.Document, nil
+}
+
+var errRawVerificationFailed = errors.New("raw evidence verification failed")
+
+func mapReportExportError(ctx context.Context, err error) *remote.RPCError {
+	if (ctx != nil && ctx.Err() != nil) || errors.Is(err, context.Canceled) {
+		return cancelledRPCError()
+	}
+	if errors.Is(err, errRawVerificationFailed) {
+		return &remote.RPCError{Code: "invalid_params", Message: err.Error()}
+	}
+	if _, ok := errors.AsType[*evidence.ContractError](err); ok {
+		return &remote.RPCError{Code: "invalid_params", Message: sanitizeOrFallback(err.Error(), "invalid RPC parameters")}
+	}
+	if _, ok := errors.AsType[*bundles.ContractError](err); ok {
+		return &remote.RPCError{Code: "invalid_params", Message: sanitizeOrFallback(err.Error(), "invalid RPC parameters")}
+	}
+	return &remote.RPCError{
+		Code:    "operation_failed",
+		Message: sanitizeOrFallback(err.Error(), "operation_failed"),
+	}
+}
+
+func requireWithinAllowedRoots(rawPath string, roots []string, label string) (string, *remote.RPCError) {
+	resolved := resolvePathLikePython(rawPath)
+	if roots == nil {
+		return resolved, nil
+	}
+	for _, root := range roots {
+		if root == "" {
+			continue
+		}
+		resolvedRoot := resolvePathLikePython(root)
+		if resolved != resolvedRoot && isPathStrictlyWithin(resolved, resolvedRoot) {
+			return resolved, nil
+		}
+	}
+	return "", &remote.RPCError{
+		Code:    "invalid_params",
+		Message: label + "_outside_allowed_roots",
+	}
+}
+
+func coerceReportStringList(raw any) []string {
+	switch list := raw.(type) {
+	case []string:
+		return append([]string(nil), list...)
+	case []any:
+		out := make([]string, 0, len(list))
+		for _, item := range list {
+			out = append(out, fmt.Sprint(item))
+		}
+		return out
+	default:
+		return nil
+	}
 }
 
 func isTruthyJSONValue(v any) bool {
@@ -146,11 +374,17 @@ func extractJobRunPaths(doc map[string]any) []string {
 }
 
 func iterJobRunDirs(dir string, depth int) []string {
+	return iterJobRunDirsWithMarkers(dir, depth, []string{"inputs.json"})
+}
+
+func iterJobRunDirsWithMarkers(dir string, depth int, markers []string) []string {
 	if !isExistingDir(dir) || isSymlinkPath(dir) {
 		return nil
 	}
-	if isPlainRegularFile(filepath.Join(dir, "inputs.json")) {
-		return []string{dir}
+	for _, marker := range markers {
+		if isPlainRegularFile(filepath.Join(dir, marker)) {
+			return []string{dir}
+		}
 	}
 	if depth >= 3 {
 		return nil
@@ -164,7 +398,7 @@ func iterJobRunDirs(dir string, depth int) []string {
 		if !ent.IsDir() || ent.Type()&os.ModeSymlink != 0 {
 			continue
 		}
-		out = append(out, iterJobRunDirs(filepath.Join(dir, ent.Name()), depth+1)...)
+		out = append(out, iterJobRunDirsWithMarkers(filepath.Join(dir, ent.Name()), depth+1, markers)...)
 	}
 	return out
 }

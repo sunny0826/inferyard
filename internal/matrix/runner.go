@@ -1,0 +1,245 @@
+package matrix
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"runtime"
+	"time"
+)
+
+// RunMatrix executes or resumes a frozen matrix plan, writing state.json, report/studio.json,
+// and schema-validated matrix-summary.json.
+func RunMatrix(
+	ctx context.Context,
+	planPath, outDir string,
+	deps MatrixDeps,
+) (int, map[string]any, error) {
+	ver := deps.Version
+	if ver == "" {
+		ver = DefaultVersion
+	}
+	plan, err := LoadPlan(planPath)
+	if err != nil {
+		return 0, nil, err
+	}
+	if exp := asString(plan["expected_version"]); exp != "" && exp != ver {
+		return ExitBlocked, nil, &MatrixBlockedError{Reason: "version_mismatch"}
+	}
+	trials, err := Expand(plan)
+	if err != nil {
+		return 0, nil, err
+	}
+	if len(trials) > MaxReportTrials {
+		return ExitBlocked, nil, &MatrixBlockedError{Reason: "too_many_trials"}
+	}
+	st, err := openOutput(plan, outDir, deps.Now)
+	if err != nil {
+		return ExitBlocked, nil, err
+	}
+	records := make([]map[string]any, 0, len(trials))
+	for _, trial := range trials {
+		rec := st.Trials[trial.TrialID]
+		if rec == nil {
+			rec = initialTrialRecord(plan, trial)
+			st.Trials[trial.TrialID] = rec
+		}
+		if asString(rec["status"]) == "running" {
+			rec["status"] = "pending"
+		}
+		records = append(records, rec)
+	}
+	if err := saveMatrixState(outDir, st); err != nil {
+		return 0, nil, err
+	}
+
+	blockedReason := ""
+	for i, trial := range trials {
+		rec := records[i]
+		if terminalStatuses[asString(rec["status"])] {
+			continue
+		}
+		if ctx != nil && ctx.Err() != nil {
+			return ExitInterrupted, nil, context.Canceled
+		}
+		logMatrix(deps.Stderr, fmt.Sprintf("%d/%d %s", i+1, len(trials), trial.TrialID))
+		trialErr := runSingleMatrixTrial(ctx, plan, trial, outDir, st, deps, rec)
+		if asString(rec["status"]) == "running" {
+			rec["status"] = "pending"
+		}
+		if saveErr := saveMatrixState(outDir, st); saveErr != nil {
+			return 0, nil, saveErr
+		}
+		if trialErr != nil {
+			if reason, ok := IsBlocked(trialErr); ok {
+				blockedReason = reason
+				break
+			}
+			if errors.Is(trialErr, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
+				return ExitInterrupted, nil, context.Canceled
+			}
+			return 0, nil, trialErr
+		}
+		if r := asString(rec["reason"]); r != "" {
+			logMatrix(deps.Stderr, fmt.Sprintf("%s -> %s (%s)", trial.TrialID, asString(rec["status"]), r))
+		} else {
+			logMatrix(deps.Stderr, fmt.Sprintf("%s -> %s", trial.TrialID, asString(rec["status"])))
+		}
+	}
+
+	studioReport, exportProblem := exportMatrixReport(ctx, records, outDir, deps)
+	status := "complete"
+	exitCode := ExitComplete
+	if blockedReason != "" {
+		status = "blocked"
+		exitCode = ExitBlocked
+	} else if exportProblem != "" || anyTrialNotDone(records) {
+		status = "partial"
+		exitCode = ExitPartial
+	}
+	finalReason := blockedReason
+	if finalReason == "" {
+		finalReason = exportProblem
+	}
+	reasoning := asString(plan["reasoning_mode"])
+	if reasoning == "" {
+		reasoning = "on"
+	}
+	summary := map[string]any{
+		"schema_version":    SchemaVersion,
+		"run_id":            asString(plan["run_id"]),
+		"node":              asString(plan["node"]),
+		"platform":          runtime.GOOS,
+		"inferyard_version": ver,
+		"reasoning_mode":    reasoning,
+		"status":            status,
+		"blocked_reason":    nullableNonEmpty(finalReason),
+		"studio_report":     nullableNonEmpty(studioReport),
+		"started_at":        st.StartedAt,
+		"finished_at":       nowISO(deps.Now),
+		"smoke":             orderedSmokeEntries(trials, st.Smoke),
+		"trials":            records,
+	}
+	if err := ValidateSummaryDocument(summary); err != nil {
+		return 0, nil, err
+	}
+	if err := writePrettyJSON(filepath.Join(outDir, "matrix-summary.json"), summary); err != nil {
+		return 0, nil, err
+	}
+	return exitCode, summary, nil
+}
+
+// ExecuteMatrixRun mirrors application/matrix.py:execute: acquires the output lock, emits
+// the STARTED_MARKER line on stderr, runs RunMatrix, and formats the CLI result envelope.
+func ExecuteMatrixRun(ctx context.Context, opts ExecuteOptions) (int, CommandEnvelope, error) {
+	stderr := opts.Stderr
+	if stderr == nil {
+		stderr = os.Stderr
+	}
+	lock, err := AcquireOutputLock(opts.OutDir, time.Second)
+	if err != nil {
+		if reason, ok := IsBlocked(err); ok {
+			_, _ = fmt.Fprintf(stderr, "matrix blocked: %s\n", reason)
+			return ExitBlocked, CommandEnvelope{
+				Command:      "matrix run",
+				Status:       "blocked",
+				Completeness: "incomplete",
+				Limitations:  []string{reason},
+			}, nil
+		}
+		return 0, CommandEnvelope{}, err
+	}
+	defer func() { _ = lock.Release() }()
+
+	token := os.Getenv(StartTokenEnv)
+	if token == "" {
+		token = "-"
+	}
+	_, _ = fmt.Fprintf(stderr, "%s token=%s pid=%d\n", StartedMarker, token, os.Getpid())
+
+	var deps MatrixDeps
+	if opts.Deps != nil {
+		deps = *opts.Deps
+	} else {
+		stateDir := filepath.Join(opts.OutDir, NodeStateDir)
+		if err := os.MkdirAll(stateDir, 0o755); err != nil {
+			return 0, CommandEnvelope{}, err
+		}
+		exec := NewNodeTrialExecutor(stateDir)
+		exec.HostLockPath = opts.HostLockPath
+		exec.HostStatePath = opts.HostStatePath
+		if err := exec.Open(); err != nil {
+			return 0, CommandEnvelope{}, err
+		}
+		defer exec.Close()
+		probes := DefaultProbesWithStatePath(opts.HostStatePath)
+		deps = MatrixDeps{
+			Executor:     exec,
+			ExportReport: ExportVerifiedReport,
+			Probes:       &probes,
+		}
+	}
+	if deps.Version == "" {
+		deps.Version = opts.Version
+	}
+	if deps.Stderr == nil {
+		deps.Stderr = stderr
+	}
+
+	code, summary, err := RunMatrix(ctx, opts.PlanPath, opts.OutDir, deps)
+	if err != nil {
+		if reason, ok := IsBlocked(err); ok {
+			_, _ = fmt.Fprintf(stderr, "matrix blocked: %s\n", reason)
+			return ExitBlocked, CommandEnvelope{
+				Command:      "matrix run",
+				Status:       "blocked",
+				Completeness: "incomplete",
+				Limitations:  []string{reason},
+			}, nil
+		}
+		if errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
+			_, _ = fmt.Fprintln(stderr, "cancelled")
+			return ExitInterrupted, CommandEnvelope{
+				Command:      "matrix run",
+				Status:       "interrupted",
+				Completeness: "incomplete",
+				Limitations:  []string{"cancelled"},
+			}, nil
+		}
+		return 0, CommandEnvelope{}, err
+	}
+
+	status := asString(summary["status"])
+	completeness := "incomplete"
+	if status == "complete" {
+		completeness = "complete"
+	}
+	lims := []string{}
+	if br := asString(summary["blocked_reason"]); br != "" {
+		lims = append(lims, br)
+	}
+	counts := map[string]any{"done": 0, "failed": 0, "smoke_blocked": 0, "pending": 0}
+	if rows, ok := asSliceOfMaps(summary["trials"]); ok {
+		for _, row := range rows {
+			st := asString(row["status"])
+			if cur, exists := counts[st]; exists {
+				counts[st] = cur.(int) + 1
+			}
+		}
+	}
+	evDir := opts.OutDir
+	return code, CommandEnvelope{
+		Command:      "matrix run",
+		Status:       status,
+		Completeness: completeness,
+		EvidenceDir:  &evDir,
+		Limitations:  lims,
+		Details: map[string]any{
+			"summary":       filepath.Join(opts.OutDir, "matrix-summary.json"),
+			"studio_report": summary["studio_report"],
+			"trials":        counts,
+		},
+	}, nil
+}

@@ -1,0 +1,333 @@
+package matrix
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/engines"
+	"inferyard/internal/evidence"
+	"inferyard/internal/hostlock"
+	"inferyard/internal/platforms"
+	"inferyard/internal/preparation"
+	"inferyard/internal/reporting"
+	rt "inferyard/internal/runtime"
+)
+
+const dirtyRecoveryNote = "node_replaced_service_process"
+
+// MetricsFromReport projects the single Studio run of a one-bundle job; missing values stay nil.
+func MetricsFromReport(document map[string]any) map[string]any {
+	runs, ok := asSliceOfMaps(document["runs"])
+	if !ok || len(runs) != 1 {
+		return map[string]any{}
+	}
+	dashboard := asMap(runs[0]["dashboard"])
+	quality := asMap(dashboard["quality"])
+	throughput := asMap(dashboard["throughput"])
+	denom, denomOK := strictInt64(quality["denominator"])
+	var passedVal, totalVal any
+	if denomOK && denom > 0 {
+		passedVal = quality["numerator"]
+		totalVal = denom
+	}
+	return map[string]any{
+		"passed":                   passedVal,
+		"total":                    totalVal,
+		"decode_tokens_per_second": throughput["decode_tokens_per_second"],
+		"output_tokens_per_second": throughput["output_tokens_per_second"],
+		"peak_rss_bytes":           dashboard["sampled_peak_rss_bytes"],
+	}
+}
+
+func resolveEngineFamily(params map[string]any) string {
+	family := strings.ToLower(strings.TrimSpace(asString(params["engine_family"])))
+	if family != "" {
+		return family
+	}
+	rawPath := strings.TrimSpace(asString(params["engine_path"]))
+	if rawPath == "" {
+		return ""
+	}
+	inst := rawPath
+	if info, err := os.Stat(rawPath); err == nil && info.IsDir() {
+		inst = filepath.Join(rawPath, "installation.json")
+	}
+	if filepath.Base(inst) != "installation.json" {
+		return ""
+	}
+	raw, err := os.ReadFile(inst)
+	if err != nil {
+		return ""
+	}
+	var doc map[string]any
+	if err := json.Unmarshal(raw, &doc); err != nil || doc == nil {
+		return ""
+	}
+	return strings.ToLower(strings.TrimSpace(asString(doc["family"])))
+}
+
+// UnsupportedTrialReason reports pre-execution unsupported engine/parameter combinations.
+func UnsupportedTrialReason(params map[string]any) string {
+	if resolveEngineFamily(params) == "mlx-lm" {
+		if args, ok := asStringSlice(params["extra_args"]); ok && len(args) > 0 {
+			return "mlx_lm_extra_args_unsupported"
+		}
+	}
+	return ""
+}
+
+// RecoveryFields mirrors node/dirty_recovery.py:recovery_fields.
+// It confirms recovery of a dirty host lock only when the previously recorded server
+// process (and any local_service workers) are confirmed gone, and the run targets a
+// different process identity.
+func RecoveryFields(
+	statePath string,
+	endpoint map[string]any,
+	ticksFn func(int) (int64, error),
+) (string, string) {
+	if ticksFn == nil {
+		ticksFn = platforms.ProcessStartTicks
+	}
+	if statePath == "" {
+		resolved, err := hostlock.ResolveDefaultStatePath()
+		if err != nil {
+			return "", ""
+		}
+		statePath = resolved
+	}
+	st, err := hostlock.ReadStateFile(statePath)
+	if err != nil || st == nil || !st.Dirty || st.DirtyToken == "" {
+		return "", ""
+	}
+	if endpoint != nil {
+		epPID, ok1 := strictInt64(endpoint["server_pid"])
+		epTicks, ok2 := strictInt64(endpoint["process_start_ticks"])
+		if ok1 && ok2 && epPID == st.ServerPID && epTicks == st.ProcessStartTicks {
+			return "", ""
+		}
+	}
+	curTicks, tErr := ticksFn(int(st.ServerPID))
+	if tErr == nil {
+		if curTicks == st.ProcessStartTicks {
+			return "", ""
+		}
+	} else if !isProcessGoneError(tErr) {
+		return "", ""
+	}
+	if st.LocalService != nil {
+		if err := rt.RequireGone(st.LocalService.Service, ticksFn); err != nil {
+			return "", ""
+		}
+	}
+	return st.DirtyToken, dirtyRecoveryNote
+}
+
+func isProcessGoneError(err error) bool {
+	if errors.Is(err, os.ErrNotExist) {
+		return true
+	}
+	var pe *evidence.PreflightError
+	return errors.As(err, &pe) && pe.Code == "service_process_unavailable"
+}
+
+// ExportVerifiedReport verifies raw run evidence manifests and writes <outDir>/studio.json.
+func ExportVerifiedReport(ctx context.Context, runPaths []string, outDir string) (string, error) {
+	for _, runPath := range runPaths {
+		lims, err := evidence.VerifyManifest(runPath)
+		if err != nil {
+			return "", fmt.Errorf("raw evidence verification failed: %w", err)
+		}
+		for _, lim := range lims {
+			if lim == "manifest_missing_unsealed_run" {
+				return "", errors.New("raw evidence verification failed")
+			}
+		}
+	}
+	res, err := reporting.WriteStudioReportContext(ctx, runPaths, outDir)
+	if err != nil {
+		return "", err
+	}
+	return res.ReportPath, nil
+}
+
+func extractServiceParams(params map[string]any) map[string]any {
+	keys := []string{
+		"model_path", "model_name", "engine_path", "engine_name",
+		"engine_family", "context_size", "gpu_layers", "extra_args",
+	}
+	out := make(map[string]any, len(keys))
+	for _, k := range keys {
+		if v, exists := params[k]; exists {
+			out[k] = v
+		}
+	}
+	return out
+}
+
+func resolveEndpointTarget(reusedEP *ServiceEndpoint) (int, *int, string, error) {
+	if reusedEP == nil {
+		port, err := allocateFreeLoopbackPort()
+		return port, nil, "", err
+	}
+	port, err := urlParsePort(reusedEP.URL)
+	if err != nil {
+		return 0, nil, "", errors.New("invalid_reused_service_endpoint")
+	}
+	p := reusedEP.ServerPID
+	return port, &p, reusedEP.ServedModel, nil
+}
+
+func saveJobReceipt(jobDir, jobID, runPath, state string) {
+	doc := map[string]any{
+		"job_id":      jobID,
+		"state":       state,
+		"status":      state,
+		"run_path":    runPath,
+		"finished_at": nowISO(time.Now),
+	}
+	if raw, err := canonicaljson.MarshalCompact(doc); err == nil {
+		_ = evidence.AtomicBytes(filepath.Join(jobDir, "job.json"), raw)
+	}
+}
+
+func mapJobFailure(ctx context.Context, err error) (TrialOutcome, error) {
+	if errors.Is(err, context.Canceled) || (ctx != nil && ctx.Err() != nil) {
+		return TrialOutcome{State: "cancelled"}, context.Canceled
+	}
+	msg := strings.TrimSpace(err.Error())
+	if msg == "" {
+		msg = "trial_failed"
+	}
+	return TrialOutcome{State: "failed", Reason: msg}, nil
+}
+
+func resolveInstallationForCandidate(ctx context.Context, params map[string]any, opsDir string) (string, error) {
+	for _, cand := range []string{asString(params["installation"]), asString(params["engine_path"])} {
+		if strings.TrimSpace(cand) == "" {
+			continue
+		}
+		inst := cand
+		if info, err := os.Stat(cand); err == nil && info.IsDir() {
+			inst = filepath.Join(cand, "installation.json")
+		}
+		if filepath.Base(inst) == "installation.json" {
+			if info, err := os.Stat(inst); err == nil && info.Mode().IsRegular() {
+				return inst, nil
+			}
+		}
+	}
+
+	engPath := strings.TrimSpace(asString(params["engine_path"]))
+	receiptRaw := strings.TrimSpace(asString(params["runtime_receipt"]))
+	var exePath string
+	if receiptRaw != "" {
+		exePath = exeFromReceipt(receiptRaw)
+	} else if info, err := os.Stat(engPath); err == nil && info.IsDir() {
+		exePath = preparation.ResolveEngineDirBinary(engPath)
+	} else if err == nil && info.Mode().IsRegular() {
+		if filepath.Base(engPath) == "runtime-receipt.json" {
+			exePath = exeFromReceipt(engPath)
+		} else if foundRec := preparation.FindBinaryRuntimeReceipt(engPath); foundRec != "" {
+			exePath = exeFromReceipt(foundRec)
+		} else if resolved, rErr := evidence.ResolvePathStrict(engPath); rErr == nil {
+			exePath = resolved
+		}
+	}
+	if exePath == "" {
+		return "", errors.New("engine_binary_not_found")
+	}
+	family := strings.TrimSpace(asString(params["engine_family"]))
+	if family == "" {
+		family = "llama-cpp"
+	}
+	instFile := filepath.Join(opsDir, "auto-installation", "installation.json")
+	execRes, err := engines.InitInstallation(ctx, engines.InitInstallationOptions{
+		Family:     family,
+		Executable: exePath,
+		OutPath:    instFile,
+	})
+	if err != nil {
+		return "", err
+	}
+	if execRes == nil || execRes.ExitCode != 0 {
+		reason := "engine_installation_init_failed"
+		if execRes != nil && len(execRes.Limitations) > 0 && execRes.Limitations[0] != "" {
+			reason = execRes.Limitations[0]
+		}
+		return "", errors.New(reason)
+	}
+	return instFile, nil
+}
+
+func exeFromReceipt(recFile string) string {
+	doc, err := evidence.ReadJSONObject(recFile)
+	if err != nil {
+		return ""
+	}
+	rel := asString(doc["engine_binary"])
+	if rel == "" {
+		return ""
+	}
+	cand := filepath.Join(filepath.Dir(recFile), filepath.FromSlash(rel))
+	resolved, err := evidence.ResolvePathStrict(cand)
+	if err != nil {
+		return ""
+	}
+	return resolved
+}
+
+func buildTempServicePlan(ctx context.Context, candidateTOML string) (map[string]any, error) {
+	desc, err := config.DescribeCandidate(ctx, candidateTOML, config.DescribeOptions{})
+	if err != nil {
+		return nil, err
+	}
+	launch := asMap(desc["launch"])
+	ep := asMap(desc["endpoint"])
+	assets := asMap(desc["assets"])
+	model := asMap(assets["model"])
+	conds := asMap(desc["conditions"])
+	argv, ok := asStringSlice(launch["argv"])
+	if !ok || len(argv) == 0 {
+		return nil, errors.New("serve plan has invalid argv")
+	}
+	env := asMap(launch["environment"])
+	if env == nil {
+		env = map[string]any{}
+	}
+	adapter := asString(desc["adapter"])
+	if adapter == "" {
+		adapter = config.LocalAdapter
+	}
+	return map[string]any{
+		"argv":              argv,
+		"working_directory": asString(launch["working_directory"]),
+		"environment":       env,
+		"endpoint":          asString(ep["url"]),
+		"family":            asString(desc["family"]),
+		"adapter":           adapter,
+		"model_path":        asString(model["path"]),
+		"context_size":      conds["context_size"],
+	}, nil
+}
+
+func urlParsePort(rawURL string) (int, error) {
+	idx := strings.LastIndexByte(rawURL, ':')
+	if idx < 0 {
+		return 0, errors.New("missing port")
+	}
+	portStr := strings.TrimSuffix(rawURL[idx+1:], "/")
+	var port int
+	_, err := fmt.Sscanf(portStr, "%d", &port)
+	if err != nil || port < 1 || port > 65535 {
+		return 0, errors.New("invalid port")
+	}
+	return port, nil
+}

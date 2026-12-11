@@ -101,7 +101,7 @@ func NewAgent(opts AgentOptions) (*Agent, error) {
 		eventCh:  make(chan remote.ControlV2Frame, 256),
 	}
 	agent.services = newServiceManager(creds.StateDir, receipts, agent.enqueueEvent)
-	agent.jobs = newJobManager(creds.StateDir, agent.enqueueEvent, agent.pythonOpts)
+	agent.jobs = newJobManager(creds.StateDir, agent.services, agent.tunnels, agent.enqueueEvent)
 	agent.downloads = newDownloadManager(creds.StateDir, receipts, agent.hasActiveJobs, agent.enqueueEvent, creds.Config.UVPath, &agent.workspaceMu)
 	return agent, nil
 }

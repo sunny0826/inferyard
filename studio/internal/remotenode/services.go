@@ -3,6 +3,7 @@ package remotenode
 import (
 	"context"
 	"encoding/json"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -183,6 +184,8 @@ func jsonNumberFloat(raw any) (float64, bool) {
 		return v, true
 	case int:
 		return float64(v), true
+	case int64:
+		return float64(v), true
 	default:
 		return 0, false
 	}
@@ -198,6 +201,17 @@ func jsonNumberInt(raw any) (int, bool) {
 		return int(n), err == nil
 	case int:
 		return v, true
+	case int64:
+		return int(v), true
+	case int32:
+		return int(v), true
+	case uint64:
+		if v > math.MaxInt {
+			return 0, false
+		}
+		return int(v), true
+	case uint32:
+		return int(v), true
 	default:
 		return 0, false
 	}

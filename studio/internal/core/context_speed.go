@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"inferyard/internal/evidence"
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
 )
@@ -29,10 +30,6 @@ func (s *Service) buildContextSpeedEntry(req StartContextSpeedRequest, speedBack
 	if w == nil || results == nil {
 		return nil, Conflict("settings_incomplete")
 	}
-	p := s.probe(u)
-	if p.Status != "ok" {
-		return nil, cliProbeError(p)
-	}
 	id := uuid()
 	ops, e := Resolve(*w, filepath.Join(*w, "context-speed-operations", id))
 	if e != nil {
@@ -51,7 +48,7 @@ func (s *Service) buildContextSpeedEntry(req StartContextSpeedRequest, speedBack
 			TaskId: id, Kind: "context_speed", State: "starting", Backend: speedBackend, CreatedAt: now(),
 			ContextSpeed: &ContextSpeedTask{Model: req.Model, Engine: req.Engine, Context: req.Context, Stage: "preparing", Operations: ops},
 		},
-		root: batch, binary: *p.Path, recordRoot: recordRoot,
+		root: batch, recordRoot: recordRoot,
 	}, nil
 }
 
@@ -121,43 +118,6 @@ func (s *Service) runContextSpeedPrepareAsync(ctx context.Context, cancel contex
 
 func terminalEngine(state string) bool { return state == "stopped" || state == "failed" }
 
-func (s *Service) speedCommandResult(ctx context.Context, t *runEntry, args ...string) (inferyard.CommandResult, *ApiError) {
-	if ctx.Err() != nil {
-		return inferyard.CommandResult{}, Err("cancelled")
-	}
-	for i, arg := range args {
-		if arg == "--out" && i+1 < len(args) {
-			if e := s.validateSpeedOutPath(args[i+1]); e != nil {
-				return inferyard.CommandResult{}, e
-			}
-		}
-	}
-	out, err := s.exec(ctx, t.binary, args...)
-	if ctx.Err() != nil {
-		return inferyard.CommandResult{}, Err("cancelled")
-	}
-	if err != nil {
-		return inferyard.CommandResult{}, Err("cli_error")
-	}
-	if out.ExitCode != 0 {
-		failure := exitError(out, nil)
-		if failure == nil {
-			failure = Err("cli_error")
-		}
-		return inferyard.CommandResult{}, applySpeedFailureMessage(failure)
-	}
-	parsed, err := inferyard.Parse(out.Stdout)
-	if err != nil {
-		return inferyard.CommandResult{}, Err("cli_error")
-	}
-	return parsed, nil
-}
-
-func (s *Service) speedCommand(ctx context.Context, t *runEntry, args ...string) *ApiError {
-	_, err := s.speedCommandResult(ctx, t, args...)
-	return err
-}
-
 func (s *Service) speedStage(t *runEntry, stage string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -178,7 +138,7 @@ func speedFailureMessage(reason string) string {
 }
 
 type speedExecOutcome struct {
-	out            inferyard.Execution
+	res            iyruntime.RunResult
 	err            error
 	ownershipError bool
 }
@@ -222,18 +182,34 @@ func (s *Service) checkSpeedDiskRuns(t *runEntry, cancel context.CancelFunc) boo
 	return false
 }
 
+func (s *Service) executeSpeedBatch(ctx context.Context, t *runEntry, emitter *evidence.LiveEventEmitter) speedExecOutcome {
+	if e := s.speedExecutionBoundary(t); e != nil {
+		return speedExecOutcome{res: iyruntime.RunResult{ExitCode: inferyard.ExitToolError}, err: e}
+	}
+	eng := s.Engine()
+	rec := s.dirtyRecoveryForProcess(eng.Pid, eng.StartTicks)
+	opts := iyruntime.BatchRunOptions{
+		PlanDir:             t.Task.ContextSpeed.Plan.Path,
+		OutputRoot:          t.root,
+		RecoveryConfirm:     rec.Confirm,
+		RecoveryToken:       rec.Token,
+		RecoveryNote:        rec.Note,
+		LiveEvents:          emitter,
+		StatePath:           s.hostStatePath,
+		ProcessStartTicksFn: s.runtimeProcessStartTicksFn(),
+	}
+	res, err := s.runRuntimeExec(ctx, func(callCtx context.Context) iyruntime.RunResult {
+		return getExecuteBatchRun()(callCtx, opts)
+	})
+	return speedExecOutcome{res: res, err: err}
+}
+
 func (s *Service) runSpeedProcess(ctx context.Context, cancel context.CancelFunc, t *runEntry, exclusivity *runExclusivityTracker) speedExecOutcome {
 	inbox := newLiveEventInbox()
-	execCtx := inferyard.WithEventHandler(inferyard.WithDrainGrace(ctx, 10*time.Second), inbox.push)
+	emitter := newInboxLiveEmitter(inbox)
 	done := make(chan speedExecOutcome, 1)
 	go func() {
-		if e := s.speedExecutionBoundary(t); e != nil {
-			done <- speedExecOutcome{out: inferyard.Execution{ExitCode: 4}, err: e}
-			return
-		}
-		eng := s.Engine()
-		out, err := s.exec(execCtx, t.binary, s.withDirtyRecoveryArgs(t.args, eng.Pid, eng.StartTicks)...)
-		done <- speedExecOutcome{out: out, err: err}
+		done <- s.executeSpeedBatch(ctx, t, emitter)
 	}()
 	ticker := time.NewTicker(fallbackTailInterval)
 	defer ticker.Stop()
@@ -264,14 +240,14 @@ func classifySpeedExecOutcome(ctx context.Context, outcome speedExecOutcome) (st
 	switch {
 	case outcome.ownershipError:
 		return "failed", Err("run_identity_mismatch")
-	case outcome.out.ExitCode == 130:
+	case outcome.res.ExitCode == inferyard.ExitCancelled:
 		return "cancelled", nil
-	case outcome.out.ExitCode < 0:
+	case outcome.res.ExitCode < 0:
 		return "failed", Err("cli_forced_or_unfinished_exit")
 	case outcome.err != nil && ctx.Err() == nil:
 		return "failed", Err("cli_error")
-	case outcome.out.ExitCode != 0 && outcome.out.ExitCode != 3:
-		return "failed", exitError(outcome.out, nil)
+	case outcome.res.ExitCode != 0 && outcome.res.ExitCode != inferyard.ExitIncomplete:
+		return "failed", runtimeResultError(outcome.res)
 	case ctx.Err() != nil:
 		return "cancelled", nil
 	default:
@@ -289,7 +265,7 @@ func (s *Service) readAndApplySpeedResult(t *runEntry, state *string, failure **
 	s.state(t)
 	readingTask := clone(t.Task.ContextSpeed)
 	s.mu.Unlock()
-	result, e := s.readContextSpeed(readCtx, t.binary, readingTask)
+	result, e := s.readContextSpeed(readCtx, "", readingTask)
 	stop()
 	s.mu.Lock()
 	defer s.mu.Unlock()
@@ -330,10 +306,7 @@ func (s *Service) executeContextSpeed(t *runEntry) {
 	outcome := s.runSpeedProcess(ctx, cancel, t, exclusivity)
 	s.mu.Lock()
 	t.commandActive = false
-	t.Task.Exit = &RunExit{ExitCode: int64(outcome.out.ExitCode), Limitations: []string{}}
-	if r, e := inferyard.Parse(outcome.out.Stdout); e == nil {
-		t.Task.Exit.CliStatus, t.Task.Exit.Completeness, t.Task.Exit.Limitations = &r.Status, &r.Completeness, r.Limitations
-	}
+	t.Task.Exit = buildRunExit(outcome.res, nil)
 	s.mu.Unlock()
 	state, failure := classifySpeedExecOutcome(ctx, outcome)
 	s.readAndApplySpeedResult(t, &state, &failure)

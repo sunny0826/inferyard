@@ -27,7 +27,6 @@ type candidateRunState struct {
 
 type candidateBatchContext struct {
 	results     string
-	binary      string
 	group       string
 	existing    *EngineState
 	exclusivity string
@@ -62,7 +61,7 @@ func (s *Service) buildCandidateRunEntry(idx int, candidate CandidateRun, bc *ca
 	}
 	task := buildCandidateRunTask(path, bundle, desc, bc.existing)
 	return &runEntry{
-		Task: task, root: root, binary: bc.binary, Resources: []ResourceSample{}, local: local,
+		Task: task, root: root, Resources: []ResourceSample{}, local: local,
 		initialExclusivity: bc.exclusivity,
 	}, nil
 }
@@ -139,12 +138,8 @@ func (s *Service) StartCandidateRuns(req CandidateRunsRequest) ([]RunTask, *ApiE
 	if results == nil {
 		return nil, Conflict("settings_incomplete")
 	}
-	probe := s.probe(u)
-	if probe.Status != "ok" {
-		return nil, cliProbeError(probe)
-	}
 	bc := &candidateBatchContext{
-		results: *results, binary: *probe.Path, group: uuid(),
+		results: *results, group: uuid(),
 		existing: req.ExistingService, exclusivity: normalizeInitialExclusivity(req.InitialExclusivity),
 		seen: map[string]bool{},
 	}
@@ -355,7 +350,6 @@ func (s *Service) prepareCandidateRun(ctx context.Context, t *runEntry) (failure
 	}
 	s.mu.Lock()
 	t.local.bound, t.Task.ConfigPath, t.Task.PreparationStage = &state, &config, ""
-	t.args = []string{"run", "--config", config}
 	s.state(t)
 	s.mu.Unlock()
 	return nil

@@ -4,13 +4,13 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	iyruntime "inferyard/internal/runtime"
 	"inferyard/studio/internal/core/proctree"
 	"inferyard/studio/internal/inferyard"
 	"net/http"
 	"os"
 	"os/signal"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -18,45 +18,26 @@ import (
 	"time"
 )
 
-func runDrainingHelper() {
-	signals := make(chan os.Signal, 1)
-	signal.Notify(signals, os.Interrupt)
-	_ = os.WriteFile(os.Getenv("RUN_READY"), []byte("ready"), 0600)
-	<-signals
-	time.Sleep(150 * time.Millisecond)
-	resp, err := http.Get(os.Getenv("RUN_ENGINE") + "/health")
-	if err != nil || resp.StatusCode != 200 {
-		os.Exit(4)
-	}
-	resp.Body.Close()
-	_ = os.WriteFile(os.Getenv("RUN_DRAINED"), []byte("drained"), 0600)
-	os.Exit(130)
-}
-
 func TestOrderedShutdownDrainsRealRunBeforeEngine(t *testing.T) {
-	if runtime.GOOS == "windows" {
-		t.Skip("SIGINT drain helper requires POSIX signals")
-	}
 	t.Setenv("ENGINE_HELPER", "1")
 	workspace, candidate := engineWorkspace(t, freePort(t))
 	drained, ready := filepath.Join(workspace, "drained"), filepath.Join(workspace, "ready")
-	t.Setenv("RUN_DRAINED", drained)
-	t.Setenv("RUN_READY", ready)
 	s := engineService(t, workspace)
-	s.mu.Lock()
-	s.settings.InferyardPath = ptr(os.Args[0])
-	s.mu.Unlock()
-	s.clearProbeCache()
-	s.setExec(func(ctx context.Context, path string, args ...string) (inferyard.Execution, error) {
-		if v, ok := cliVersionReply(args); ok {
-			return v, nil
-		}
-		return (inferyard.Client{Path: path}).Exec(ctx, args...)
-	})
 	_, apiErr := s.StartEngine(candidate)
 	mustAPI(t, apiErr)
 	engine := pollEngine(t, s, "running")
-	t.Setenv("RUN_ENGINE", engine.Endpoint)
+	t.Cleanup(SetTestExecuteSingleRun(func(ctx context.Context, _ iyruntime.SingleRunOptions) iyruntime.RunResult {
+		_ = os.WriteFile(ready, []byte("ready"), 0o600)
+		<-ctx.Done()
+		time.Sleep(150 * time.Millisecond)
+		resp, err := http.Get(engine.Endpoint + "/health")
+		if err != nil || resp.StatusCode != 200 {
+			return iyruntime.RunResult{ExitCode: 4, Status: "error", Completeness: "incomplete"}
+		}
+		resp.Body.Close()
+		_ = os.WriteFile(drained, []byte("drained"), 0o600)
+		return iyruntime.RunResult{ExitCode: inferyard.ExitCancelled, Status: "interrupted", Completeness: "incomplete"}
+	}))
 	cfg := config(t, *s.resultsRoot(s.userSettings()), "zh-core")
 	tasks, apiErr := s.StartRuns(StartRunsRequest{ConfigPaths: []string{cfg}, AllowSingleBundle: ptr(true)})
 	mustAPI(t, apiErr)
