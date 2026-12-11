@@ -177,6 +177,13 @@ func readBodyJSONValue(ctx context.Context, r io.Reader) (any, error) {
 	if err := dec.Decode(&val); err != nil {
 		return nil, err
 	}
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, errors.New("extra data after JSON value")
+		}
+		return nil, err
+	}
 	return val, nil
 }
 

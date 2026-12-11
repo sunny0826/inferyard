@@ -180,7 +180,7 @@ func engineFitCollectTemperaturesPlatform(ctx context.Context) []map[string]any 
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	started := time.Now().UnixNano()
+	started := defaultMonotonicNS()
 	var readings []efWinTempReading
 	exe, err := exec.LookPath("nvidia-smi")
 	if err != nil {
@@ -196,7 +196,7 @@ func engineFitCollectTemperaturesPlatform(ctx context.Context) []map[string]any 
 	} else {
 		readings = parsed
 	}
-	finished := time.Now().UnixNano()
+	finished := defaultMonotonicNS()
 	if finished < started {
 		finished = started
 	}

@@ -3,7 +3,9 @@ package catalog
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"time"
@@ -41,15 +43,25 @@ type extractedEvidenceRecord struct {
 	entry      map[string]any
 }
 
+var errNotJSONObject = errors.New("expected JSON object")
+
 func decodeJSONObjectUseNumber(raw []byte) (map[string]any, error) {
 	dec := json.NewDecoder(bytes.NewReader(raw))
 	dec.UseNumber()
-	var doc map[string]any
-	if err := dec.Decode(&doc); err != nil {
+	var val any
+	if err := dec.Decode(&val); err != nil {
 		return nil, err
 	}
-	if doc == nil {
-		return nil, fmt.Errorf("expected JSON object")
+	var trailing any
+	if err := dec.Decode(&trailing); err != io.EOF {
+		if err == nil {
+			return nil, fmt.Errorf("extra data after JSON object")
+		}
+		return nil, err
+	}
+	doc, ok := val.(map[string]any)
+	if !ok || doc == nil {
+		return nil, errNotJSONObject
 	}
 	return doc, nil
 }

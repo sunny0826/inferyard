@@ -48,17 +48,16 @@ func runBaselineOffArm(
 	if preflightFn == nil {
 		preflightFn = runtime.StaticPreflight
 	}
-	envFn := opts.EnvironmentFn
-	if envFn == nil {
-		envFn = func(c context.Context) (map[string]any, error) { return map[string]any{}, nil }
-	}
-	preRes, err := preflightFn(ctx, cfg, runtime.PreflightOptions{
+	preOpts := runtime.PreflightOptions{
 		Bundle:            bundle,
 		ProcessStartTicks: opts.ProcessStartTicksFn,
-		EnvironmentFn: func(eCtx context.Context, _ map[string]any) (map[string]any, error) {
-			return envFn(eCtx)
-		},
-	})
+	}
+	if opts.EnvironmentFn != nil {
+		preOpts.EnvironmentFn = func(eCtx context.Context, _ map[string]any) (map[string]any, error) {
+			return opts.EnvironmentFn(eCtx)
+		}
+	}
+	preRes, err := preflightFn(ctx, cfg, preOpts)
 	if err != nil {
 		return nil, err
 	}

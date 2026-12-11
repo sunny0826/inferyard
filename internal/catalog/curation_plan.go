@@ -1,6 +1,7 @@
 package catalog
 
 import (
+	"errors"
 	"os"
 	"regexp"
 	"time"
@@ -254,10 +255,13 @@ func PlanPendingMatrixCommand(opts PlanMatrixCommandOptions) (MatrixPlanBundle, 
 		}
 		hwDoc, pErr := decodeJSONObjectUseNumber(rawHW)
 		if pErr != nil {
-			return MatrixPlanBundle{}, "", &evidence.ContractError{
-				Field:  "hardware_json",
-				Reason: "expected a JSON object",
+			if errors.Is(pErr, errNotJSONObject) {
+				return MatrixPlanBundle{}, "", &evidence.ContractError{
+					Field:  "hardware_json",
+					Reason: "expected a JSON object",
+				}
 			}
+			return MatrixPlanBundle{}, "", pErr
 		}
 		unwrapped := unwrapHardwareDoc(hwDoc)
 		rawPlat = asString(unwrapped["platform"])
