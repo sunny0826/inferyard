@@ -176,7 +176,7 @@ try {
   $StageBin = Join-Path $InstallDir ('.inferyard.tmp.' + [System.Guid]::NewGuid().ToString('N') + '.exe')
   Copy-Item -LiteralPath $TmpBin -Destination $StageBin -Force
   if (Test-Path -LiteralPath $TargetBin -PathType Leaf) {
-    [System.IO.File]::Replace($StageBin, $TargetBin, $null)
+    [System.IO.File]::Replace($StageBin, $TargetBin, [NullString]::Value)
   } else {
     [System.IO.File]::Move($StageBin, $TargetBin)
   }

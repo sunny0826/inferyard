@@ -15,16 +15,30 @@ from pathlib import Path
 from test_install import INSTALL_PS1, _FixtureServer
 
 
-def _powershell_exe() -> str:
-    for name in ("pwsh", "powershell", "powershell.exe"):
+def _available_powershells() -> list[str]:
+    shells: list[str] = []
+    seen: set[str] = set()
+    for name in ("pwsh", "powershell"):
         found = shutil.which(name)
         if found:
-            return found
-    raise unittest.SkipTest("Neither pwsh nor powershell.exe is available")
+            norm = os.path.normcase(os.path.realpath(found))
+            if norm not in seen:
+                seen.add(norm)
+                shells.append(found)
+    if not shells:
+        raise unittest.SkipTest("Neither pwsh nor powershell.exe is available")
+    return shells
+
+
+def _powershell_exe() -> str:
+    return _available_powershells()[0]
 
 
 def _run_install_ps1(
-    args: list[str], *, env_overrides: dict[str, str] | None = None
+    args: list[str],
+    *,
+    env_overrides: dict[str, str] | None = None,
+    shell_exe: str | None = None,
 ) -> subprocess.CompletedProcess[str]:
     env = dict(os.environ)
     for key in (
@@ -39,7 +53,7 @@ def _run_install_ps1(
     if env_overrides:
         env.update(env_overrides)
     return subprocess.run(
-        [_powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(INSTALL_PS1), *args],
+        [shell_exe or _powershell_exe(), "-NoProfile", "-ExecutionPolicy", "Bypass", "-File", str(INSTALL_PS1), *args],
         env=env,
         text=True,
         capture_output=True,
@@ -59,34 +73,37 @@ class TestInstallPs1WindowsExecution(unittest.TestCase):
         sums1 = f"{hashlib.sha256(payload1).hexdigest()}  {asset1}\r\n".encode()
         sums2 = f"{hashlib.sha256(payload2).hexdigest()}  {asset2}\r\n".encode()
 
-        with tempfile.TemporaryDirectory() as tmp:
-            bin_dir = Path(tmp) / "bin"
-            with _FixtureServer({f"/{asset1}": payload1, "/SHA256SUMS": sums1}) as srv1:
-                res1 = _run_install_ps1(
-                    [
-                        "-Version", v1,
-                        "-Repo", "example-org/infer-yard",
-                        "-InstallDir", str(bin_dir),
-                        "-DownloadBase", srv1.base_url,
-                    ]
-                )
-                self.assertEqual(res1.returncode, 0, msg=f"stderr={res1.stderr}\nstdout={res1.stdout}")
-                target = bin_dir / "inferyard.exe"
-                self.assertEqual(target.read_bytes(), payload1)
-                self.assertEqual([p.name for p in bin_dir.iterdir()], ["inferyard.exe"])
+        for shell_exe in _available_powershells():
+            with self.subTest(shell=Path(shell_exe).name), tempfile.TemporaryDirectory() as tmp:
+                bin_dir = Path(tmp) / "bin"
+                with _FixtureServer({f"/{asset1}": payload1, "/SHA256SUMS": sums1}) as srv1:
+                    res1 = _run_install_ps1(
+                        [
+                            "-Version", v1,
+                            "-Repo", "example-org/infer-yard",
+                            "-InstallDir", str(bin_dir),
+                            "-DownloadBase", srv1.base_url,
+                        ],
+                        shell_exe=shell_exe,
+                    )
+                    self.assertEqual(res1.returncode, 0, msg=f"stderr={res1.stderr}\nstdout={res1.stdout}")
+                    target = bin_dir / "inferyard.exe"
+                    self.assertEqual(target.read_bytes(), payload1)
+                    self.assertEqual([p.name for p in bin_dir.iterdir()], ["inferyard.exe"])
 
-            with _FixtureServer({f"/{asset2}": payload2, "/SHA256SUMS": sums2}) as srv2:
-                res2 = _run_install_ps1(
-                    [
-                        "-Version", v2,
-                        "-Repo", "example-org/infer-yard",
-                        "-InstallDir", str(bin_dir),
-                        "-DownloadBase", srv2.base_url,
-                    ]
-                )
-                self.assertEqual(res2.returncode, 0, msg=f"stderr={res2.stderr}\nstdout={res2.stdout}")
-                self.assertEqual(target.read_bytes(), payload2)
-                self.assertEqual([p.name for p in bin_dir.iterdir()], ["inferyard.exe"])
+                with _FixtureServer({f"/{asset2}": payload2, "/SHA256SUMS": sums2}) as srv2:
+                    res2 = _run_install_ps1(
+                        [
+                            "-Version", v2,
+                            "-Repo", "example-org/infer-yard",
+                            "-InstallDir", str(bin_dir),
+                            "-DownloadBase", srv2.base_url,
+                        ],
+                        shell_exe=shell_exe,
+                    )
+                    self.assertEqual(res2.returncode, 0, msg=f"stderr={res2.stderr}\nstdout={res2.stdout}")
+                    self.assertEqual(target.read_bytes(), payload2)
+                    self.assertEqual([p.name for p in bin_dir.iterdir()], ["inferyard.exe"])
 
     def test_checksum_mismatch_preserves_existing_binary(self) -> None:
         version = "0.0.49"
@@ -144,6 +161,7 @@ class TestInstallPs1WindowsExecution(unittest.TestCase):
                     ["-Version", version, "-InstallDir", str(bin_dir), "-DownloadBase", srv.base_url]
                 )
                 self.assertNotEqual(res.returncode, 0, msg="expected upgrade of locked target to fail")
+                self.assertNotIn("the path is empty", res.stderr.lower())
             finally:
                 locker.terminate()
                 try:

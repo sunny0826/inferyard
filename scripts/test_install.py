@@ -305,7 +305,7 @@ class TestInstallPs1Static(unittest.TestCase):
             "Get-FileHash -Algorithm SHA256",
             "inferyard-v$Ver-windows-amd64.exe",
             "Test-Path -LiteralPath $TargetBin -PathType Container",
-            "[System.IO.File]::Replace($StageBin, $TargetBin, $null)",
+            "[System.IO.File]::Replace($StageBin, $TargetBin, [NullString]::Value)",
             "[System.IO.File]::Move($StageBin, $TargetBin)",
             "finally {",
         ]
