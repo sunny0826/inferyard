@@ -228,7 +228,7 @@ func TestTOMLWriterWriteVerifiedAtomicityAndSafety(t *testing.T) {
 	}
 }
 
-func TestTOMLWriterPythonParity(t *testing.T) {
+func TestTOMLWriterRoundTripAllFixtures(t *testing.T) {
 	localBound := sampleLocalCandidateDoc()
 	ep := localBound["endpoint"].(map[string]any)
 	ep["server_pid"], ep["process_start_ticks"] = int64(4242), int64(987654321)
@@ -242,75 +242,40 @@ func TestTOMLWriterPythonParity(t *testing.T) {
 		{"bound_community", BoundTOMLComment, sampleBoundCommunityDoc()},
 		{"tricky_strings", DefaultTOMLComment, sampleTrickyDoc()},
 	}
-	pyScript := `import json, sys, tomllib
-from inferyard.config.toml_writer import render
-out = {it["name"]: {"py": render(it["doc"], comment=it["comment"]), "eq": tomllib.loads(it["go"]) == it["doc"]} for it in json.loads(sys.stdin.read())}
-sys.stdout.write(json.dumps(out, ensure_ascii=False, sort_keys=True, separators=(",", ":")))`
-
-	var payload []map[string]any
-	goOut := map[string]string{}
 	for _, tc := range cases {
-		rendered, err := RenderTOMLWithComment(tc.doc, tc.comment)
-		if err != nil {
-			t.Fatalf("%s: %v", tc.name, err)
-		}
-		goOut[tc.name] = rendered
-		payload = append(payload, map[string]any{"name": tc.name, "comment": tc.comment, "doc": tc.doc, "go": rendered})
-	}
-	stdinBytes, err := canonicaljson.MarshalCompact(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	var resp map[string]struct {
-		Py string `json:"py"`
-		Eq bool   `json:"eq"`
-	}
-	if err := json.Unmarshal(runPython(t, pyScript, stdinBytes), &resp); err != nil {
-		t.Fatal(err)
-	}
-	for _, tc := range cases {
-		if !resp[tc.name].Eq || goOut[tc.name] != resp[tc.name].Py {
-			t.Fatalf("%s: parity mismatch (eq=%v)\n--- GO ---\n%s\n--- PY ---\n%s", tc.name, resp[tc.name].Eq, goOut[tc.name], resp[tc.name].Py)
-		}
-	}
-
-	recipeScript := `import json, sys
-from pathlib import Path
-from inferyard.config.community_recipes import PlatformCandidateInputs as Inp, build_macos_config, build_windows_config
-from inferyard.config.toml_writer import render
-from inferyard.platforms.identity import FileIdentity as FI
-h = "c" * 64
-fi = lambda p, n: FI(p, n, h, 0, 0, 0)
-mac = build_macos_config(Inp({"mode": "metal", "threads": 8, "context_size": 8192, "min_available_memory_bytes": 1<<30, "min_disk_bytes": 5<<30}, fi("/tmp/m.gguf", 1024), {"general.name": "Qwen3", "general.architecture": "qwen3"}, "{{ m }}", Path("/tmp/c.jinja"), fi("/tmp/llama", 2048), Path("/tmp/b.json"), "2026.04", Path("/tmp/r")), manifest_path="/tmp/sha.json", release="b5000", environment={"profile": "balanced"})
-win = build_windows_config(Inp({"mode": "cuda", "gpu_index": 0, "threads": 12, "context_size": 4096, "min_available_memory_bytes": 2<<30, "min_disk_bytes": 5<<30}, fi(r"C:\m\q.gguf", 1024), {"general.name": "Qwen3", "general.file_type": 15}, "{{ m }}", Path(r"C:\c.jinja"), fi(r"C:\llama.exe", 2048), Path(r"C:\b.json"), "2026.04", Path(r"C:\r")), receipt={"release": "b5000", "runtime_library_manifest": r"C:\m.json"})
-res = {k: {"py_native": render(c), "py_sorted": render(json.loads(cj)), "canonical": cj + "\n"} for k, c in (("macos", mac), ("windows", win)) for cj in (json.dumps(c, ensure_ascii=False, sort_keys=True, separators=(",", ":")),)}
-sys.stdout.write(json.dumps(res, ensure_ascii=False))`
-
-	var recipes map[string]struct {
-		PyNative  string `json:"py_native"`
-		PySorted  string `json:"py_sorted"`
-		Canonical string `json:"canonical"`
-	}
-	if err := json.Unmarshal(runPython(t, recipeScript, nil), &recipes); err != nil {
-		t.Fatal(err)
-	}
-	for _, name := range []string{"macos", "windows"} {
-		rec := recipes[name]
-		parsed, err := ParseTOML([]byte(rec.PyNative), "config", "invalid")
-		if err != nil {
-			t.Fatalf("%s: ParseTOML: %v", name, err)
-		}
-		rendered, err := RenderTOML(parsed)
-		if err != nil {
-			t.Fatalf("%s: RenderTOML: %v", name, err)
-		}
-		if rendered != rec.PySorted {
-			t.Fatalf("%s: byte mismatch vs Python sorted render", name)
-		}
-		reparsed, err := ParseTOML([]byte(rendered), "config", "invalid")
-		if err != nil {
-			t.Fatalf("%s: reparsed: %v", name, err)
-		}
-		assertJSONParity(t, "recipe_"+name, reparsed, []byte(rec.Canonical))
+		t.Run(tc.name, func(t *testing.T) {
+			rendered, err := RenderTOMLWithComment(tc.doc, tc.comment)
+			if err != nil {
+				t.Fatalf("%s: RenderTOMLWithComment: %v", tc.name, err)
+			}
+			if !strings.HasPrefix(rendered, "# "+tc.comment+"\n") {
+				t.Fatalf("%s: missing comment header", tc.name)
+			}
+			if err := VerifyTOMLRoundTrip(rendered, tc.doc); err != nil {
+				t.Fatalf("%s: VerifyTOMLRoundTrip: %v", tc.name, err)
+			}
+			parsed, err := ParseTOML([]byte(rendered), "config", "invalid")
+			if err != nil {
+				t.Fatalf("%s: ParseTOML: %v", tc.name, err)
+			}
+			rerendered, err := RenderTOMLWithComment(parsed, tc.comment)
+			if err != nil {
+				t.Fatalf("%s: re-render: %v", tc.name, err)
+			}
+			if rerendered != rendered {
+				t.Fatalf("%s: render not idempotent", tc.name)
+			}
+			b1, err := canonicaljson.MarshalCompact(tc.doc)
+			if err != nil {
+				t.Fatal(err)
+			}
+			b2, err := canonicaljson.MarshalCompact(parsed)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(b1) != string(b2) {
+				t.Fatalf("%s: canonical JSON mismatch after TOML roundtrip", tc.name)
+			}
+		})
 	}
 }

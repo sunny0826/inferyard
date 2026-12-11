@@ -1,9 +1,10 @@
 # Contributing
 
-Follow the guide for the subproject you are changing:
+Follow the guide for the area you are changing:
 
-- CLI: [Contributing](cli/CONTRIBUTING.md).
-- Studio: [README and checks](studio/README.md), [UI design guidelines](DESIGN.md).
+- Go core & CLI (`cmd/`, `internal/`): pure Go (`CGO_ENABLED=0`, root module `inferyard`); see [AGENTS.md](AGENTS.md) and [tools/README.md](tools/README.md).
+- Studio (`studio/`): [README and checks](studio/README.md), [UI design guidelines](DESIGN.md).
+- Task sets (`benchmarks/`): [Task sets guide](benchmarks/README.md).
 
 Shared repository rules are in [AGENTS.md](AGENTS.md).
 
@@ -31,13 +32,13 @@ Check and update the corresponding docs whenever a PR changes user-visible behav
 | New/changed headline features, supported platforms, or user quick-start flow | `README.md` and `README.zh-CN.md` (keep EN & ZH-CN in sync) |
 | Studio pages, UI/navigation conventions, settings, i18n, themes, tray, updates, downloads, or `mise` Studio tasks | `studio/README.md`, `DESIGN.md` (when UI/navigation conventions change), and `README.md` / `README.zh-CN.md` if user-facing |
 | Studio native macOS UI E2E workflows or launch flags | `studio/tests/ui/README.md` |
-| CLI commands, flags, PyPI install/upgrade, `installation.json`, or bundle presets | `cli/README.md` and `cli/README.zh-CN.md` |
-| Exported schemas (`bundle`, `config_input`, `context_speed_result`, `engine_check`, `manifest`, `matrix_plan`, `matrix_summary`, `serve_plan`, `studio_report`) | Run `mise run schemas` (`export_schemas.py`) and check affected docs |
-| Tooling, `mise.toml` tasks, or release process | `tools/README.md`, `cli/CONTRIBUTING.md`, `AGENTS.md` |
+| CLI commands, flags, install scripts, or task set presets | `README.md`, `README.zh-CN.md`, `scripts/install.sh`, `scripts/install.ps1`, and `benchmarks/README.md` |
+| Exported schemas (`bundle`, `config_input`, `context_speed_result`, `engine_check`, `manifest`, `matrix_plan`, `matrix_summary`, `model_catalog`, `serve_plan`, `studio_report`) | Run `mise exec -- go run ./cmd/export-schemas` (verify with `--check`) and check affected docs |
+| Tooling, `mise.toml` tasks, or release process | `tools/README.md`, `CONTRIBUTING.md`, `AGENTS.md` |
 
 ### 3. Pre-PR Verification Steps
 
-1. Run the fast L0 regression gate (`mise run regress:fast`, covering `check:fast` plus `test:tools` and `tools/regression_manifest.json` `INV-*` symbol validation). For cross-stack local verification, run `mise run regress:local` (L0 gate + full CLI `pytest` + single-pass Studio Go unit/preview + Studio real-CLI E2E), or targeted suites (`mise run test:unit`, `mise run test:studio:all`, `mise run test:studio:race`). Heavy real-hardware suites live under `mise run regress:hardware -- --list`, and full cross-platform matrices run on a daily schedule in [nightly.yml](.github/workflows/nightly.yml) and on releases in [release.yml](.github/workflows/release.yml).
+1. Run the fast L0 regression gate (`mise run regress:fast`, covering `check:fast` plus `test:tools` and `tools/regression_manifest.json` `INV-*` symbol validation). For cross-stack local verification, run `mise run regress:local` (L0 gate + Go core tests + single-pass Studio Go unit/preview + Studio real-CLI E2E), or targeted suites (`mise run test:go-core`, `mise run test:studio:all`, `mise run test:studio:e2e`, `mise run test:studio:race`). Heavy real-hardware suites live under `mise run regress:hardware -- --list`, and full cross-platform matrices run on a daily schedule in [nightly.yml](.github/workflows/nightly.yml) and on releases in [release.yml](.github/workflows/release.yml).
 2. Verify that any updated Studio UI labels match the exact text in `en.json` (for English docs) and `zh-Hans.json` (for Chinese docs).
 3. Verify that all relative links and anchors in edited Markdown files resolve to existing files.
 4. Complete the **Copy (i18n) & Documentation Checklist** in the PR description before requesting review or merging.

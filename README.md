@@ -19,12 +19,15 @@ resource curves, and every piece of raw evidence preserved.**
 > This project is currently under rapid iteration, and every release may introduce breaking changes.
 
 Public leaderboards tell you how a model scored on someone else's cluster, not
-how it runs on your desk. InferYard brings deterministic evaluation into a
-native desktop app (**InferYard Studio**) powered by its **CLI** execution
-subproject: test locally served models against frozen Chinese task sets and
-long-context speed workloads, watch CPU, memory, and temperature telemetry in
-real time, and inspect recorded answers in the raw runs and timing summaries in Studio.
-Results stay on your machine. Frozen rules score the quality tasks.
+how it runs on your desk. InferYard ships **100% pure-Go (`CGO_ENABLED=0`)**
+native binaries across **InferYard Studio** (desktop workbench), the standalone
+**`inferyard` CLI**, and the **`inferyardd` remote agent**—requiring zero Python
+or `uv` for the control plane (optional managed Python inference engines such as
+`mlx-lm`, `oMLX`, and `vLLM` still use `uv` on demand). Test locally served
+models against frozen Chinese task sets and long-context speed workloads, watch
+CPU, memory, and temperature telemetry in real time, and inspect recorded
+answers in the raw runs and timing summaries in Studio. Results stay on your
+machine. Frozen rules score the quality tasks.
 
 ## What InferYard does
 
@@ -37,29 +40,62 @@ Results stay on your machine. Frozen rules score the quality tasks.
 - **Evidence you can verify later.** Every answer, timing sample, and system
   reading is saved and sealed on disk for offline verification, then projected
   into clean `studio.json` reports.
-- **Native desktop workbench.** [InferYard Studio](studio/README.md) is a
-  Go/MyGo native desktop app featuring:
-  - **Multi-language UI (i18n):** English and Simplified Chinese (`Follow System` / `English` / `简体中文` in **Settings → Language**, switching live without restart; supports `MYGO_LOCALE` override and macOS bundle localizations).
-  - **Desktop UX & self-update:** Light / Dark / Follow System themes with live visual previews, 5 selectable accent color themes (`Slate Cobalt` default), and 5 UI font size presets (`Smaller` / `Small` / `Default` / `Large` / `Larger`), compact icon-driven action buttons with tooltips and preserved accessibility labels, system tray integration with live background status (adaptive monochrome `IY` icon with transparent knockout status dot, hover tooltip, quick-control menu for services, benchmark queue, downloads, and local port mappings, and close-to-tray when enabled in Settings), configurable default model download source (`ModelScope` default / `Hugging Face`), scoped HTTP(S) download proxy, and automatic GitHub Releases update checks with one-click SHA-256 verified self-update.
-  - **Hardware-aware downloads & assets:** Benchmark-backed starter recommendations tailored to Apple Silicon, NVIDIA CUDA, AMD ROCm, and CPU / CPU+GPU hybrid machines (surfacing measured `zh-core` scores, decode speed / output throughput, and recommended launch flags across `mlx-lm`, `oMLX`, `vllm-metal`, `llama.cpp`, `NInfer`, and `PolyStrata`), extensible multi-engine catalog with concise engine descriptions and one-click installs (`PolyStrata` prebuilt engine without bundled models, official `Strata` Terminal with signed-feed verification and managed upgrades, `llama.cpp`, `mlx-lm` / `oMLX` / `vLLM` managed Python venvs, `NInfer` CUDA builds), unified **Managed** vs. **Linked** lifecycle tracking with safe inspected uninstall for all Studio-installed engines and downloaded models, Hugging Face & ModelScope mirrors, custom URL resolution (`model resolve`), multi-shard GGUF, `.ninfer` containers, `PolyStrata Pack` models, and directory models with streaming progress and resume, plus multi-root model directories.
-  - **Benchmarks & live monitoring:** Automatic CLI version check and automatic CLI upgrade alongside Studio updates (`uv >= 0.13.6`, surfacing an error banner only if the upgrade fails), standard task sets, **Long-Context Speed** testing (`zh-context-speed`: 64K / 128K / 256K), and **Best Config** benchmarking on this machine or a paired remote machine: **Pick Combo** runs candidate engines × models at default settings, promotes the top K into a parameter round, and recommends one engine + model + parameter set (quality first above a speed floor: decode speed when every run reports it, otherwise output throughput), while **Tune Parameters** runs a single `llama.cpp` / `vLLM` / `oMLX` parameter grid (pre-run incompatible/invalid/memory exclusion against the target machine, serial execution with interrupt recovery, pause-and-continue when a remote machine drops, a **Hardware Changed · May Be Stale** badge when the machine's GPU, memory or engine version changes, clickable Run History & Report **Config Batch** badges with direct **View Best Config Batch** actions, and one-click preset saving), an engine status card with direct Web UI link, live **Resource Curves**, in-app notification inbox, OS notifications, and searchable/filterable reports with **Best Config** batch summaries.
-  - **Multi-machine remote management, dual-workspace navigation & port mapping:** Connect additional Windows, Linux, or macOS machines to Studio's embedded Ed25519 mTLS 1.3 Hub via zero-IP LAN discovery (`inferyardd node join <code>`) or a single-line first-time setup command (with explicit pairing confirmation, unified local/remote custom machine naming, active online/latency probing, cached offline hardware snapshots, safe removal with optional cached-report cleanup, user-level autostart, and a one-click **Upgrade** for machines whose CLI is older than Studio). Operate paired remote machines with the same **Inference** ⇄ **Benchmark** dual-workspace workflows as **This Machine**: in **Inference**, switch across **Overview** (hardware-aware recommendations), **Models** (direct on-machine Hugging Face/ModelScope downloads, remote model directory management, and a per-machine download directory so Windows machines can keep engines and models off `C:`), **Engines** (platform-filtered engine installs, remote engine update checks, and one-click upgrades), and **Services** (unified engine-first **Start Model Service** parameter drawer, machine-scoped named presets, HTTP readiness & live service process memory + VRAM telemetry, and on-demand `127.0.0.1:1800x/v1` mTLS local port mappings); in **Benchmark**, run **Benchmarks** (unified **New Benchmark** wizard for standard task sets & **Long-Context Speed** executed directly on each machine's loopback `127.0.0.1`, live progress & **Resource Curves**, cooperative cancellation, and offline speed result caching) and inspect **Reports** (automatic v3 `studio.json` export & sync upon remote benchmark completion with side-by-side cross-machine comparison and one-click 2× Retina PNG benchmark image export across four chart styles following the active Studio theme).
-  - **Embedded local MCP server & stdio bridge:** Normal Studio runs host a loopback-only (`127.0.0.1`) Streamable HTTP MCP server authenticated with a per-launch Bearer token written to `0600` `mcp-endpoint.json`, plus an `inferyard-studio mcp` stdio bridge for desktop agents. MCP tool calls share the live `core.Service` instance (keeping UI state in sync and allowing long-running jobs to outlive client sessions) with explicit `confirm: true` guards on destructive operations; see [Studio local MCP server](studio/README.md#local-mcp-server).
-- **Scriptable CLI subproject.** The [CLI](cli/README.md) subproject
-  (`inferyard`) handles preflight checks, host locking, frozen execution,
-  evidence sealing, and report projection—invoked automatically by Studio or
-  directly from your terminal.
+- **Native desktop workbench.** [InferYard Studio](studio/README.md) is a pure-Go / MyGo native desktop app featuring:
+  - **Multi-language UI & desktop UX:** English and Simplified Chinese (`Follow System` / `English` / `简体中文`, live switching without restart), Light / Dark / Follow System themes with 5 accent colors and 5 font size presets, system tray quick controls (with optional close-to-tray), configurable default download source (`ModelScope` / `Hugging Face`), scoped HTTP(S) proxy, and automatic GitHub Releases update checks with SHA-256 verified self-update.
+  - **Hardware-aware downloads & assets:** Benchmark-backed starter recommendations for Apple Silicon, NVIDIA CUDA, AMD ROCm, and CPU / CPU+GPU hybrid machines (surfacing measured `zh-core` scores, decode speed / output throughput, and launch flags across `mlx-lm`, `oMLX`, `vllm-metal`, `llama.cpp`, `NInfer`, and `PolyStrata`), one-click engine installs and upgrades, unified **Managed** vs. **Linked** lifecycle tracking with safe uninstall, Hugging Face & ModelScope mirrors, custom URL resolution (`model resolve`), multi-shard GGUF, `.ninfer` containers, `PolyStrata Pack` models, directory models, and multi-root model directories.
+  - **Benchmarks & live monitoring:** In-process pure-Go benchmark core (zero Python or `uv` needed to launch Studio or run benchmarks), standard task sets, **Long-Context Speed** (`zh-context-speed`: 64K / 128K / 256K), and **Best Config** (**Pick Combo** & **Tune Parameters** with quality-first speed-floor ranking, pre-run compatibility/memory pruning, interrupt recovery, **Hardware Changed** staleness badges, **Config Batch** history links, and one-click preset saving), live **Resource Curves**, in-app & OS notifications, and searchable reports.
+  - **Multi-machine remote management, dual workspaces & port mapping:** Pair additional Windows, Linux, or macOS machines to Studio's embedded Ed25519 mTLS 1.3 Hub via zero-IP LAN discovery (`inferyardd node join <code>`) or single-line setup commands (with online/latency probing, offline hardware snapshots, autostart, and one-click `inferyardd` upgrades). Operate local and remote machines with unified **Inference** (**Overview / Chat / Services / Models / Engines**, including per-machine download dirs and `127.0.0.1:1800x/v1` mTLS local port mappings) ⇄ **Benchmark** (**Benchmarks / Reports**, including automatic v3 `studio.json` sync, cross-machine comparison, and 2× Retina PNG benchmark image export) workspaces.
+  - **Embedded local MCP server & stdio bridge:** Loopback-only (`127.0.0.1`) Streamable HTTP MCP server with per-launch Bearer token (`0600` `mcp-endpoint.json`) plus `inferyard-studio mcp` stdio bridge sharing the live `core.Service` instance with explicit `confirm: true` guards on destructive operations; see [Studio local MCP server](studio/README.md#local-mcp-server).
+- **Standalone pure-Go CLI (`inferyard`) & remote agent (`inferyardd`).** Single static `CGO_ENABLED=0` binaries across 5 targets (`darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`, `windows-amd64.exe`) with `SHA256SUMS` verification—handling device checks, host locking, frozen execution, evidence sealing, offline verification, matrix runs, and `studio.json` report projection straight from your terminal.
 
 ## Getting started
 
-- **Desktop** — Download Studio for your platform from [Releases](https://github.com/sunny0826/inferyard/releases/latest). On macOS, open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and clear the quarantine attribute before first launch (the release build is unsigned):
+### Desktop (InferYard Studio)
+
+Download Studio for your platform (macOS `.dmg`, Windows `.exe` installer, or Linux `.tar.gz`) from [Releases](https://github.com/sunny0826/inferyard/releases/latest). On macOS, open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and clear the quarantine attribute before first launch (the release build is unsigned):
+
+```sh
+xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
+```
+
+Open Studio (**Overview**): the local workspace directories and hardware check prepare automatically in a non-blocking strip at the top (with inline workspace/source/proxy controls and cancel/retry)—no Python or `uv` is required on launch (only optional managed Python inference engines like `mlx-lm`, `oMLX`, and `vLLM` use `uv` on demand). Browse recommendations, switch to paired remote machines, or jump straight to the **Benchmark** workspace once ready. See the [first-launch guide](studio/README.md#pages-and-first-launch).
+
+### Terminal (`inferyard` CLI)
+
+Install the standalone pure-Go `inferyard` binary (zero Python or `uv` required):
+
+- **One-line install script** (downloads the matching release binary and verifies `SHA256SUMS` automatically):
 
   ```sh
-  xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
+  # macOS (arm64 / amd64) & Linux (amd64 / arm64)
+  curl -fsSL https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.sh | sh
+
+  # Pin a specific version or custom directory:
+  curl -fsSL https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.sh | sh -s -- --version 0.0.49 --dir "$HOME/.local/bin"
   ```
 
-  Open Studio (**Overview**): the local runtime environment (`uv >= 0.13.6`, `inferyard`, workspace directories, and hardware check) prepares automatically in a non-blocking strip at the top (with inline workspace/source/proxy controls and cancel/retry), while you can browse recommendations, switch to paired remote machines, or jump straight to the **Benchmark** workspace once ready. See the [first-launch guide](studio/README.md#pages-and-first-launch).
-- **Terminal** — Follow the [CLI guide](cli/README.md) to install `inferyard`, start a service with the declared arguments, bind its PID and endpoint, run each task set, and generate a combined report.
+  ```powershell
+  # Windows x64 (PowerShell 5.1+ / pwsh)
+  irm https://raw.githubusercontent.com/sunny0826/inferyard/main/scripts/install.ps1 | iex
+  ```
+
+- **Direct GitHub Releases download + checksum verification:** Download `inferyard-v<ver>-<os>-<arch>` (or `.exe` on Windows) and `SHA256SUMS` from [GitHub Releases](https://github.com/sunny0826/inferyard/releases/latest) across all 5 targets (`darwin-arm64`, `darwin-amd64`, `linux-amd64`, `linux-arm64`, `windows-amd64.exe`), verify with `sha256sum -c` / `shasum -a 256 -c` (or `Get-FileHash -Algorithm SHA256`), `chmod +x`, and place on your `PATH`.
+- **Build from source** (requires Go `1.27+`):
+
+  ```sh
+  git clone https://github.com/sunny0826/inferyard.git && cd inferyard
+  CGO_ENABLED=0 go build -o inferyard ./cmd/inferyard   # or: CGO_ENABLED=0 go install ./cmd/inferyard
+  ```
+
+- **Package managers:** Homebrew, Scoop, and WinGet distribution channels consume the same checksum-verified GitHub Release binaries (use the install scripts or direct Release downloads above in the meantime).
+
+Quick check once installed:
+
+```sh
+inferyard --version
+inferyard init --out ./ws
+inferyard --help
+```
 
 ## Available task sets
 
@@ -100,14 +136,14 @@ The table describes implementation scope. Automated native desktop UI verificati
 
 | Topic | Link |
 | --- | --- |
-| Download Studio builds | [GitHub Releases](https://github.com/sunny0826/inferyard/releases/latest) |
+| Download Studio & CLI binaries | [GitHub Releases](https://github.com/sunny0826/inferyard/releases/latest) |
 | Studio pages, i18n, and builds | [Studio guide](studio/README.md) |
-| CLI subproject and terminal workflow | [CLI guide](cli/README.md) |
+| CLI install scripts (macOS/Linux & Windows) | [install.sh](scripts/install.sh) / [install.ps1](scripts/install.ps1) |
 | Frozen task sets | [Task sets](benchmarks/README.md) |
 | Bilingual terminology glossary | [Glossary](report/glossary.md) |
-| Local monorepo development | [Development commands](tools/README.md) |
+| Local development commands | [Development commands](tools/README.md) |
 | Contributing | [CONTRIBUTING.md](CONTRIBUTING.md) |
-| Release history | [Changelog](cli/CHANGELOG.md) |
+| Release history | [Changelog](CHANGELOG.md) |
 
 ## Acknowledgments
 

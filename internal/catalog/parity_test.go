@@ -4,86 +4,19 @@ import (
 	"bytes"
 	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"reflect"
 	"strings"
 	"testing"
 )
 
-type catalogParityCase struct {
-	Name         string                   `json:"name"`
-	HardwareJSON json.RawMessage          `json:"hardware"`
-	Options      catalogParityCaseOptions `json:"options"`
+type catalogCase struct {
+	Name         string
+	HardwareJSON json.RawMessage
+	Options      RecommendOptions
 }
 
-type catalogParityCaseOptions struct {
-	Intent         string `json:"intent"`
-	Curation       string `json:"curation"`
-	Engine         string `json:"engine"`
-	OnlyCompatible bool   `json:"only_compatible"`
-}
-
-const pythonRecommendParityDriver = `
-import json, sys
-from pathlib import Path
-from inferyard.catalog.fit import recommend_catalog
-from inferyard.catalog.loader import load_catalog
-
-payload = json.loads(sys.stdin.read())
-cat = load_catalog(models_dir=Path(payload["models_dir"]), use_cache=False)
-out = {}
-for case in payload["cases"]:
-    hw = case["hardware"]
-    if isinstance(hw, dict) and isinstance(hw.get("hardware"), dict):
-        hw = hw["hardware"]
-    opts = case["options"]
-    out[case["name"]] = recommend_catalog(
-        cat, hw,
-        intent=opts.get("intent") or "all",
-        curation=opts.get("curation") or "all",
-        engine=opts.get("engine") or "all",
-        only_compatible=bool(opts.get("only_compatible", False)),
-    )
-sys.stdout.write(json.dumps(out))
-`
-
-func runPythonCLI(t *testing.T, repoRoot string, stdin []byte, args ...string) []byte {
-	t.Helper()
-	project := filepath.Join(repoRoot, "cli")
-	var cmd *exec.Cmd
-	for _, rel := range []string{filepath.Join(".venv", "bin", "python"), filepath.Join(".venv", "Scripts", "python.exe")} {
-		cand := filepath.Join(project, rel)
-		if _, statErr := os.Stat(cand); statErr == nil {
-			cmd = exec.CommandContext(t.Context(), cand, args...)
-			break
-		}
-	}
-	if cmd == nil {
-		uv, err := exec.LookPath("uv")
-		if err != nil {
-			t.Skip("python venv or uv required for cross-language parity test")
-		}
-		uvArgs := append([]string{"run", "--project", project, "--frozen", "python"}, args...)
-		cmd = exec.CommandContext(t.Context(), uv, uvArgs...)
-	}
-	cmd.Dir = repoRoot
-	cmd.Env = append(os.Environ(), "PYTHONDONTWRITEBYTECODE=1")
-	if stdin != nil {
-		cmd.Stdin = bytes.NewReader(stdin)
-	}
-	stdout, err := cmd.Output()
-	if err != nil {
-		if exitErr, ok := err.(*exec.ExitError); ok {
-			t.Fatalf("python parity runner failed: %v\nstderr: %s", err, exitErr.Stderr)
-		}
-		t.Fatalf("python parity runner failed: %v", err)
-	}
-	return stdout
-}
-
-func parityCases() []catalogParityCase {
-	return []catalogParityCase{
+func hardwareTestCases() []catalogCase {
+	return []catalogCase{
 		{
 			Name: "apple_m3_max_64gb",
 			HardwareJSON: json.RawMessage(`{
@@ -147,7 +80,7 @@ func parityCases() []catalogParityCase {
 					"gpu":{"devices":[{"vendor":"NVIDIA","name":"NVIDIA GeForce RTX 4090","memory_total_bytes":25769803776,"compute_capability":"8.9"}]}
 				}
 			}`),
-			Options: catalogParityCaseOptions{Intent: "fast", Curation: "verified", OnlyCompatible: true},
+			Options: RecommendOptions{Intent: "fast", Curation: "verified", OnlyCompatible: true},
 		},
 		{
 			Name: "windows_low_disk_and_old_nvidia_fallback",
@@ -165,72 +98,67 @@ func parityCases() []catalogParityCase {
 				"models_disk_free_bytes":549755813888,
 				"gpu":{"devices":[{"vendor":"Apple","name":"Apple M3 Max","metal_supported":true}]}
 			}`),
-			Options: catalogParityCaseOptions{Engine: "mlx-lm", OnlyCompatible: true},
+			Options: RecommendOptions{Engine: "mlx-lm", OnlyCompatible: true},
 		},
 	}
 }
 
-func TestRecommendationCrossLanguageParity(t *testing.T) {
+func TestRecommendationHardwareMatrix(t *testing.T) {
 	modelsDir := FindRepoModelsDir()
 	if modelsDir == "" {
 		t.Skip("repo models/ directory not found")
 	}
-	repoRoot := filepath.Dir(modelsDir)
-	cases := parityCases()
-	inputBytes := mustMarshal(t, map[string]any{"models_dir": modelsDir, "cases": cases})
-	stdout := runPythonCLI(t, repoRoot, inputBytes, "-c", pythonRecommendParityDriver)
-	var pyResults map[string]RecommendationSnapshot
-	if err := json.Unmarshal(stdout, &pyResults); err != nil {
-		t.Fatalf("decode python parity output: %v", err)
-	}
-	for _, tc := range cases {
+	for _, tc := range hardwareTestCases() {
 		t.Run(tc.Name, func(t *testing.T) {
-			want, ok := pyResults[tc.Name]
-			if !ok {
-				t.Fatalf("missing python parity result for %s", tc.Name)
-			}
-			got, err := BuildRecommendationSnapshot(modelsDir, tc.HardwareJSON, RecommendOptions{
-				Intent:         tc.Options.Intent,
-				Curation:       tc.Options.Curation,
-				Engine:         tc.Options.Engine,
-				OnlyCompatible: tc.Options.OnlyCompatible,
-			})
+			got, err := BuildRecommendationSnapshot(modelsDir, tc.HardwareJSON, tc.Options)
 			if err != nil {
 				t.Fatalf("BuildRecommendationSnapshot(%s): %v", tc.Name, err)
 			}
-			if !reflect.DeepEqual(got, want) {
-				t.Fatalf("[%s] snapshot mismatch:\n got=%+v\nwant=%+v", tc.Name, got, want)
+			if got.Stats.FamilyCount == 0 || got.Stats.ArtifactCount == 0 {
+				t.Fatalf("[%s] expected non-zero catalog stats: %+v", tc.Name, got.Stats)
+			}
+			for _, fam := range got.Families {
+				if tc.Options.OnlyCompatible && fam.BestVariant.Fit.Level == FitIncompatible {
+					t.Errorf("[%s] incompatible family %s returned with OnlyCompatible=true", tc.Name, fam.ID)
+				}
+				if tc.Options.Curation == "verified" && fam.CurationTier != "verified" {
+					t.Errorf("[%s] family %s has curation_tier=%q, want verified", tc.Name, fam.ID, fam.CurationTier)
+				}
+				if tc.Options.Engine != "" && fam.BestVariant.Engine != tc.Options.Engine {
+					t.Errorf("[%s] family %s engine=%q, want %q", tc.Name, fam.ID, fam.BestVariant.Engine, tc.Options.Engine)
+				}
+			}
+			if tc.Name == "apple_m3_max_64gb_mlx_filter" && len(got.Families) == 0 {
+				t.Errorf("[%s] expected at least one compatible mlx-lm recommendation on 64GB M3 Max", tc.Name)
 			}
 		})
 	}
 }
 
-func TestVerifyPendingAndBuildBundleCrossLanguageParity(t *testing.T) {
+func TestVerifyPendingAndBuildBundle(t *testing.T) {
 	modelsDir := FindRepoModelsDir()
 	if modelsDir == "" {
 		t.Skip("repo models/ directory not found")
 	}
-	repoRoot := filepath.Dir(modelsDir)
 
-	t.Run("verify parity with inferyard catalog verify", func(t *testing.T) {
+	t.Run("verify repo models dir cleanly", func(t *testing.T) {
 		got, err := VerifyModelsDir(modelsDir)
 		if err != nil {
 			t.Fatalf("VerifyModelsDir: %v", err)
 		}
-		stdout := runPythonCLI(t, repoRoot, nil, "-m", "inferyard", "catalog", "verify", "--models-dir", modelsDir)
-		var env struct {
-			Status  string       `json:"status"`
-			Details VerifyReport `json:"details"`
-		}
-		if err := json.Unmarshal(stdout, &env); err != nil {
-			t.Fatalf("decode python verify: %v", err)
-		}
-		if env.Status != "verified" || len(got.Errors) != 0 || !reflect.DeepEqual(got, env.Details) {
-			t.Fatalf("verify mismatch:\n got=%+v\nwant=%+v (status=%s)", got, env.Details, env.Status)
+		if len(got.Errors) != 0 || got.FamilyCount == 0 {
+			t.Fatalf("unexpected verify report: %+v", got)
 		}
 	})
 
-	t.Run("pending parity across platforms and suites", func(t *testing.T) {
+	t.Run("pending across platforms and suites", func(t *testing.T) {
+		allCore, err := ListPending(modelsDir, "", "zh-core")
+		if err != nil {
+			t.Fatalf("ListPending(all, zh-core): %v", err)
+		}
+		if allCore.Count != len(allCore.Pending) || allCore.Suite != "zh-core" {
+			t.Fatalf("inconsistent pending report: %+v", allCore)
+		}
 		for _, tc := range []struct {
 			platform string
 			suite    string
@@ -238,70 +166,55 @@ func TestVerifyPendingAndBuildBundleCrossLanguageParity(t *testing.T) {
 			{"Darwin", "zh-core"},
 			{"Windows", "zh-core"},
 			{"Linux", "zh-core"},
-			{"", "zh-core"},
 			{"Windows", "zh-smoke"},
 		} {
 			got, err := ListPending(modelsDir, tc.platform, tc.suite)
 			if err != nil {
 				t.Fatalf("ListPending(%q, %q): %v", tc.platform, tc.suite, err)
 			}
-			args := []string{"-m", "inferyard", "catalog", "pending", "--models-dir", modelsDir, "--suite", tc.suite}
-			if tc.platform != "" {
-				args = append(args, "--platform", tc.platform)
-			}
-			stdout := runPythonCLI(t, repoRoot, nil, args...)
-			var env struct {
-				Details PendingReport `json:"details"`
-			}
-			if err := json.Unmarshal(stdout, &env); err != nil {
-				t.Fatalf("decode python pending: %v", err)
-			}
-			if !reflect.DeepEqual(got, env.Details) {
-				t.Fatalf("pending(%q,%q) mismatch:\n got count=%d first=%+v\nwant count=%d first=%+v",
-					tc.platform, tc.suite, got.Count, got.Pending[:min(1, len(got.Pending))],
-					env.Details.Count, env.Details.Pending[:min(1, len(env.Details.Pending))])
+			if got.Count != len(got.Pending) || got.Suite != tc.suite {
+				t.Fatalf("pending(%q,%q) mismatch: %+v", tc.platform, tc.suite, got)
 			}
 		}
 	})
 
-	t.Run("build_catalog_bundle exact JSON and SHA-256 parity", func(t *testing.T) {
+	t.Run("build_catalog_bundle deterministic JSON and SHA-256", func(t *testing.T) {
 		tmp := t.TempDir()
-		pyOut := filepath.Join(tmp, "py", "catalog.bundle.json")
-		pySHA := filepath.Join(tmp, "py", "catalog.bundle.json.sha256")
-		pyMeta := filepath.Join(tmp, "py", "catalog-meta.json")
-		_ = runPythonCLI(t, repoRoot, nil, filepath.Join(repoRoot, "tools", "build_catalog_bundle.py"),
-			"--models-dir", modelsDir, "--out", pyOut, "--sha256-out", pySHA, "--meta-out", pyMeta, "--source-commit", "abc1234")
-
-		goOut := filepath.Join(tmp, "go", "catalog.bundle.json")
-		goSHA := filepath.Join(tmp, "go", "catalog.bundle.json.sha256")
-		goMeta := filepath.Join(tmp, "go", "catalog-meta.json")
+		goOut := filepath.Join(tmp, "catalog.bundle.json")
+		goSHA := filepath.Join(tmp, "catalog.bundle.json.sha256")
+		goMeta := filepath.Join(tmp, "catalog-meta.json")
 		res, err := BuildCatalogBundle(modelsDir, BuildBundleOptions{
 			OutPath: goOut, SHA256Out: goSHA, MetaOut: goMeta, SourceCommit: "abc1234",
 		})
 		if err != nil {
 			t.Fatalf("BuildCatalogBundle: %v", err)
 		}
-		pyRaw, _ := os.ReadFile(pyOut)
-		goRaw, _ := os.ReadFile(goOut)
-		if !bytes.Equal(goRaw, pyRaw) {
-			t.Fatalf("bundle bytes differ: go=%d bytes (sha=%s), py=%d bytes (sha=%s)",
-				len(goRaw), sha256Hex(goRaw), len(pyRaw), sha256Hex(pyRaw))
-		}
-		pySHABytes, _ := os.ReadFile(pySHA)
-		goSHABytes, _ := os.ReadFile(goSHA)
-		if string(goSHABytes) != string(pySHABytes) {
-			t.Fatalf(".sha256 mismatch:\n got=%q\nwant=%q", string(goSHABytes), string(pySHABytes))
-		}
-		var pyMetaDoc, goMetaDoc BuildBundleMeta
-		if err := json.Unmarshal(mustReadFile(t, pyMeta), &pyMetaDoc); err != nil {
+		raw, err := os.ReadFile(goOut)
+		if err != nil {
 			t.Fatal(err)
 		}
-		if err := json.Unmarshal(mustReadFile(t, goMeta), &goMetaDoc); err != nil {
+		wantSHA := sha256Hex(raw)
+		if res.Meta.SHA256 != wantSHA || res.Meta.SourceCommit != "abc1234" {
+			t.Fatalf("unexpected meta: %+v (want sha=%s)", res.Meta, wantSHA)
+		}
+		shaText := strings.TrimSpace(string(mustReadFile(t, goSHA)))
+		if !strings.HasPrefix(shaText, wantSHA+"  ") {
+			t.Fatalf("unexpected .sha256 content: %q", shaText)
+		}
+		var metaDoc BuildBundleMeta
+		if err := json.Unmarshal(mustReadFile(t, goMeta), &metaDoc); err != nil {
 			t.Fatal(err)
 		}
-		pyMetaDoc.GeneratedAt, goMetaDoc.GeneratedAt = "", ""
-		if !reflect.DeepEqual(goMetaDoc, pyMetaDoc) || res.Meta.SHA256 != pyMetaDoc.SHA256 {
-			t.Fatalf("meta mismatch:\n got=%+v\nwant=%+v", goMetaDoc, pyMetaDoc)
+		if metaDoc.SHA256 != wantSHA || metaDoc.SourceCommit != "abc1234" || metaDoc.Bytes != len(raw) {
+			t.Fatalf("meta file mismatch: %+v", metaDoc)
+		}
+		// Second build is byte-identical.
+		out2 := filepath.Join(tmp, "catalog2.bundle.json")
+		if _, err := BuildCatalogBundle(modelsDir, BuildBundleOptions{OutPath: out2, SourceCommit: "abc1234"}); err != nil {
+			t.Fatal(err)
+		}
+		if !bytes.Equal(raw, mustReadFile(t, out2)) {
+			t.Fatal("BuildCatalogBundle output is not deterministic")
 		}
 	})
 }

@@ -81,36 +81,10 @@ func TestNativeE2CServiceStartReadySurviveAndStop(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake llama-server script test")
 	}
-	repoPy := findRepoPython(t)
-	if repoPy == "" {
-		t.Skip("repo python not found")
-	}
 	h := startPairedHubHarness(t)
 
 	// Build a minimal executable llama-server shim that answers /health and /v1/models.
-	binDir := t.TempDir()
-	fakeEngine := filepath.Join(binDir, "llama-server")
-	script := fmt.Sprintf(`#!%s
-import http.server, json, sys
-port = 18080
-args = sys.argv[1:]
-for i, a in enumerate(args):
-    if a == "--port" and i + 1 < len(args):
-        port = int(args[i + 1])
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path == "/health":
-            self.send_response(200); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
-        elif self.path == "/v1/models":
-            self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"data":[{"id":"demo-qwen"}]}).encode())
-        else:
-            self.send_response(404); self.end_headers()
-    def log_message(self, *a): pass
-http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
-`, repoPy)
-	if err := os.WriteFile(fakeEngine, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeEngine := writeFakeLlamaWrapper(t, "ready", "")
 	modelFile := filepath.Join(t.TempDir(), "demo.gguf")
 	writeMinimalGGUF(t, modelFile)
 
@@ -322,10 +296,7 @@ func TestNativeE2CJobsPureGoReadsStartCancelAndReportExport(t *testing.T) {
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer slowSrv.Close()
-	cfgPath := filepath.Clean(filepath.Join("..", "..", "..", "cli", "tests", "fixtures", "config", "valid.toml"))
-	if _, err := os.Stat(cfgPath); err != nil {
-		t.Fatalf("repo valid.toml fixture missing at %q: %v", cfgPath, err)
-	}
+	cfgPath, _ := writeTestValidCandidateTOML(t)
 	if err := peer.Call(context.Background(), remote.MethodJobStart, map[string]any{
 		"job_id":       "job-cancel-e2c",
 		"config_path":  cfgPath,

@@ -7,9 +7,10 @@ import (
 	"testing"
 
 	"inferyard/internal/analysis"
+	"inferyard/internal/contracts/schemas"
 )
 
-func TestParityVerifyRunAndProjections(t *testing.T) {
+func TestVerifyRunAndProjections(t *testing.T) {
 	fx := generateParityFixtures(t)
 	cases := []struct {
 		name     string
@@ -23,19 +24,6 @@ func TestParityVerifyRunAndProjections(t *testing.T) {
 		{"v2_unsealed", fx.V2Unsealed, 3, false, "incomplete"},
 	}
 
-	pyVerifyScript := `
-import sys
-from pathlib import Path
-from inferyard.application.types import CommandRequest
-from inferyard.application.verification import execute
-from inferyard.contracts.validation import json_bytes
-
-code, res = execute(CommandRequest("verify", run=Path(sys.argv[1])))
-sys.stdout.buffer.write(json_bytes({
-    "exit_code": code, "status": res.status, "completeness": res.completeness,
-    "limitations": list(res.limitations), "details": res.details,
-}))
-`
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			goRes, err := analysis.VerifyRun(tc.dir)
@@ -49,12 +37,7 @@ sys.stdout.buffer.write(json_bytes({
 			if asBool(goRes.Details["sealed"]) != tc.wantSeal {
 				t.Fatalf("VerifyRun(%s): sealed=%v want %v", tc.name, goRes.Details["sealed"], tc.wantSeal)
 			}
-			pyOut := runPython(t, pyVerifyScript, nil, tc.dir)
-			assertJSONParity(t, "VerifyRun/"+tc.name, map[string]any{
-				"exit_code": goRes.ExitCode, "status": goRes.Status,
-				"completeness": goRes.Completeness, "limitations": goRes.Limitations,
-				"details": goRes.Details,
-			}, pyOut)
+			assertCanonicalValid(t, "VerifyRun/"+tc.name, goRes.CommandPayload())
 		})
 	}
 
@@ -63,15 +46,10 @@ sys.stdout.buffer.write(json_bytes({
 		if err != nil {
 			t.Fatalf("ComparisonInput(unsealed): %v", err)
 		}
-		pyRef := runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.analysis.comparison_input import comparison_input
-from inferyard.contracts.validation import json_bytes
-_, ref = comparison_input(Path(sys.argv[1]), bind_unsealed=True)
-sys.stdout.buffer.write(json_bytes(ref))
-`, nil, fx.V2Unsealed)
-		assertJSONParity(t, "ComparisonInput/unsealed_ref", td.SourceRef, pyRef)
+		assertCanonicalValid(t, "ComparisonInput/unsealed_ref", td.SourceRef)
+		if td.SourceRef["manifest_sha256"] != nil || len(asString(td.SourceRef["unsealed_content_sha256"])) != 64 {
+			t.Fatalf("unexpected unsealed SourceRef: %#v", td.SourceRef)
+		}
 	})
 
 	t.Run("run_projection_and_unsealed_trial", func(t *testing.T) {
@@ -79,37 +57,23 @@ sys.stdout.buffer.write(json_bytes(ref))
 		if err != nil {
 			t.Fatalf("ReadRunProjection: %v", err)
 		}
-		pyProj := runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.analysis.run_projection import read_run_projection
-from inferyard.contracts.validation import json_bytes
-d = read_run_projection(Path(sys.argv[1]))
-sys.stdout.buffer.write(json_bytes({"summary": d["summary"], "requests": d["requests"], "service_drain": d["service_drain"]}))
-`, nil, fx.V2Sealed)
-		assertJSONParity(t, "ReadRunProjection", map[string]any{
-			"summary": proj.Summary, "requests": proj.Requests, "service_drain": proj.ServiceDrain,
-		}, pyProj)
+		if len(proj.Requests) != 8 {
+			t.Fatalf("ReadRunProjection requests = %d, want 8", len(proj.Requests))
+		}
+		assertCanonicalValid(t, "ReadRunProjection", proj.Summary)
 
 		unsealed, err := analysis.ReadUnsealedTrial(fx.V2Unsealed)
 		if err != nil {
 			t.Fatalf("ReadUnsealedTrial: %v", err)
 		}
-		pyUnsealed := runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.analysis.run_projection import read_unsealed_trial
-from inferyard.contracts.validation import json_bytes
-d = read_unsealed_trial(Path(sys.argv[1]))
-sys.stdout.buffer.write(json_bytes({"summary": d["summary"], "requests": d["requests"]}))
-`, nil, fx.V2Unsealed)
-		assertJSONParity(t, "ReadUnsealedTrial", map[string]any{
-			"summary": unsealed.Summary, "requests": unsealed.Requests,
-		}, pyUnsealed)
+		if len(unsealed.Requests) != 8 {
+			t.Fatalf("ReadUnsealedTrial requests = %d, want 8", len(unsealed.Requests))
+		}
+		assertCanonicalValid(t, "ReadUnsealedTrial", unsealed.Summary)
 	})
 }
 
-func TestParityStudioReportV3(t *testing.T) {
+func TestStudioReportV3(t *testing.T) {
 	fx := generateParityFixtures(t)
 	roots := []string{fx.V2Sealed, fx.V1Sealed, fx.V2Unsealed}
 
@@ -121,24 +85,22 @@ func TestParityStudioReportV3(t *testing.T) {
 	if goRes.Runs != 3 {
 		t.Fatalf("WriteStudioReport runs = %d, want 3", goRes.Runs)
 	}
-	pyOutDir := filepath.Join(t.TempDir(), "py-studio")
-	runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.reporting.studio_report import write_studio_report
-write_studio_report([Path(p) for p in sys.argv[2:]], Path(sys.argv[1]))
-`, nil, append([]string{pyOutDir}, roots...)...)
 
 	goRaw, err := os.ReadFile(filepath.Join(goOutDir, "studio.json"))
 	if err != nil {
 		t.Fatal(err)
 	}
-	pyRaw, err := os.ReadFile(filepath.Join(pyOutDir, "studio.json"))
+	sch, err := schemas.Compile("studio_report")
 	if err != nil {
+		t.Fatalf("compile studio_report schema: %v", err)
+	}
+	var generic any
+	if err := json.Unmarshal(goRaw, &generic); err != nil {
 		t.Fatal(err)
 	}
-	assertJSONParity(t, "WriteStudioReport/studio.json", goRes.Document, pyRaw)
-	assertBytesParity(t, "WriteStudioReport/raw-bytes", goRaw, pyRaw)
+	if err := sch.Validate(generic); err != nil {
+		t.Fatalf("studio_report schema validation failed: %v", err)
+	}
 
 	fromDir, err := ReadStudioReport(goOutDir)
 	if err != nil {
@@ -148,8 +110,8 @@ write_studio_report([Path(p) for p in sys.argv[2:]], Path(sys.argv[1]))
 	if err != nil {
 		t.Fatalf("ReadStudioReport(file): %v", err)
 	}
-	assertJSONParity(t, "ReadStudioReport/dir", fromDir, pyRaw)
-	assertJSONParity(t, "ReadStudioReport/file", fromFile, pyRaw)
+	assertCanonicalEqual(t, "ReadStudioReport/dir", fromDir, goRaw)
+	assertCanonicalEqual(t, "ReadStudioReport/file", fromFile, goRaw)
 
 	pinnedReport := filepath.Join(repoRoot(t), "studio", "internal", "inferyard", "testdata", "studio-report.json")
 	if doc, err := ReadStudioReport(pinnedReport); err != nil {
@@ -175,7 +137,7 @@ write_studio_report([Path(p) for p in sys.argv[2:]], Path(sys.argv[1]))
 	}
 }
 
-func TestParityRescoreAllVersionsAndLineage(t *testing.T) {
+func TestRescoreAllVersionsAndLineage(t *testing.T) {
 	fx := generateParityFixtures(t)
 	tmp := t.TempDir()
 
@@ -187,25 +149,16 @@ func TestParityRescoreAllVersionsAndLineage(t *testing.T) {
 		{"rev3-v3", "phase2.v3", "return to phase2.v3 line-edge policy"},
 	}
 
-	var goParent, pyParent string
-	var goDirs, pyDirs []string
+	var goParent string
+	var goDirs []string
 	for _, st := range steps {
 		goDir := filepath.Join(tmp, "go-"+st.name)
-		pyDir := filepath.Join(tmp, "py-"+st.name)
 		goDirs = append(goDirs, goDir)
-		pyDirs = append(pyDirs, pyDir)
 
 		goAnalysis, err := WriteRescore(fx.V2Sealed, goDir, st.version, st.reason, goParent, fx.ToolVersion)
 		if err != nil {
 			t.Fatalf("WriteRescore(%s): %v", st.name, err)
 		}
-		runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.reporting.rescore import write_rescore
-run_root, out_dir, scorer_id, reason, parent = sys.argv[1:6]
-write_rescore(Path(run_root), Path(out_dir), scorer_id=scorer_id, reason=reason, parent_path=Path(parent) if parent else None)
-`, nil, fx.V2Sealed, pyDir, st.version, st.reason, pyParent)
 
 		expectedFiles := []string{"analysis.json", "rescore.json", "parent-analysis.json"}
 		if goParent != "" {
@@ -214,21 +167,15 @@ write_rescore(Path(run_root), Path(out_dir), scorer_id=scorer_id, reason=reason,
 		if err := RequireOnlyFiles(goDir, expectedFiles); err != nil {
 			t.Fatalf("RequireOnlyFiles(%s): %v", st.name, err)
 		}
-		for _, fname := range expectedFiles {
-			goBytes, err := os.ReadFile(filepath.Join(goDir, fname))
-			if err != nil {
-				t.Fatalf("read go %s/%s: %v", st.name, fname, err)
-			}
-			pyBytes, err := os.ReadFile(filepath.Join(pyDir, fname))
-			if err != nil {
-				t.Fatalf("read py %s/%s: %v", st.name, fname, err)
-			}
-			assertBytesParity(t, "WriteRescore/"+st.name+"/"+fname, goBytes, pyBytes)
-		}
 
-		recBytes, _ := os.ReadFile(filepath.Join(goDir, "rescore.json"))
+		recBytes, err := os.ReadFile(filepath.Join(goDir, "rescore.json"))
+		if err != nil {
+			t.Fatal(err)
+		}
 		var recDoc map[string]any
-		_ = json.Unmarshal(recBytes, &recDoc)
+		if err := json.Unmarshal(recBytes, &recDoc); err != nil {
+			t.Fatal(err)
+		}
 		foundInst17 := false
 		for _, ch := range asMapSlice(recDoc["changes"]) {
 			if asString(ch["case_id"]) == "instruction-17" {
@@ -251,26 +198,17 @@ write_rescore(Path(run_root), Path(out_dir), scorer_id=scorer_id, reason=reason,
 		if err != nil {
 			t.Fatalf("VerifyRescore(go %s): %v", st.name, err)
 		}
-		pyVer := runPython(t, `
-import sys
-from pathlib import Path
-from inferyard.reporting.rescore import verify_rescore
-from inferyard.contracts.validation import json_bytes
-sys.stdout.buffer.write(json_bytes(verify_rescore(Path(sys.argv[1]))))
-`, nil, goDir)
-		assertJSONParity(t, "VerifyRescore/"+st.name, goVer, pyVer)
 		if goVer["analysis_id"] != goAnalysis["analysis_id"] {
 			t.Fatalf("%s: analysis_id mismatch", st.name)
 		}
 
 		goParent = filepath.Join(goDir, "analysis.json")
-		pyParent = filepath.Join(pyDir, "analysis.json")
 	}
 
 	if _, err := VerifyRescore(goDirs[2], fx.V2Sealed, nil); err != nil {
 		t.Fatalf("VerifyRescore with sourceRun override: %v", err)
 	}
-	if _, err := VerifyRescore(pyDirs[2], "", [][2]string{{filepath.Dir(fx.V2Sealed), filepath.Dir(fx.V2Sealed)}}); err != nil {
+	if _, err := VerifyRescore(goDirs[2], "", [][2]string{{filepath.Dir(fx.V2Sealed), filepath.Dir(fx.V2Sealed)}}); err != nil {
 		t.Fatalf("VerifyRescore with sourceRemaps: %v", err)
 	}
 }

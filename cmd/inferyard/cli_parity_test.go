@@ -7,7 +7,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"reflect"
 	"runtime"
 	"strings"
 	"testing"
@@ -63,19 +62,7 @@ func canonicalizeJSON(t *testing.T, label string, raw []byte) string {
 	return string(out)
 }
 
-func pythonCLIArgs(root string, args ...string) (string, []string) {
-	cliDir := filepath.Join(root, "cli")
-	venvPy := filepath.Join(cliDir, ".venv", "bin", "python")
-	if runtime.GOOS == "windows" {
-		venvPy = filepath.Join(cliDir, ".venv", "Scripts", "python.exe")
-	}
-	if _, err := os.Stat(venvPy); err == nil {
-		return venvPy, append([]string{"-m", "inferyard"}, args...)
-	}
-	return "uv", append([]string{"run", "--directory", cliDir, "--frozen", "inferyard"}, args...)
-}
-
-func TestW1aCLICrossLanguageParity(t *testing.T) {
+func TestW1aCLICommandsAndContracts(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	authPath := filepath.Join(t.TempDir(), "auth.json")
@@ -89,63 +76,55 @@ func TestW1aCLICrossLanguageParity(t *testing.T) {
 		"INFERYARD_BUNDLED_CATALOG_PATH=",
 	)
 
-	// 1. Exact JSON envelope parity across read-only & community commands.
+	// 1. Read-only & community commands emit valid canonical JSON envelopes.
 	cases := []struct {
-		name             string
-		args             []string
-		standardJSONEq   bool
+		name       string
+		args       []string
+		wantCode   int
+		wantCmd    string
+		wantStatus string
 	}{
-		{name: "bundles_list", args: []string{"bundles", "list"}},
-		{name: "bundles_verify", args: []string{"bundles", "verify"}},
-		{name: "catalogue_methods", args: []string{"catalogue", "--kind", "methods"}},
-		{name: "catalogue_metrics", args: []string{"catalogue", "--kind", "metrics"}},
-		{name: "catalogue_components", args: []string{"catalogue", "--kind", "components"}},
-		{name: "catalog_verify", args: []string{"catalog", "verify", "--models-dir", filepath.Join(root, "models")}},
-		{name: "catalog_pending_darwin", args: []string{"catalog", "pending", "--platform", "Darwin", "--suite", "zh-core", "--models-dir", filepath.Join(root, "models")}},
-		{name: "catalog_recommend_hw", args: []string{"catalog", "recommend", "--hardware-json", hwPath, "--models-dir", filepath.Join(root, "models")}, standardJSONEq: true},
-		{name: "auth_status_unauth", args: []string{"auth", "status"}},
-		{name: "auth_logout_missing", args: []string{"auth", "logout"}},
+		{"bundles_list", []string{"bundles", "list"}, 0, "bundles list", "listed"},
+		{"bundles_verify", []string{"bundles", "verify"}, 0, "bundles verify", "verified"},
+		{"catalogue_methods", []string{"catalogue", "--kind", "methods"}, 0, "catalogue", "listed"},
+		{"catalogue_metrics", []string{"catalogue", "--kind", "metrics"}, 0, "catalogue", "listed"},
+		{"catalogue_components", []string{"catalogue", "--kind", "components"}, 0, "catalogue", "listed"},
+		{"catalog_verify", []string{"catalog", "verify", "--models-dir", filepath.Join(root, "models")}, 0, "catalog verify", "verified"},
+		{"catalog_pending_darwin", []string{"catalog", "pending", "--platform", "Darwin", "--suite", "zh-core", "--models-dir", filepath.Join(root, "models")}, 0, "catalog pending", "listed"},
+		{"catalog_recommend_hw", []string{"catalog", "recommend", "--hardware-json", hwPath, "--models-dir", filepath.Join(root, "models")}, 0, "catalog recommend", "recommended"},
+		{"auth_status_unauth", []string{"auth", "status"}, 0, "auth status", "unauthenticated"},
+		{"auth_logout_missing", []string{"auth", "logout"}, 0, "auth logout", "logged_out"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			goCode, goOut, goErr := runCLI(t, root, env, goBin, tc.args...)
-			pyExe, pyArgs := pythonCLIArgs(root, tc.args...)
-			pyCode, pyOut, pyErr := runCLI(t, root, env, pyExe, pyArgs...)
-			if goCode != pyCode {
-				t.Fatalf("exit code mismatch: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+			code, out, stderr := runCLI(t, root, env, goBin, tc.args...)
+			if code != tc.wantCode {
+				t.Fatalf("exit=%d want %d (stderr=%s out=%s)", code, tc.wantCode, stderr, out)
 			}
-			if tc.standardJSONEq {
-				var gVal, pVal any
-				if err := json.Unmarshal(goOut, &gVal); err != nil {
-					t.Fatalf("go %s invalid JSON: %v", tc.name, err)
-				}
-				if err := json.Unmarshal(pyOut, &pVal); err != nil {
-					t.Fatalf("py %s invalid JSON: %v", tc.name, err)
-				}
-				if !reflect.DeepEqual(gVal, pVal) {
-					t.Errorf("%s JSON mismatch:\nGO: %s\nPY: %s", tc.name, goOut, pyOut)
-				}
-				return
+			_ = canonicalizeJSON(t, tc.name, out)
+			doc := decodeJSONMap(t, tc.name, out)
+			if doc["command"] != tc.wantCmd || doc["status"] != tc.wantStatus {
+				t.Errorf("%s envelope command=%v status=%v, want %q/%q\nraw=%s", tc.name, doc["command"], doc["status"], tc.wantCmd, tc.wantStatus, out)
 			}
-			got := canonicalizeJSON(t, "go "+tc.name, goOut)
-			want := canonicalizeJSON(t, "py "+tc.name, pyOut)
-			if got != want {
-				t.Errorf("%s envelope mismatch:\nGO: %s\nPY: %s", tc.name, got, want)
+			if doc["details"] == nil {
+				t.Errorf("%s expected non-nil details: %s", tc.name, out)
 			}
 		})
 	}
 
-	// 2. --schema parity for bundle & model_catalog + exit 2 on unknown schema.
+	// 2. --schema matches schemas/*.schema.json + exit 2 on unknown schema.
 	for _, sName := range []string{"bundle", "model_catalog"} {
 		t.Run("schema_"+sName, func(t *testing.T) {
-			goCode, goOut, _ := runCLI(t, root, env, goBin, "--schema", sName)
-			pyExe, pyArgs := pythonCLIArgs(root, "--schema", sName)
-			pyCode, pyOut, _ := runCLI(t, root, env, pyExe, pyArgs...)
-			if goCode != 0 || pyCode != 0 {
-				t.Fatalf("schema %s codes: go=%d py=%d", sName, goCode, pyCode)
+			code, out, stderr := runCLI(t, root, env, goBin, "--schema", sName)
+			if code != 0 {
+				t.Fatalf("schema %s exit=%d stderr=%s", sName, code, stderr)
 			}
-			if canonicalizeJSON(t, "go schema", goOut) != canonicalizeJSON(t, "py schema", pyOut) {
-				t.Errorf("schema %s differs from python", sName)
+			diskRaw, err := os.ReadFile(filepath.Join(root, "schemas", sName+".schema.json"))
+			if err != nil {
+				t.Fatalf("read schemas/%s.schema.json: %v", sName, err)
+			}
+			if canonicalizeJSON(t, "cli schema", out) != canonicalizeJSON(t, "disk schema", diskRaw) {
+				t.Errorf("schema %s differs from schemas/%s.schema.json", sName, sName)
 			}
 		})
 	}
@@ -157,23 +136,19 @@ func TestW1aCLICrossLanguageParity(t *testing.T) {
 	runDir := writeMinimalSealedRunForParity(t)
 	submitArgs := []string{"submit", "--run", runDir, "--visibility", "anonymous", "--models-dir", filepath.Join(root, "models"), "--dry-run"}
 	goCode, goOut, goErr := runCLI(t, root, env, goBin, submitArgs...)
-	pyExe, pyArgs := pythonCLIArgs(root, submitArgs...)
-	pyCode, pyOut, pyErr := runCLI(t, root, env, pyExe, pyArgs...)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("submit dry-run codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+	if goCode != 0 {
+		t.Fatalf("submit dry-run exit=%d (%s) out=%s", goCode, goErr, goOut)
 	}
-	if canonicalizeJSON(t, "go submit", goOut) != canonicalizeJSON(t, "py submit", pyOut) {
-		t.Errorf("submit --dry-run mismatch:\nGO: %s\nPY: %s", goOut, pyOut)
+	canonSubmit := canonicalizeJSON(t, "submit", goOut)
+	if !strings.Contains(canonSubmit, `"pass_rate":0.538462`) {
+		t.Errorf("expected 7/13 pass_rate rounded to 0.538462 in submit payload: %s", canonSubmit)
 	}
 	longNoteArgs := append(append([]string{}, submitArgs...), "--note", strings.Repeat("😀", 141))
-	goLongCode, _, _ := runCLI(t, root, env, goBin, longNoteArgs...)
-	pyExe2, pyLongArgs := pythonCLIArgs(root, longNoteArgs...)
-	pyLongCode, _, _ := runCLI(t, root, env, pyExe2, pyLongArgs...)
-	if goLongCode != 2 || pyLongCode != 2 {
-		t.Errorf(">280 UTF-16 note codes: go=%d py=%d, want 2", goLongCode, pyLongCode)
+	if code, out, _ := runCLI(t, root, env, goBin, longNoteArgs...); code != 2 || !strings.Contains(string(out), `"invalid_input"`) {
+		t.Errorf(">280 UTF-16 note: code=%d out=%s, want 2/invalid_input", code, out)
 	}
 
-	// 4. catalog build-bundle produces byte-identical bundle to tools/build_catalog_bundle.py.
+	// 4. catalog build-bundle writes bundle, matching sha256, and meta JSON.
 	outDir := t.TempDir()
 	goBundle := filepath.Join(outDir, "go.bundle.json")
 	goSHA := filepath.Join(outDir, "go.bundle.json.sha256")
@@ -190,71 +165,69 @@ func TestW1aCLICrossLanguageParity(t *testing.T) {
 		t.Fatalf("catalog build-bundle exit=%d: %s", buildCode, buildErr)
 	}
 	rawBuilt, err := os.ReadFile(goBundle)
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || len(rawBuilt) == 0 {
+		t.Fatalf("read built bundle: err=%v len=%d", err, len(rawBuilt))
 	}
-	if len(rawBuilt) == 0 {
-		t.Fatal("empty built bundle")
+	sum := sha256.Sum256(rawBuilt)
+	shaRaw, err := os.ReadFile(goSHA)
+	if err != nil || !strings.Contains(string(shaRaw), hex.EncodeToString(sum[:])) {
+		t.Errorf("sha256 mismatch: err=%v raw=%q", err, shaRaw)
+	}
+	metaRaw, err := os.ReadFile(goMeta)
+	if err != nil || !strings.Contains(string(metaRaw), `"deadbeef"`) {
+		t.Errorf("meta missing source_commit deadbeef: err=%v raw=%s", err, metaRaw)
 	}
 
-	// 5. Default local hardware probe parity (`catalog recommend --only-compatible --models-dir models`, no --hardware-json).
+	// 5. Default local hardware probe (`catalog recommend --only-compatible --models-dir models`).
 	t.Run("catalog_recommend_default_local_hardware", func(t *testing.T) {
-		args := []string{"catalog", "recommend", "--only-compatible", "--models-dir", "models"}
-		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-		pyExe, pyArgs := pythonCLIArgs(root, args...)
-		pyCode, pyOut, pyErr := runCLI(t, root, env, pyExe, pyArgs...)
-		if goCode != 0 || pyCode != 0 {
-			t.Fatalf("codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+		code, out, stderr := runCLI(t, root, env, goBin, "catalog", "recommend", "--only-compatible", "--models-dir", "models")
+		if code != 0 {
+			t.Fatalf("exit=%d stderr=%s", code, stderr)
 		}
-		var gDoc, pDoc struct {
+		var doc struct {
 			Details struct {
 				Hardware struct {
 					Platform      string `json:"platform"`
 					Backend       string `json:"backend"`
 					RAMTotalBytes int64  `json:"ram_total_bytes"`
-					VRAMBytes     int64  `json:"vram_bytes"`
 				} `json:"hardware"`
 				Stats struct {
 					CompatibleCount int `json:"compatible_count"`
 				} `json:"stats"`
 			} `json:"details"`
 		}
-		if err := json.Unmarshal(goOut, &gDoc); err != nil {
+		if err := json.Unmarshal(out, &doc); err != nil {
 			t.Fatal(err)
 		}
-		if err := json.Unmarshal(pyOut, &pDoc); err != nil {
-			t.Fatal(err)
-		}
-		if gDoc.Details.Hardware != pDoc.Details.Hardware || gDoc.Details.Stats != pDoc.Details.Stats {
-			t.Errorf("default hardware recommend mismatch:\nGO: %+v\nPY: %+v", gDoc.Details, pDoc.Details)
+		if doc.Details.Hardware.Platform == "" || doc.Details.Hardware.RAMTotalBytes <= 0 {
+			t.Errorf("unexpected default hardware probe: %+v", doc.Details.Hardware)
 		}
 	})
 
-	// 6. Relative & symlinked --models-dir canonicalization matches Python `Path.resolve()`.
+	// 6. Relative & symlinked --models-dir canonicalize identically to absolute path.
 	t.Run("catalog_verify_relative_and_symlink_models_dir", func(t *testing.T) {
-		for _, target := range []string{"models"} {
-			args := []string{"catalog", "verify", "--models-dir", target}
-			goCode, goOut, _ := runCLI(t, root, env, goBin, args...)
-			pyExe, pyArgs := pythonCLIArgs(root, args...)
-			pyCode, pyOut, _ := runCLI(t, root, env, pyExe, pyArgs...)
-			if goCode != 0 || pyCode != 0 {
-				t.Fatalf("codes: go=%d py=%d", goCode, pyCode)
-			}
-			if canonicalizeJSON(t, "go rel verify", goOut) != canonicalizeJSON(t, "py rel verify", pyOut) {
-				t.Errorf("relative models_dir mismatch:\nGO: %s\nPY: %s", goOut, pyOut)
-			}
+		absCode, absOut, absErr := runCLI(t, root, env, goBin, "catalog", "verify", "--models-dir", filepath.Join(root, "models"))
+		if absCode != 0 {
+			t.Fatalf("abs verify exit=%d: %s", absCode, absErr)
 		}
+		want := canonicalizeJSON(t, "abs verify", absOut)
+
+		relCode, relOut, relErr := runCLI(t, root, env, goBin, "catalog", "verify", "--models-dir", "models")
+		if relCode != 0 {
+			t.Fatalf("rel verify exit=%d: %s", relCode, relErr)
+		}
+		if got := canonicalizeJSON(t, "rel verify", relOut); got != want {
+			t.Errorf("relative models_dir mismatch:\nGOT: %s\nWANT: %s", got, want)
+		}
+
 		symDir := filepath.Join(t.TempDir(), "models-link")
 		if err := os.Symlink(filepath.Join(root, "models"), symDir); err == nil {
-			args := []string{"catalog", "verify", "--models-dir", symDir}
-			goCode, goOut, _ := runCLI(t, root, env, goBin, args...)
-			pyExe, pyArgs := pythonCLIArgs(root, args...)
-			pyCode, pyOut, _ := runCLI(t, root, env, pyExe, pyArgs...)
-			if goCode != 0 || pyCode != 0 {
-				t.Fatalf("symlink codes: go=%d py=%d", goCode, pyCode)
+			symCode, symOut, symErr := runCLI(t, root, env, goBin, "catalog", "verify", "--models-dir", symDir)
+			if symCode != 0 {
+				t.Fatalf("symlink verify exit=%d: %s", symCode, symErr)
 			}
-			if canonicalizeJSON(t, "go sym verify", goOut) != canonicalizeJSON(t, "py sym verify", pyOut) {
-				t.Errorf("symlink models_dir mismatch:\nGO: %s\nPY: %s", goOut, pyOut)
+			if got := canonicalizeJSON(t, "sym verify", symOut); got != want {
+				t.Errorf("symlink models_dir mismatch:\nGOT: %s\nWANT: %s", got, want)
 			}
 		}
 	})
@@ -362,8 +335,8 @@ func writeMinimalSealedRunForParity(t *testing.T) string {
 					"machine": map[string]any{"cpu": "Apple M3 Max", "memory_total_bytes": int64(64) * 1024 * 1024 * 1024},
 				},
 				"dashboard": map[string]any{
-					"quality":               map[string]any{"numerator": 7, "denominator": 13, "excluded": 0, "complete": true, "reason": nil},
-					"throughput":            map[string]any{"decode_tokens_per_second": 42.5},
+					"quality":                map[string]any{"numerator": 7, "denominator": 13, "excluded": 0, "complete": true, "reason": nil},
+					"throughput":             map[string]any{"decode_tokens_per_second": 42.5},
 					"sampled_peak_rss_bytes": 5368709120,
 				},
 			},

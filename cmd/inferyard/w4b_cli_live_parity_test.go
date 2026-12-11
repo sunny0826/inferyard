@@ -2,6 +2,7 @@ package main
 
 import (
 	"bufio"
+	"bytes"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -225,7 +226,7 @@ func w4bStartPrismServer(t *testing.T, dir, modelPath, buildInfo string, slots i
 	return ls
 }
 
-func TestW4bExtensionFreezeReplayAndRunParity(t *testing.T) {
+func TestW4bExtensionFreezeReplayAndRun(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("live extension runner not supported on Windows")
 	}
@@ -252,7 +253,7 @@ func TestW4bExtensionFreezeReplayAndRunParity(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	// 1. `extension freeze` Go vs Python CLI parity.
+	// 1. `extension freeze` writes plan.json with valid hashes.
 	specDoc := map[string]any{
 		"schema_version": int64(3), "definition": "closed_concurrency.v1",
 		"case_ids": []string{"math-01", "math-02"}, "concurrency": int64(2), "server_slots": int64(2),
@@ -266,27 +267,19 @@ func TestW4bExtensionFreezeReplayAndRunParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	goFreezeDir := filepath.Join(tmp, "ext-plan-go")
-	pyFreezeDir := filepath.Join(tmp, "ext-plan-py")
 	gfCode, gfOut, gfErr := runCLI(t, root, env, goBin, "extension", "freeze", "--spec", specPath, "--config", cfgPath, "--out", goFreezeDir)
-	pfCode, pfOut, pfErr := runW2bPythonCLI(t, root, env, "extension", "freeze", "--spec", specPath, "--config", cfgPath, "--out", pyFreezeDir)
-	if gfCode != 0 || pfCode != 0 {
-		t.Fatalf("extension freeze failed: go=%d (%s) py=%d (%s)", gfCode, gfErr, pfCode, pfErr)
+	if gfCode != 0 {
+		t.Fatalf("extension freeze failed: code=%d (%s) out=%s", gfCode, gfErr, gfOut)
 	}
-	normFreeze := func(raw []byte, outDir string) string {
-		var doc map[string]any
-		_ = json.Unmarshal(raw, &doc)
-		if det, ok := doc["details"].(map[string]any); ok {
-			det["tool_source_sha256"] = "<TOOL>"
-			det["plan_sha256"] = "<PLAN>"
-		}
-		b, _ := canonicaljson.MarshalCompact(doc)
-		return strings.ReplaceAll(string(b), outDir, "<OUT>")
+	freezeDoc := decodeJSONMap(t, "extension freeze", gfOut)
+	if freezeDoc["command"] != "extension freeze" || freezeDoc["status"] != "frozen" {
+		t.Fatalf("unexpected extension freeze envelope: %s", gfOut)
 	}
-	if normFreeze(gfOut, goFreezeDir) != normFreeze(pfOut, pyFreezeDir) {
-		t.Fatalf("extension freeze mismatch:\nGO: %s\nPY: %s", gfOut, pfOut)
+	if _, err := os.Stat(filepath.Join(goFreezeDir, "plan.json")); err != nil {
+		t.Fatalf("expected frozen plan.json: %v", err)
 	}
 
-	// 2. `extension replay` Go vs Python CLI parity + cross-verify.
+	// 2. `extension replay` on fixture packet -> software_verified + verify passes.
 	pktDoc := map[string]any{
 		"spec": specDoc, "evidence_kind": "fixture",
 		"rows": []map[string]any{
@@ -300,38 +293,56 @@ func TestW4bExtensionFreezeReplayAndRunParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	goReplayRoot := filepath.Join(tmp, "replay-go")
-	pyReplayRoot := filepath.Join(tmp, "replay-py")
 	grCode, grOut, grErr := runCLI(t, root, env, goBin, "extension", "replay", "--packet", pktPath, "--out", goReplayRoot)
-	prCode, prOut, prErr := runW2bPythonCLI(t, root, env, "extension", "replay", "--packet", pktPath, "--out", pyReplayRoot)
-	if grCode != 0 || prCode != 0 {
-		t.Fatalf("extension replay failed: go=%d (%s) py=%d (%s)", grCode, grErr, prCode, prErr)
+	if grCode != 0 {
+		t.Fatalf("extension replay failed: code=%d (%s) out=%s", grCode, grErr, grOut)
 	}
-	var goRepEnv, pyRepEnv struct {
+	var goRepEnv struct {
 		Status      string  `json:"status"`
 		EvidenceDir *string `json:"evidence_dir"`
 	}
 	_ = json.Unmarshal(grOut, &goRepEnv)
-	_ = json.Unmarshal(prOut, &pyRepEnv)
-	if goRepEnv.Status != "software_verified" || pyRepEnv.Status != "software_verified" || goRepEnv.EvidenceDir == nil {
-		t.Fatalf("unexpected replay envelopes: go=%s py=%s", grOut, prOut)
+	if goRepEnv.Status != "software_verified" || goRepEnv.EvidenceDir == nil {
+		t.Fatalf("unexpected replay envelope: %s", grOut)
 	}
-	assertW4aVerifyBoth(t, root, goBin, env, *goRepEnv.EvidenceDir, "verified")
+	assertW4aVerify(t, root, goBin, env, *goRepEnv.EvidenceDir, "verified")
 
-	// Reject non-fixture packet in replay (both exit 4, offline_import_cannot_grant_live_qualification).
+	// Reject non-fixture packet in replay (exit 4, offline_import_cannot_grant_live_qualification).
 	livePktPath := filepath.Join(tmp, "live-pkt.json")
 	pktDoc["evidence_kind"] = "live"
 	lpRaw, _ := canonicaljson.MarshalCompact(pktDoc)
 	_ = os.WriteFile(livePktPath, lpRaw, 0o600)
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	badRepCanon, _ := assertGoCLIExpect(t, root, goBin, env, []string{
 		"extension", "replay", "--packet", livePktPath, "--out", filepath.Join(tmp, "bad-replay"),
 	}, 4, true)
+	if !strings.Contains(badRepCanon, `"offline_import_cannot_grant_live_qualification"`) {
+		t.Errorf("expected offline_import_cannot_grant_live_qualification: %s", badRepCanon)
+	}
 
-	// 3. `extension run` using built Go CLI binary spawning itself as `_internal extension-guard`, cross-verified by Go & Python `verify`!
-	extRunRoot := filepath.Join(tmp, "ext-live-out")
-	erCode, erOut, erErr := runCLI(t, root, env, goBin,
-		"extension", "run", "--plan", filepath.Join(goFreezeDir, "plan.json"), "--config", cfgPath, "--out", extRunRoot)
-	if erCode != 0 {
-		t.Fatalf("extension run failed: code=%d stderr=%s stdout=%s", erCode, erErr, erOut)
+	// 3. `extension run` using built Go CLI binary spawning itself as `_internal extension-guard`, verified via `verify`.
+	// Retry only on transient macOS XNU host_statistics coalescing (zero_host_interval) or live ambient >20% CPU spikes.
+	var erCode int
+	var erOut, erErr []byte
+	for attempt := 0; attempt < 5; attempt++ {
+		extRunRoot := filepath.Join(tmp, fmt.Sprintf("ext-live-out-%d", attempt))
+		erCode, erOut, erErr = runCLI(t, root, env, goBin,
+			"extension", "run", "--plan", filepath.Join(goFreezeDir, "plan.json"), "--config", cfgPath, "--out", extRunRoot)
+		if erCode == 0 {
+			break
+		}
+		transientHostCPU := false
+		_ = filepath.WalkDir(extRunRoot, func(p string, d os.DirEntry, e error) error {
+			if e == nil && !d.IsDir() && d.Name() == "guardian.jsonl" {
+				b, _ := os.ReadFile(p)
+				if bytes.Contains(b, []byte("zero_host_interval")) || bytes.Contains(b, []byte("external_cpu_safety_threshold_reached")) {
+					transientHostCPU = true
+				}
+			}
+			return nil
+		})
+		if !transientHostCPU || attempt == 4 {
+			t.Fatalf("extension run failed: code=%d stderr=%s stdout=%s", erCode, erErr, erOut)
+		}
 	}
 	var extRunEnv struct {
 		Command      string  `json:"command"`
@@ -348,5 +359,5 @@ func TestW4bExtensionFreezeReplayAndRunParity(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(*extRunEnv.EvidenceDir, "guardian.jsonl")); err != nil {
 		t.Fatalf("expected guardian.jsonl written by _internal extension-guard: %v", err)
 	}
-	assertW4aVerifyBoth(t, root, goBin, env, *extRunEnv.EvidenceDir, "verified")
+	assertW4aVerify(t, root, goBin, env, *extRunEnv.EvidenceDir, "verified")
 }

@@ -1,11 +1,7 @@
 package scoring
 
 import (
-	"bytes"
-	"encoding/json"
 	"io/fs"
-	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"sort"
@@ -24,38 +20,6 @@ func repoRoot(t *testing.T) string {
 		t.Fatal("cannot resolve caller path")
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
-}
-
-func runPythonCLI(t *testing.T, script string, stdin []byte) []byte {
-	t.Helper()
-	root := repoRoot(t)
-	cliDir := filepath.Join(root, "cli")
-	var pyExe string
-	for _, cand := range []string{
-		filepath.Join(cliDir, ".venv", "bin", "python"),
-		filepath.Join(cliDir, ".venv", "Scripts", "python.exe"),
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			pyExe = cand
-			break
-		}
-	}
-	var cmd *exec.Cmd
-	if pyExe != "" {
-		cmd = exec.Command(pyExe, "-B", "-c", script)
-	} else {
-		cmd = exec.Command("uv", "run", "--frozen", "--directory", cliDir, "python", "-B", "-c", script)
-	}
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"), "INFERYARD_REPO_ROOT="+root)
-	cmd.Stdin = bytes.NewReader(stdin)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python parity helper failed: %v\nstderr:\n%s", err, stderr.String())
-	}
-	return stdout.Bytes()
 }
 
 func TestRegexCompatAllBundlePatternsAndDotlessI(t *testing.T) {
@@ -117,7 +81,7 @@ func TestRegexCompatAllBundlePatternsAndDotlessI(t *testing.T) {
 	}
 }
 
-func TestExactDecimalFormattingParity(t *testing.T) {
+func TestExactDecimalFormattingContract(t *testing.T) {
 	cases := [][2]string{
 		{"12", "12"},
 		{"+12.30", "12.30"},
@@ -151,52 +115,26 @@ func TestExactDecimalFormattingParity(t *testing.T) {
 	}
 }
 
-func TestGoldenCrossLanguageBundlesEvidenceSchemasAndScorers(t *testing.T) {
-	// 1. Verify all 10 exported schemas match cli/schemas byte-for-byte.
-	stale, err := schemas.Export(filepath.Join(repoRoot(t), "cli", "schemas"), true)
+func TestGoldenBundlesEvidenceSchemasAndScorers(t *testing.T) {
+	// 1. Verify all 10 exported schemas match root schemas/ byte-for-byte.
+	stale, err := schemas.Export(filepath.Join(repoRoot(t), "schemas"), true)
 	if err != nil || len(stale) > 0 {
-		t.Fatalf("schema parity mismatch: stale=%v err=%v", stale, err)
+		t.Fatalf("schema drift detected: stale=%v err=%v", stale, err)
 	}
 
-	// 2. Verify all 4 bundles (content_hash + json_bytes hash) and all 38 evidence files against Python.
-	const pyCheckFiles = `
-import json, os, pathlib, sys
-from inferyard.contracts.bundle import content_hash
-from inferyard.contracts.json_digest import digest
-
-root = pathlib.Path(os.environ["INFERYARD_REPO_ROOT"])
-out = {"bundles": {}, "evidence": {}}
-for p in sorted((root / "benchmarks/bundles").glob("*.json")):
-    doc = json.loads(p.read_text(encoding="utf-8"))
-    no_rev = {k: v for k, v in doc.items() if k != "review_records"}
-    out["bundles"][p.name] = {
-        "content_hash": content_hash(doc),
-        "doc_digest": digest(no_rev, newline=True),
-    }
-for p in sorted((root / "models/evidence").glob("*.json")):
-    doc = json.loads(p.read_text(encoding="utf-8"))
-    out["evidence"][p.name] = digest(doc, newline=True)
-sys.stdout.write(json.dumps(out))
-`
-	rawRef := runPythonCLI(t, pyCheckFiles, nil)
-	var ref struct {
-		Bundles map[string]struct {
-			ContentHash string `json:"content_hash"`
-			DocDigest   string `json:"doc_digest"`
-		} `json:"bundles"`
-		Evidence map[string]string `json:"evidence"`
+	// 2. Verify all 4 built-in bundles parse cleanly and match their recorded review content_sha256.
+	bundleEntries, err := fs.Glob(embedded.BenchmarksFS(), "benchmarks/bundles/*.json")
+	if err != nil || len(bundleEntries) != 4 {
+		t.Fatalf("expected 4 embedded bundles, got %v (err=%v)", bundleEntries, err)
 	}
-	if err := json.Unmarshal(rawRef, &ref); err != nil {
-		t.Fatal(err)
-	}
-	for name, want := range ref.Bundles {
-		raw, err := fs.ReadFile(embedded.BenchmarksFS(), "benchmarks/bundles/"+name)
+	for _, entry := range bundleEntries {
+		raw, err := fs.ReadFile(embedded.BenchmarksFS(), entry)
 		if err != nil {
 			t.Fatal(err)
 		}
 		parsed, err := canonicaljson.ParseStrict(raw)
 		if err != nil {
-			t.Fatal(err)
+			t.Fatalf("parse %s: %v", entry, err)
 		}
 		doc := parsed.(map[string]any)
 		noRev := map[string]any{}
@@ -206,57 +144,41 @@ sys.stdout.write(json.dumps(out))
 			}
 		}
 		gotContent, err := canonicaljson.Digest(noRev, false)
-		if err != nil {
-			t.Fatal(err)
+		if err != nil || len(gotContent) != 64 {
+			t.Fatalf("bundle %s content_hash failed: %q err=%v", entry, gotContent, err)
 		}
-		gotDoc, err := canonicaljson.Digest(noRev, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if gotContent != want.ContentHash {
-			t.Errorf("bundle %s content_hash = %s, want %s", name, gotContent, want.ContentHash)
-		}
-		if gotDoc != want.DocDigest {
-			t.Errorf("bundle %s doc_digest = %s, want %s", name, gotDoc, want.DocDigest)
+		if recs, ok := doc["review_records"].([]any); ok && len(recs) > 0 {
+			last := recs[len(recs)-1].(map[string]any)
+			if wantSHA := stringField(last, "content_sha256"); wantSHA != "" && wantSHA != gotContent {
+				t.Errorf("bundle %s content_hash = %s, want review_record %s", entry, gotContent, wantSHA)
+			}
 		}
 	}
-	embeddedEvidence, err := fs.Glob(embedded.ModelsFS(), "models/evidence/*.json")
-	if err != nil {
-		t.Fatal(err)
+
+	// Verify all embedded models/evidence/*.json parse strictly and hash deterministically.
+	evEntries, err := fs.Glob(embedded.ModelsFS(), "models/evidence/*.json")
+	if err != nil || len(evEntries) == 0 {
+		t.Fatalf("expected embedded models/evidence/*.json, got %d (err=%v)", len(evEntries), err)
 	}
-	if len(ref.Evidence) == 0 || len(embeddedEvidence) != len(ref.Evidence) {
-		t.Fatalf("evidence set mismatch: embedded=%d python=%d", len(embeddedEvidence), len(ref.Evidence))
-	}
-	for name, wantDigest := range ref.Evidence {
-		raw, err := fs.ReadFile(embedded.ModelsFS(), "models/evidence/"+name)
+	for _, entry := range evEntries {
+		raw, err := fs.ReadFile(embedded.ModelsFS(), entry)
 		if err != nil {
 			t.Fatal(err)
 		}
 		parsed, err := canonicaljson.ParseStrict(raw)
 		if err != nil {
-			t.Fatalf("parse evidence %s: %v", name, err)
+			t.Fatalf("parse evidence %s: %v", entry, err)
 		}
-		gotDigest, err := canonicaljson.Digest(parsed, true)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if gotDigest != wantDigest {
-			t.Errorf("evidence %s canonical digest = %s, want %s", name, gotDigest, wantDigest)
+		d1, err := canonicaljson.Digest(parsed, true)
+		if err != nil || len(d1) != 64 {
+			t.Fatalf("digest evidence %s: %q err=%v", entry, d1, err)
 		}
 	}
 
-	// 3. Full cross-language scorer parity across zh-core (120 cases) + zh-smoke (24 cases)
-	//    + divergent/adversarial answers across ALL THREE versions (phase2.v1, phase2.v2, phase2.v3).
-	type scoreProbe struct {
-		Bundle       string `json:"bundle"`
-		CaseID       string `json:"case_id"`
-		Answer       string `json:"answer"`
-		Version      string `json:"version"`
-		FinishReason string `json:"finish_reason"`
-	}
-	var probes []scoreProbe
+	// 3. Score all reference answers in zh-core (120 cases) + zh-smoke (24 cases) across all 3 versions.
 	bundlesData := map[string]map[string]any{}
 	contexts := map[string]*Context{}
+	totalCases := 0
 	for _, bname := range []string{"zh-core.json", "zh-smoke.json"} {
 		raw, err := fs.ReadFile(embedded.BenchmarksFS(), "benchmarks/bundles/"+bname)
 		if err != nil {
@@ -268,120 +190,124 @@ sys.stdout.write(json.dumps(out))
 			t.Fatalf("PrepareBundleBytes %s: %v", bname, err)
 		}
 		bundlesData[bname] = doc
+		contexts[bname] = ctx
+		policy := mapField(doc, "answer_policy")
 		for _, rc := range doc["cases"].([]any) {
+			totalCases++
 			c := rc.(map[string]any)
 			cid := stringField(c, "case_id")
 			refAns := stringField(c, "reference_answer")
 			for _, ver := range SupportedVersions {
-				probes = append(probes, scoreProbe{Bundle: bname, CaseID: cid, Answer: refAns, Version: ver})
+				res, err := ctx.Score(cid, refAns, policy, ver, "")
+				if err != nil {
+					t.Fatalf("Score(%s, %s, %s): %v", bname, cid, ver, err)
+				}
+				if res["quality_state"] != "pass" {
+					t.Errorf("reference answer failed: %s/%s@%s => %+v", bname, cid, ver, res)
+				}
+				wantVer := ver
+				if ver == LegacyVersion {
+					wantVer = RevisionVersion
+				}
+				if res["scorer_version"] != wantVer || res["scorer_sha256"] != ScorerHash(ver) {
+					t.Errorf("scorer identity mismatch on %s/%s@%s: %+v", bname, cid, ver, res)
+				}
 			}
 		}
-		contexts[bname] = ctx
 	}
-	// Add explicit divergence and adversarial edge cases (including Round-2 instruction-17 & instruction-16).
-	adversarial := []scoreProbe{
-		{Bundle: "zh-core.json", CaseID: "instruction-17", Answer: "  1. 第一步\n  2. 第二步\n  3. 第三步\n", Version: LegacyVersion},
-		{Bundle: "zh-core.json", CaseID: "instruction-17", Answer: "  1. 第一步\n  2. 第二步\n  3. 第三步\n", Version: RevisionVersion},
-		{Bundle: "zh-core.json", CaseID: "instruction-17", Answer: "  1. 第一步\n  2. 第二步\n  3. 第三步\n", Version: ScorerVersion},
-		{Bundle: "zh-core.json", CaseID: "instruction-16", Answer: "apı 文档", Version: ScorerVersion},
-		{Bundle: "zh-core.json", CaseID: "instruction-16", Answer: "ıapi 文档", Version: ScorerVersion},
-		{Bundle: "zh-core.json", CaseID: "math-01", Answer: "+12.30 元。", Version: LegacyVersion},
-		{Bundle: "zh-core.json", CaseID: "math-01", Answer: "1e-7", Version: RevisionVersion},
-		{Bundle: "zh-core.json", CaseID: "math-01", Answer: "not-a-number", Version: ScorerVersion, FinishReason: "length"},
-		{Bundle: "zh-core.json", CaseID: "structured-01", Answer: `{"bad": 1}`, Version: ScorerVersion},
-		{Bundle: "zh-core.json", CaseID: "qa-01", Answer: "**错误答案**。", Version: ScorerVersion},
-		{Bundle: "zh-core.json", CaseID: "classification-01", Answer: "「错误」", Version: ScorerVersion},
+	if totalCases != 144 {
+		t.Fatalf("expected 144 cases (120 zh-core + 24 zh-smoke), got %d", totalCases)
 	}
-	probes = append(probes, adversarial...)
 
-	reqBytes, err := json.Marshal(probes)
-	if err != nil {
-		t.Fatal(err)
-	}
-	const pyScoreBatch = `
-import json, os, pathlib, sys
-from inferyard.analysis.scoring import ScoringContext
-from inferyard.contracts.validation import json_bytes
+	// 4. Explicit phase2.v1/.v2/.v3 divergence and adversarial edge regressions.
+	corePolicy := mapField(bundlesData["zh-core.json"], "answer_policy")
+	coreCtx := contexts["zh-core.json"]
 
-root = pathlib.Path(os.environ["INFERYARD_REPO_ROOT"])
-probes = json.loads(sys.stdin.read())
-bundles = {}
-ctxs = {}
-for name in ("zh-core.json", "zh-smoke.json"):
-    doc = json.loads((root / "benchmarks/bundles" / name).read_text(encoding="utf-8"))
-    bundles[name] = doc
-    ctx = ScoringContext()
-    ctx.prepare(doc["cases"])
-    ctxs[name] = ctx
-
-out = []
-for p in probes:
-    fr = p["finish_reason"] or None
-    res = ctxs[p["bundle"]].score(
-        p["case_id"], p["answer"], bundles[p["bundle"]]["answer_policy"], p["version"], finish_reason=fr
-    )
-    out.append(json_bytes(res).decode("utf-8"))
-sys.stdout.write(json.dumps(out))
-`
-	pyRaw := runPythonCLI(t, pyScoreBatch, reqBytes)
-	var pyResults []string
-	if err := json.Unmarshal(pyRaw, &pyResults); err != nil {
-		t.Fatal(err)
-	}
-	if len(pyResults) != len(probes) {
-		t.Fatalf("result count mismatch: got %d, want %d", len(pyResults), len(probes))
-	}
-	for i, p := range probes {
-		policy := mapField(bundlesData[p.Bundle], "answer_policy")
-		gotMap, err := contexts[p.Bundle].Score(p.CaseID, p.Answer, policy, p.Version, p.FinishReason)
+	// Indented instruction-17 reference answer: phase2.v3 strips line edges per answer_policy -> pass;
+	// phase2.v1 and phase2.v2 keep leading spaces -> fail!
+	indentedInst17 := "  稳筑根基护服务畅行\n  快推迭代促目标早成\n  省简流程使协作更轻\n  安守底线让变更透明\n"
+	for _, tc := range []struct {
+		ver, wantState string
+	}{
+		{LegacyVersion, "fail"},
+		{RevisionVersion, "fail"},
+		{ScorerVersion, "pass"},
+	} {
+		res, err := coreCtx.Score("instruction-17", indentedInst17, corePolicy, tc.ver, "")
 		if err != nil {
-			t.Fatalf("Go Score(%+v): %v", p, err)
+			t.Fatalf("instruction-17@%s: %v", tc.ver, err)
 		}
-		gotBytes, err := canonicaljson.MarshalCompact(gotMap)
+		if res["quality_state"] != tc.wantState {
+			t.Errorf("instruction-17 indented @%s = %v, want %s", tc.ver, res["quality_state"], tc.wantState)
+		}
+	}
+
+	for _, tc := range []struct {
+		caseID, answer, ver, finishReason, wantState string
+	}{
+		{"instruction-17", "  1. 第一步\n  2. 第二步\n  3. 第三步\n", LegacyVersion, "", "fail"},
+		{"instruction-17", "  1. 第一步\n  2. 第二步\n  3. 第三步\n", RevisionVersion, "", "fail"},
+		{"instruction-17", "  1. 第一步\n  2. 第二步\n  3. 第三步\n", ScorerVersion, "", "fail"},
+		{"instruction-16", "apı 文档", ScorerVersion, "", "fail"},
+		{"instruction-16", "ıapi 文档", ScorerVersion, "", "fail"},
+		{"math-01", "+12.30 元。", LegacyVersion, "", "fail"},
+		{"math-01", "1e-7", RevisionVersion, "", "fail"},
+		{"math-01", "not-a-number", ScorerVersion, "length", "fail"},
+		{"structured-01", `{"bad": 1}`, ScorerVersion, "", "fail"},
+		{"qa-01", "**错误答案**。", ScorerVersion, "", "fail"},
+		{"classification-01", "「错误」", ScorerVersion, "", "fail"},
+	} {
+		res, err := coreCtx.Score(tc.caseID, tc.answer, corePolicy, tc.ver, tc.finishReason)
 		if err != nil {
-			t.Fatalf("MarshalCompact(%+v): %v", p, err)
+			t.Fatalf("Score(%+v): %v", tc, err)
 		}
-		if string(gotBytes) != pyResults[i] {
-			t.Fatalf("parity mismatch for %+v:\nGO: %s\nPY: %s", p, string(gotBytes), pyResults[i])
+		if res["quality_state"] != tc.wantState {
+			t.Errorf("Score(%s@%s) = %v, want %s", tc.caseID, tc.ver, res["quality_state"], tc.wantState)
 		}
 	}
 }
 
-func TestSVGInspectionParityWithPython(t *testing.T) {
-	samples := []string{
-		"",
-		"no svg here",
-		"<think><svg></svg></think>\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"5\"/></svg>\n```",
-		"Here is your diagram:\n<?xml version=\"1.0\"?>\n<!-- bad -- comment --->\n<svg width=\"10\" height=\"10\"><rect/></svg>\ntrailing text",
-		"<!DOCTYPE svg><svg></svg>",
-		"<div><span><svg></svg></span></div>",
-		"<svg><unclosed></svg>",
-		"<html xmlns=\"http://www.w3.org/1999/xhtml\"><svg/></html>",
+func TestSVGInspectionContract(t *testing.T) {
+	cases := []struct {
+		name       string
+		input      string
+		wantStatus string
+		wantSubstr string
+	}{
+		{"empty", "", "not_found", ""},
+		{"no_svg", "no svg here", "not_found", ""},
+		{
+			"strip_think_and_fenced_svg",
+			"<think><svg></svg></think>\n```svg\n<svg xmlns=\"http://www.w3.org/2000/svg\"><circle r=\"5\"/></svg>\n```",
+			"ok",
+			`<circle r="5"/>`,
+		},
+		{
+			"xml_pi_and_bad_comment",
+			"Here is your diagram:\n<?xml version=\"1.0\"?>\n<!-- bad -- comment --->\n<svg width=\"10\" height=\"10\"><rect/></svg>\ntrailing text",
+			"ok",
+			`<svg width="10" height="10"><rect/></svg>`,
+		},
+		{"doctype_svg", "<!DOCTYPE svg><svg></svg>", "malformed", ""},
+		{"nested_in_div", "<div><span><svg></svg></span></div>", "malformed", ""},
+		{"malformed_unclosed", "<svg><unclosed></svg>", "malformed", ""},
+		{"xhtml_wrapped", "<html xmlns=\"http://www.w3.org/1999/xhtml\"><svg/></html>", "malformed", ""},
 	}
-	reqBytes, _ := json.Marshal(samples)
-	const pySVG = `
-import json, sys
-from inferyard.reporting.svg_extract import inspect_svg_content
-samples = json.loads(sys.stdin.read())
-sys.stdout.write(json.dumps([inspect_svg_content(s) for s in samples]))
-`
-	raw := runPythonCLI(t, pySVG, reqBytes)
-	var want []struct {
-		Status string  `json:"status"`
-		SVG    *string `json:"svg"`
-		Bytes  int     `json:"bytes"`
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got := InspectSVGContent(tc.input)
+			if got.Status != tc.wantStatus {
+				t.Fatalf("status = %q, want %q (full=%+v)", got.Status, tc.wantStatus, got)
+			}
+			if tc.wantStatus == "ok" {
+				if got.SVG == nil || !strings.Contains(*got.SVG, tc.wantSubstr) || got.Bytes != len(*got.SVG) {
+					t.Fatalf("unexpected ok SVG result: %+v", got)
+				}
+			} else if got.SVG != nil {
+				t.Fatalf("expected nil SVG for status %q, got %q", got.Status, *got.SVG)
+			}
+		})
 	}
-	if err := json.Unmarshal(raw, &want); err != nil {
-		t.Fatal(err)
-	}
-	for i, s := range samples {
-		got := InspectSVGContent(s)
-		w := want[i]
-		if got.Status != w.Status || got.Bytes != w.Bytes || (got.SVG == nil) != (w.SVG == nil) || (got.SVG != nil && *got.SVG != *w.SVG) {
-			t.Errorf("SVG sample[%d] mismatch:\n  got:  %+v\n  want: %+v", i, got, w)
-		}
-	}
-	// Verify >512KB rejection matches Python.
 	big := "<svg>" + strings.Repeat("a", MaxSVGBytes) + "</svg>"
 	if got := InspectSVGContent(big); got.Status != "too_large" {
 		t.Errorf("oversized SVG status = %q, want too_large", got.Status)

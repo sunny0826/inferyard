@@ -3,127 +3,186 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/timing"
+	"inferyard/internal/evidence"
+	"inferyard/internal/reporting"
+	"inferyard/internal/scoring"
 )
 
-const progressFixturePy = `
-import io, json, sys
-from contextlib import redirect_stdout
-from copy import deepcopy
-from pathlib import Path
-from inferyard import SCHEMA_VERSION
-from inferyard.analysis.scoring import ScoringContext, score_case
-from inferyard.cli import main as cli_main
-from inferyard.config.loader import load_config
-from inferyard.config.single_plan import compile_single_plan
-from inferyard.contracts.engine_profiles import PRISM_BUILD
-from inferyard.contracts.engine_timing import capture_timings
-from inferyard.contracts.validation import json_bytes
-from inferyard.evidence.journal import TrialJournal
-from inferyard.reporting.studio_report import write_studio_report
+func buildProgressFixtures(t *testing.T, root, goBin string, env []string) map[string]string {
+	t.Helper()
+	base := canonicalTempDir(t)
+	initWS := func(path string, bundleNames ...string) {
+		args := []string{"init", "--out", path}
+		for _, b := range bundleNames {
+			args = append(args, "--bundle", b)
+		}
+		if code, out, stderr := runCLI(t, root, env, goBin, args...); code != 0 {
+			t.Fatalf("init %s failed (%d): %s\n%s", path, code, stderr, out)
+		}
+	}
 
-base = Path(sys.argv[1]).resolve()
+	freshWS := filepath.Join(base, "fresh 'ws' 01")
+	initWS(freshWS)
 
-def init_ws(path: Path, *bundles: str) -> None:
-    argv = ["init", "--out", str(path), *[a for b in bundles for a in ("--bundle", b)]]
-    buf = io.StringIO()
-    with redirect_stdout(buf):
-        code = cli_main(argv)
-    if code != 0:
-        raise RuntimeError(f"init failed ({code}): {buf.getvalue()}")
+	extWS := filepath.Join(base, "ext-ws")
+	extRes := filepath.Join(base, "ext-results")
+	extRep := filepath.Join(base, "ext-reports")
+	initWS(extWS, "zh-smoke")
+	mustWriteCanonicalJSON(t, filepath.Join(extWS, "preflight", "device-1", "device-preflight.json"), map[string]any{
+		"kind": "device_preflight.v1", "hardware": map[string]any{"platform": "Darwin"},
+		"recommendation": map[string]any{"status": "recommended"},
+	})
+	bp := filepath.Join(extWS, "bundles", "zh-smoke.json")
+	cand := filepath.Join(extWS, "candidates", "zh-smoke-1", "candidate.toml")
+	_ = os.MkdirAll(filepath.Dir(cand), 0o755)
+	_ = os.WriteFile(cand, []byte("# candidate\n"), 0o600)
+	mustWriteCanonicalJSON(t, filepath.Join(filepath.Dir(cand), "preparation.json"), map[string]any{
+		"kind": "config_candidate.v1", "schema_version": int64(3), "bundle": bp, "candidate": cand,
+	})
+	cfgp := filepath.Join(extWS, "bound", "zh-smoke-1", "config.toml")
+	_ = os.MkdirAll(filepath.Dir(cfgp), 0o755)
+	_ = os.WriteFile(cfgp, []byte("# bound\n"), 0o600)
+	mustWriteCanonicalJSON(t, filepath.Join(filepath.Dir(cfgp), "preparation.json"), map[string]any{
+		"kind": "config_binding.v1", "schema_version": int64(3), "candidate": cand, "config": cfgp,
+	})
 
-def wjson(path: Path, doc: dict) -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(json_bytes(doc))
+	rawBnd, err := os.ReadFile(bp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	scCtx := scoring.NewContext()
+	bundle, err := scCtx.PrepareBundleBytes(rawBnd)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lb := loadBaseFixtureConfig(t, root)
+	cfg := cloneMapJSON(t, lb.Config)
+	cfg["schema_version"] = int64(evidence.SchemaVersion)
+	cfg["model"].(map[string]any)["display_name"] = "progress-cli-parity-model"
+	cfg["generation"].(map[string]any)["seed_support"] = "supported"
+	cfg["conditions"].(map[string]any)["cache_policy"] = "disabled"
+	cfg["conditions"].(map[string]any)["model_loaded"] = true
+	cfg["bundle"] = map[string]any{"path": bp, "version": bundle["version"]}
+	cfg["output"].(map[string]any)["root"] = extRes
 
-fresh_ws = base / "fresh 'ws' 01"
-init_ws(fresh_ws)
+	plan, err := config.CompileSinglePlan(cfg, bundle, "")
+	if err != nil {
+		t.Fatalf("CompileSinglePlan: %v", err)
+	}
+	envDoc := map[string]any{
+		"platform": "Linux", "architecture": "x86_64", "kernel": "fixture-kernel",
+		"os_release": map[string]any{"ID": "fixture", "VERSION_ID": "1"},
+		"cpu_flags": []any{"fixture_flag"}, "scaling_driver": "fixture_driver",
+		"cpu_model": "Fixture CPU 8-Core", "logical_cpus": int64(8),
+		"memory_total_bytes": int64(32) << 30, "ac_online": true, "profile": "balanced",
+		"governor": "powersave", "epp": "balance_performance",
+		"swap_pages": map[string]any{"pswpin": int64(0), "pswpout": int64(0)},
+	}
+	rid := "20260101T000004Z-complete"
+	j := openFixtureJournal(t, extRes, plan, 0, cfg, bundle, rid, "single")
+	_ = j.Observe("environment", "start", "", cloneMapJSON(t, envDoc))
+	_ = j.Observe("environment", "end", "", cloneMapJSON(t, envDoc))
+	_ = j.Observe("service_properties", "post_idle", "", map[string]any{"build_info": evidence.PrismBuild, "total_slots": int64(1)})
+	_ = j.Observe("identity", "post_probe", "", map[string]any{"verification": "verified", "source": "fixture"})
 
-ext_ws, ext_res, ext_rep = base / "ext-ws", base / "ext-results", base / "ext-reports"
-init_ws(ext_ws, "zh-smoke")
-wjson(ext_ws / "preflight/device-1/device-preflight.json", {
-    "kind": "device_preflight.v1", "hardware": {"platform": "Darwin"}, "recommendation": {"status": "recommended"},
-})
-bp = ext_ws / "bundles/zh-smoke.json"
-cand = ext_ws / "candidates/zh-smoke-1/candidate.toml"
-cand.parent.mkdir(parents=True, exist_ok=True); cand.write_text("# candidate\n", encoding="utf-8")
-wjson(cand.parent / "preparation.json", {"kind": "config_candidate.v1", "schema_version": 3, "bundle": str(bp), "candidate": str(cand)})
-cfgp = ext_ws / "bound/zh-smoke-1/config.toml"
-cfgp.parent.mkdir(parents=True, exist_ok=True); cfgp.write_text("# bound\n", encoding="utf-8")
-wjson(cfgp.parent / "preparation.json", {"kind": "config_binding.v1", "schema_version": 3, "candidate": str(cand), "config": str(cfgp)})
+	var cur int64 = 1_000_000_000
+	policy := bundle["answer_policy"].(map[string]any)
+	for i, item := range bundle["cases"].([]any) {
+		c := item.(map[string]any)
+		rq := fmt.Sprintf("%s:formal:%d", rid, i+1)
+		t0, t1 := cur, cur+20_000_000
+		cur = t1 + 50_000_000
+		ans, _ := c["reference_answer"].(string)
+		if ans == "" {
+			ans = "ok"
+		}
+		body := map[string]any{
+			"model":      cfg["model"].(map[string]any)["display_name"],
+			"messages":   []any{map[string]any{"role": "user", "content": c["prompt"]}},
+			"stream":     true,
+			"generation": cfg["generation"],
+		}
+		if err := j.PrepareRequest(map[string]any{"request_id": rq, "phase": "formal", "ordinal": int64(i + 1), "body": body}); err != nil {
+			t.Fatal(err)
+		}
+		scoreRes, err := scCtx.Score(c["case_id"].(string), ans, policy, scoring.ScorerVersion, "stop")
+		if err != nil {
+			t.Fatal(err)
+		}
+		tm := timing.CaptureTimings(map[string]any{"cache_n": int64(0), "prompt_n": int64(18), "predicted_n": int64(12), "prompt_ms": 10.0, "predicted_ms": 20.0}, true)
+		for _, ev := range []map[string]any{
+			{"event_type": "request_started", "phase": "formal", "request_id": rq, "monotonic_ns": t0 - 1, "data": map[string]any{"case_id": c["case_id"], "plan_index": int64(i), "attempt": int64(1), "body": body}},
+			{"event_type": "arrival_capture", "phase": "formal", "request_id": rq, "monotonic_ns": t0, "data": map[string]any{"streaming": true, "source": "decoded_delta"}},
+			{"event_type": "http_response", "phase": "formal", "request_id": rq, "monotonic_ns": t0 + 1_000_000, "data": map[string]any{"status_code": int64(200)}},
+			{"event_type": "block_arrived", "phase": "formal", "request_id": rq, "monotonic_ns": t0 + 2_000_000, "data": map[string]any{"index": int64(1), "channel": "content"}},
+			{"event_type": "content", "phase": "formal", "request_id": rq, "monotonic_ns": t0 + 2_000_000, "data": map[string]any{"text": ans}},
+			{"event_type": "usage", "phase": "formal", "request_id": rq, "monotonic_ns": t1 - 3_000_000, "data": map[string]any{"completion_tokens": int64(12), "prompt_tokens": int64(18), "source": "endpoint.usage", "scope": "completion_tokens"}},
+			{"event_type": "finish", "phase": "formal", "request_id": rq, "monotonic_ns": t1 - 2_000_000, "data": map[string]any{"raw_finish_reason": "stop"}},
+			{"event_type": "engine_timings", "phase": "formal", "request_id": rq, "monotonic_ns": t1 - 1_000_000, "data": tm},
+			{"event_type": "protocol_end", "phase": "formal", "request_id": rq, "monotonic_ns": t1, "data": map[string]any{}},
+			{"event_type": "request_finished", "phase": "formal", "request_id": rq, "monotonic_ns": t1, "data": map[string]any{
+				"execution_state": "completed", "raw_finish_reason": "stop", "budget_exhausted": false,
+				"error_category": nil, "protocol_complete": true, "t_send_ns": t0,
+				"t_first_content_ns": t0 + 2_000_000, "t_first_answer_ns": t0 + 2_000_000, "t_terminal_ns": t1,
+				"content": ans, "reasoning": "", "completion_tokens": int64(12),
+				"token_source": "endpoint.usage", "token_scope": "completion_tokens",
+			}},
+			{"event_type": "score", "phase": "scoring", "request_id": rq, "monotonic_ns": t1 + 1_000_000, "data": scoreRes},
+		} {
+			if err := j.AppendEvent(ev); err != nil {
+				t.Fatalf("AppendEvent(%v): %v", ev["event_type"], err)
+			}
+		}
+	}
+	_ = j.AppendMemory(map[string]any{
+		"phase": "formal", "request_id": nil, "metric_name": "system_mem_available",
+		"value": int64(8) << 30, "unit": "bytes", "source": "fixture",
+		"read_started_ns": int64(1_000_000_010), "read_finished_ns": int64(1_000_000_011),
+		"server_pid": nil, "process_start_ticks": nil, "missing_reason": nil,
+	})
+	_ = j.AppendEvent(map[string]any{"event_type": "run_stopped", "phase": "finalizing", "request_id": nil, "monotonic_ns": cur + 100_000_000, "data": map[string]any{"reason": "plan_finished"}})
+	if _, err := j.Seal(evidence.TrialSealOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = j.Close()
+	if _, err := reporting.WriteStudioReport([]string{filepath.Join(extRes, rid)}, filepath.Join(extRep, "summary-1")); err != nil {
+		t.Fatalf("WriteStudioReport: %v", err)
+	}
 
-bundle = json.loads(bp.read_text(encoding="utf-8"))
-cfg = load_config(Path("cli/tests/fixtures/config/valid.toml")).config.to_dict()
-cfg["schema_version"], cfg["model"]["display_name"] = SCHEMA_VERSION, "progress-cli-parity-model"
-cfg["generation"]["seed_support"] = "supported"
-cfg["conditions"].update(cache_policy="disabled", model_loaded=True)
-cfg["bundle"] = {"path": str(bp), "version": bundle["version"]}
-cfg["output"]["root"] = str(ext_res)
-plan = compile_single_plan(cfg, bundle)
-env_doc = {
-    "platform": "Linux", "architecture": "x86_64", "kernel": "fixture-kernel",
-    "os_release": {"ID": "fixture", "VERSION_ID": "1"}, "cpu_flags": ["fixture_flag"],
-    "scaling_driver": "fixture_driver", "cpu_model": "Fixture CPU 8-Core", "logical_cpus": 8,
-    "memory_total_bytes": 32 * 1024**3, "ac_online": True, "profile": "balanced",
-    "governor": "powersave", "epp": "balance_performance", "swap_pages": {"pswpin": 0, "pswpout": 0},
+	uninit := filepath.Join(base, "uninitialized")
+	_ = os.MkdirAll(uninit, 0o755)
+	cprep := filepath.Join(base, "corrupt-prep")
+	_ = os.MkdirAll(cprep, 0o755)
+	_ = os.WriteFile(filepath.Join(cprep, "preparation.json"), []byte("{not json\n"), 0o600)
+	crep := filepath.Join(base, "corrupt-report")
+	initWS(crep, "zh-smoke")
+	_ = os.MkdirAll(filepath.Join(crep, "reports", "summary-1"), 0o755)
+	_ = os.WriteFile(filepath.Join(crep, "reports", "summary-1", "studio.json"), []byte("{broken\n"), 0o600)
+
+	return map[string]string{
+		"fresh_ws": freshWS, "ext_ws": extWS, "ext_results": extRes, "ext_reports": extRep,
+		"missing_reports": filepath.Join(base, "no-reports-yet"),
+		"missing_ws":      filepath.Join(base, "does-not-exist"),
+		"uninit_ws":       uninit, "corrupt_prep": cprep, "corrupt_report": crep,
+	}
 }
-rid = "20260101T000004Z-complete"
-st = TrialJournal(
-    ext_res, plan, plan["trials"][0]["trial_id"], deepcopy(cfg), bundle, run_id=rid, execution_mode="single",
-    scoring_context=ScoringContext(), configuration_source={"media_type": "application/json", "data": json_bytes(cfg), "missing_reason": None},
-)
-for s in ("start", "end"): st.observe("environment", deepcopy(env_doc), stage=s)
-st.observe("service_properties", {"build_info": PRISM_BUILD, "total_slots": 1}, stage="post_idle")
-st.observe("identity", {"verification": "verified", "source": "fixture"}, stage="post_probe")
-cur = 10**9
-for i, c in enumerate(bundle["cases"]):
-    rq, t0, t1, ans = f"{rid}:formal:{i+1}", cur, cur + 20_000_000, c["reference_answer"] or "ok"
-    cur = t1 + 50_000_000
-    body = {"model": cfg["model"]["display_name"], "messages": [{"role": "user", "content": c["prompt"]}], "stream": True, "generation": cfg["generation"]}
-    st.prepare_request(rq, "formal", i + 1, body)
-    for et, ph, d, ns in (
-        ("request_started", "formal", {"case_id": c["case_id"], "plan_index": i, "attempt": 1, "body": body}, t0 - 1),
-        ("arrival_capture", "formal", {"streaming": True, "source": "decoded_delta"}, t0),
-        ("http_response", "formal", {"status_code": 200}, t0 + 1_000_000),
-        ("block_arrived", "formal", {"index": 1, "channel": "content"}, t0 + 2_000_000),
-        ("content", "formal", {"text": ans}, t0 + 2_000_000),
-        ("usage", "formal", {"completion_tokens": 12, "prompt_tokens": 18, "source": "endpoint.usage", "scope": "completion_tokens"}, t1 - 3_000_000),
-        ("finish", "formal", {"raw_finish_reason": "stop"}, t1 - 2_000_000),
-        ("engine_timings", "formal", capture_timings({"cache_n": 0, "prompt_n": 18, "predicted_n": 12, "prompt_ms": 10.0, "predicted_ms": 20.0}, final=True), t1 - 1_000_000),
-        ("protocol_end", "formal", {}, t1),
-        ("request_finished", "formal", {"execution_state": "completed", "raw_finish_reason": "stop", "budget_exhausted": False, "error_category": None, "protocol_complete": True, "t_send_ns": t0, "t_first_content_ns": t0 + 2_000_000, "t_first_answer_ns": t0 + 2_000_000, "t_terminal_ns": t1, "content": ans, "reasoning": "", "completion_tokens": 12, "token_source": "endpoint.usage", "token_scope": "completion_tokens"}, t1),
-        ("score", "scoring", score_case(c, ans, bundle["answer_policy"]), t1 + 1_000_000),
-    ): st.event(et, ph, rq, d, monotonic_ns=ns)
-st.sample({"phase": "formal", "request_id": None, "metric_name": "system_mem_available", "value": 8 * 1024**3, "unit": "bytes", "source": "fixture", "read_started_ns": 10**9 + 10, "read_finished_ns": 10**9 + 11, "server_pid": None, "process_start_ticks": None, "missing_reason": None})
-st.event("run_stopped", "finalizing", None, {"reason": "plan_finished"}, monotonic_ns=cur + 10**8)
-st.seal(); st.close()
-write_studio_report([ext_res / rid], ext_rep / "summary-1")
 
-uninit = base / "uninitialized"; uninit.mkdir(parents=True)
-cprep = base / "corrupt-prep"; cprep.mkdir(parents=True); (cprep / "preparation.json").write_text("{not json\n", encoding="utf-8")
-crep = base / "corrupt-report"; init_ws(crep, "zh-smoke")
-(crep / "reports/summary-1").mkdir(parents=True, exist_ok=True); (crep / "reports/summary-1/studio.json").write_text("{broken\n", encoding="utf-8")
-
-print(json.dumps({
-    "fresh_ws": str(fresh_ws), "ext_ws": str(ext_ws), "ext_results": str(ext_res), "ext_reports": str(ext_rep),
-    "missing_reports": str(base / "no-reports-yet"), "missing_ws": str(base / "does-not-exist"),
-    "uninit_ws": str(uninit), "corrupt_prep": str(cprep), "corrupt_report": str(crep),
-}))
-`
-
-func TestW1b2aProgressCLICrossLanguageParity(t *testing.T) {
+func TestW1b2aProgressCLIBehaviorAndContracts(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
-	env := append(os.Environ(), "PYTHONPATH="+filepath.Join(root, "cli", "src"), "INFERYARD_NO_DAEMON=1")
+	env := append(os.Environ(), "INFERYARD_NO_DAEMON=1")
 
-	var fx map[string]string
-	if err := json.Unmarshal(runPyScript(t, root, progressFixturePy, t.TempDir()), &fx); err != nil {
-		t.Fatalf("parse fixture map: %v", err)
-	}
+	fx := buildProgressFixtures(t, root, goBin, env)
 
 	t.Run("help_flags", func(t *testing.T) {
 		for _, args := range [][]string{
@@ -132,12 +191,8 @@ func TestW1b2aProgressCLICrossLanguageParity(t *testing.T) {
 			{"progress", "--workspace", "x", "--help"},
 		} {
 			goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-			pyCode, pyOut, pyErr := runPyInferyard(t, root, env, args...)
-			if goCode != 0 || pyCode != 0 {
-				t.Fatalf("%v codes: go=%d (%q) py=%d (%q)", args, goCode, goErr, pyCode, pyErr)
-			}
-			if len(goOut) == 0 || len(pyOut) == 0 || len(goErr) != 0 || len(pyErr) != 0 {
-				t.Errorf("%v help streams: goOut=%d goErr=%q pyOut=%d pyErr=%q", args, len(goOut), goErr, len(pyOut), pyErr)
+			if goCode != 0 || len(goOut) == 0 || len(goErr) != 0 {
+				t.Fatalf("%v: code=%d outLen=%d stderr=%q", args, goCode, len(goOut), goErr)
 			}
 			for _, tok := range []string{"usage: inferyard progress", "-workspace", "-results", "-reports"} {
 				if !strings.Contains(string(goOut), tok) {
@@ -155,22 +210,15 @@ func TestW1b2aProgressCLICrossLanguageParity(t *testing.T) {
 			{"progress", "--workspace", "x", "--", "--help"},
 		} {
 			goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-			pyCode, pyOut, pyErr := runPyInferyard(t, root, env, args...)
-			if goCode != 2 || pyCode != 2 || len(goErr) == 0 || len(pyErr) == 0 {
-				t.Fatalf("%v codes/stderr: go=%d (%q) py=%d (%q)", args, goCode, goErr, pyCode, pyErr)
+			if goCode != 2 || len(goErr) == 0 {
+				t.Fatalf("%v code=%d stderr=%q, want 2 with stderr", args, goCode, goErr)
 			}
-			var gDoc, pDoc map[string]any
+			var gDoc map[string]any
 			if err := json.Unmarshal(goOut, &gDoc); err != nil {
 				t.Fatalf("%v go json: %v (%s)", args, err, goOut)
 			}
-			if err := json.Unmarshal(pyOut, &pDoc); err != nil {
-				t.Fatalf("%v py json: %v (%s)", args, err, pyOut)
-			}
-			if gDoc["command"] != "progress" || gDoc["status"] != pDoc["status"] || gDoc["completeness"] != pDoc["completeness"] {
-				t.Errorf("%v envelope mismatch:\nGO: %s\nPY: %s", args, goOut, pyOut)
-			}
-			if !strings.Contains(string(goOut), `"invalid_input"`) || !strings.Contains(string(pyOut), `"invalid_input"`) {
-				t.Errorf("%v missing invalid_input:\nGO: %s\nPY: %s", args, goOut, pyOut)
+			if gDoc["command"] != "progress" || gDoc["status"] != "blocked" || gDoc["completeness"] != "incomplete" || !strings.Contains(string(goOut), `"invalid_input"`) {
+				t.Errorf("%v unexpected envelope: %s", args, goOut)
 			}
 			details, _ := gDoc["details"].(map[string]any)
 			if reason, _ := details["reason"].(string); strings.TrimSpace(reason) == "" {
@@ -182,16 +230,11 @@ func TestW1b2aProgressCLICrossLanguageParity(t *testing.T) {
 	assertSuccess := func(t *testing.T, label string, args ...string) map[string]any {
 		t.Helper()
 		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-		pyCode, pyOut, pyErr := runPyInferyard(t, root, env, args...)
-		if goCode != 0 || pyCode != 0 {
-			t.Fatalf("%s codes: go=%d (%q) py=%d (%q)", label, goCode, goErr, pyCode, pyErr)
+		if goCode != 0 || len(goErr) != 0 {
+			t.Fatalf("%s code=%d stderr=%q out=%s", label, goCode, goErr, goOut)
 		}
-		if len(goErr) != 0 || len(pyErr) != 0 {
-			t.Errorf("%s expected empty stderr: go=%q py=%q", label, goErr, pyErr)
-		}
-		wantCanonical := canonicalizeJSON(t, "py "+label, pyOut)
-		if string(goOut) != wantCanonical {
-			t.Fatalf("%s raw canonical JSON mismatch:\nGO: %s\nPY: %s", label, goOut, wantCanonical)
+		if _, err := canonicaljson.ParseStrict(goOut); err != nil {
+			t.Fatalf("%s invalid canonical JSON: %v", label, err)
 		}
 		var doc map[string]any
 		if err := json.Unmarshal(goOut, &doc); err != nil {
@@ -213,7 +256,10 @@ func TestW1b2aProgressCLICrossLanguageParity(t *testing.T) {
 		}
 		symWS := filepath.Join(t.TempDir(), "ws-link")
 		if os.Symlink(fx["fresh_ws"], symWS) == nil {
-			assertSuccess(t, "symlink_ws", "progress", "--workspace", symWS)
+			symDoc := assertSuccess(t, "symlink_ws", "progress", "--workspace", symWS)
+			if symDoc["next_action"] != doc["next_action"] {
+				t.Errorf("symlink_ws next_action=%v want %v", symDoc["next_action"], doc["next_action"])
+			}
 		}
 	})
 
@@ -240,17 +286,16 @@ func TestW1b2aProgressCLICrossLanguageParity(t *testing.T) {
 			{"corrupt_studio_report", fx["corrupt_report"]},
 		} {
 			t.Run(tc.name, func(t *testing.T) {
-				args := []string{"progress", "--workspace", tc.ws}
-				goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-				pyCode, pyOut, pyErr := runPyInferyard(t, root, env, args...)
-				if goCode != 2 || pyCode != 2 {
-					t.Fatalf("%s codes: go=%d (%q) py=%d (%q)", tc.name, goCode, goErr, pyCode, pyErr)
+				goCode, goOut, goErr := runCLI(t, root, env, goBin, "progress", "--workspace", tc.ws)
+				if goCode != 2 {
+					t.Fatalf("%s code=%d (%q), want 2", tc.name, goCode, goErr)
 				}
-				if string(goErr) != string(pyErr) || string(goErr) != "progress blocked: workspace_artifact_unreadable\n" {
-					t.Errorf("%s stderr mismatch: go=%q py=%q", tc.name, goErr, pyErr)
+				if string(goErr) != "progress blocked: workspace_artifact_unreadable\n" {
+					t.Errorf("%s stderr=%q", tc.name, goErr)
 				}
-				if want := canonicalizeJSON(t, "py "+tc.name, pyOut); string(goOut) != want {
-					t.Errorf("%s envelope mismatch:\nGO: %s\nPY: %s", tc.name, goOut, want)
+				doc := decodeJSONMap(t, tc.name, goOut)
+				if doc["command"] != "progress" || doc["status"] != "blocked" || !strings.Contains(string(goOut), `"workspace_artifact_unreadable"`) {
+					t.Errorf("%s unexpected envelope: %s", tc.name, goOut)
 				}
 			})
 		}

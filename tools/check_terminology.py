@@ -5,7 +5,7 @@ Enforces the canonical bilingual standard in ``report/glossary.md`` across:
 - Studio l10n catalogs (``studio/internal/l10n/locales/*/{en,zh-Hans}.json``)
 - Studio production Go code (``studio/**/*.go`` excluding ``l10n`` and ``dots``)
 - Benchmark reports (``report/*.md``) and user-facing documentation
-- Benchmark catalog and CLI bundled data/help copy
+- Benchmark catalog and embedded data copy
 """
 
 from __future__ import annotations
@@ -47,14 +47,14 @@ RULES: tuple[Rule, ...] = (
         "mlx-lm-lowercase",
         _rx(r"\bMLX-LM\b"),
         "use lowercase 'mlx-lm' instead of 'MLX-LM' (report/glossary.md)",
-        frozenset({"l10n_en", "l10n_zh", "docs", "reports", "data", "cli_py", "studio_go"}),
+        frozenset({"l10n_en", "l10n_zh", "docs", "reports", "data", "studio_go"}),
         skip_files=frozenset({"report/glossary.md"}),
     ),
     Rule(
         "polystrata-pack-name",
         _rx(r"\bStrata Pack\b"),
         "use 'PolyStrata Pack' / 'PolyStrata 模型包' instead of 'Strata Pack' (report/glossary.md)",
-        frozenset({"l10n_en", "l10n_zh", "docs", "reports", "data", "cli_py"}),
+        frozenset({"l10n_en", "l10n_zh", "docs", "reports", "data"}),
         skip_files=frozenset({"report/glossary.md"}),
     ),
     Rule(
@@ -82,7 +82,7 @@ RULES: tuple[Rule, ...] = (
         "no-colloquial-slang",
         _rx(r"爆显存|炸显存|吐字|跑分|降智|满血|残血|阉割|翻车|劝退|拉胯|拉跨|侧车\s*MTP|掉\s*\d+\s*题|夹具"),
         "avoid colloquial hardware/LLM slang and translationese jargon ('夹具') in copy, docs, code, and reports (report/glossary.md)",
-        frozenset({"l10n_zh", "docs", "reports", "data", "cli_py", "studio_go"}),
+        frozenset({"l10n_zh", "docs", "reports", "data", "studio_go"}),
     ),
     Rule(
         "no-dense-zh",
@@ -314,10 +314,6 @@ def _collect_doc_paths(root: Path) -> list[tuple[Path, set[str]]]:
         "studio/README.md",
         "studio/tests/e2e/README.md",
         "studio/tests/ui/README.md",
-        "cli/README.md",
-        "cli/README.zh-CN.md",
-        "cli/CONTRIBUTING.md",
-        "cli/scripts/README.md",
         "benchmarks/README.md",
     ]
     for rel in static_docs:
@@ -361,20 +357,12 @@ def check_repo(root: Path) -> list[str]:
 
     for rel, skip_keys in (
         ("benchmarks/catalog.json", frozenset()),
-        ("cli/src/inferyard/data/methods.json", frozenset()),
-        ("cli/src/inferyard/data/metrics.json", frozenset({"unit"})),
+        ("internal/embedded/data/methods.json", frozenset()),
+        ("internal/embedded/data/metrics.json", frozenset({"unit"})),
     ):
         p = root / rel
         if p.is_file():
             violations.extend(_check_data_json(root, p, skip_keys=skip_keys))
-
-    cli_py_paths: list[Path] = []
-    for py_dir in (root / "cli" / "src", root / "cli" / "scripts"):
-        if py_dir.is_dir():
-            cli_py_paths.extend(sorted(py_dir.rglob("*.py")))
-    for p in cli_py_paths:
-        rel = p.relative_to(root).as_posix()
-        violations.extend(_check_text(rel, p.read_text(encoding="utf-8"), {"cli_py"}))
 
     return violations
 

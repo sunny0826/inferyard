@@ -11,33 +11,31 @@ import (
 func TestW1b2aReviewRegressionsSymlinkDotDotAndLoopback(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
-	env := append(os.Environ(), "PYTHONPATH="+filepath.Join(root, "cli", "src"), "INFERYARD_NO_DAEMON=1")
+	env := append(os.Environ(), "INFERYARD_NO_DAEMON=1")
 
-	validTOMLBytes, err := os.ReadFile(filepath.Join(root, "cli", "tests", "fixtures", "config", "valid.toml"))
-	if err != nil {
-		t.Fatalf("read valid.toml: %v", err)
-	}
+	validTOML := readValidTOMLFixture(t, root)
 
-	t.Run("loopback_case_and_ipv4_mapped_parity", func(t *testing.T) {
-		tmp := t.TempDir()
-		fixtureBundle := filepath.Join(root, "cli", "tests", "fixtures", "contracts", "bundle.valid.json")
+	t.Run("loopback_case_and_ipv4_mapped", func(t *testing.T) {
+		tmp := canonicalTempDir(t)
+		fixtureBundle := writeConfigParityBundle(t, root, tmp)
 		baseTOML := strings.Replace(
-			string(validTOMLBytes),
+			validTOML,
 			`path = "../contracts/bundle.valid.json"`,
 			`path = "`+filepath.ToSlash(fixtureBundle)+`"`,
 			1,
 		)
 
 		cases := []struct {
-			name     string
-			endpoint string
-			wantCode int
+			name       string
+			endpoint   string
+			wantCode   int
+			wantStatus string
 		}{
-			{"ipv4_control", "http://127.0.0.1:8080", 0},
-			{"uppercase_localhost", "http://LOCALHOST:8080", 0},
-			{"mixed_scheme_and_localhost", "HTTP://LocalHost:8080/", 0},
-			{"ipv4_mapped_loopback", "http://[::ffff:127.0.0.1]:8080", 0},
-			{"ipv4_mapped_non_loopback", "http://[::ffff:10.0.0.1]:8080", 2},
+			{"ipv4_control", "http://127.0.0.1:8080", 0, "prepared"},
+			{"uppercase_localhost", "http://LOCALHOST:8080", 0, "prepared"},
+			{"mixed_scheme_and_localhost", "HTTP://LocalHost:8080/", 0, "prepared"},
+			{"ipv4_mapped_loopback", "http://[::ffff:127.0.0.1]:8080", 0, "prepared"},
+			{"ipv4_mapped_non_loopback", "http://[::ffff:10.0.0.1]:8080", 2, "blocked"},
 		}
 		for _, tc := range cases {
 			t.Run(tc.name, func(t *testing.T) {
@@ -46,24 +44,23 @@ func TestW1b2aReviewRegressionsSymlinkDotDotAndLoopback(t *testing.T) {
 				if err := os.WriteFile(cfgPath, []byte(content), 0o600); err != nil {
 					t.Fatal(err)
 				}
-				args := []string{"config", "describe", "--candidate", cfgPath}
-				goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-				pyCode, pyOut, pyErr := runPyInferyard(t, root, env, args...)
-				if goCode != tc.wantCode || pyCode != tc.wantCode {
-					t.Fatalf("%s codes: go=%d (%q) py=%d (%q) want=%d", tc.name, goCode, goErr, pyCode, pyErr, tc.wantCode)
+				code, out, stderr := runCLI(t, root, env, goBin, "config", "describe", "--candidate", cfgPath)
+				if code != tc.wantCode {
+					t.Fatalf("%s exit=%d want %d (stderr=%q out=%s)", tc.name, code, tc.wantCode, stderr, out)
 				}
-				if g, p := canonicalizeJSON(t, "go "+tc.name, goOut), canonicalizeJSON(t, "py "+tc.name, pyOut); g != p {
-					t.Errorf("%s mismatch:\nGO: %s\nPY: %s", tc.name, g, p)
+				doc := decodeJSONMap(t, tc.name, out)
+				if doc["status"] != tc.wantStatus {
+					t.Errorf("%s status=%v want %q (out=%s)", tc.name, doc["status"], tc.wantStatus, out)
 				}
 			})
 		}
 	})
 
-	t.Run("symlink_dir_dotdot_traversal_parity", func(t *testing.T) {
+	t.Run("symlink_dir_dotdot_traversal", func(t *testing.T) {
 		if runtime.GOOS == "windows" {
 			t.Skip("POSIX directory symlink traversal test")
 		}
-		work := t.TempDir()
+		work := canonicalTempDir(t)
 		group := filepath.Join(work, "group")
 		subdir := filepath.Join(group, "subdir")
 		if err := os.MkdirAll(subdir, 0o755); err != nil {
@@ -72,19 +69,15 @@ func TestW1b2aReviewRegressionsSymlinkDotDotAndLoopback(t *testing.T) {
 		if err := os.Symlink(filepath.Join("group", "subdir"), filepath.Join(work, "current")); err != nil {
 			t.Fatal(err)
 		}
-		fixtureBundleBytes, err := os.ReadFile(filepath.Join(root, "cli", "tests", "fixtures", "contracts", "bundle.valid.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
 		remoteBundle := filepath.Join(group, "remote.json")
-		if err := os.WriteFile(remoteBundle, fixtureBundleBytes, 0o600); err != nil {
+		if err := os.WriteFile(remoteBundle, []byte(fixtureValidBundleJSON), 0o600); err != nil {
 			t.Fatal(err)
 		}
 
-		// 1. config describe --candidate current/../candidate.toml (run from work dir)
+		// 1. config describe --candidate current/../candidate.toml (resolved via group/subdir/.. = group/)
 		candPath := filepath.Join(group, "candidate.toml")
 		candContent := strings.Replace(
-			string(validTOMLBytes),
+			validTOML,
 			`path = "../contracts/bundle.valid.json"`,
 			`path = "remote.json"`,
 			1,
@@ -92,26 +85,22 @@ func TestW1b2aReviewRegressionsSymlinkDotDotAndLoopback(t *testing.T) {
 		if err := os.WriteFile(candPath, []byte(candContent), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		runPyInDir := func(dir string, args ...string) (int, []byte, []byte) {
-			exe, pyArgs := pythonExec(root, append([]string{"-B", "-m", "inferyard"}, args...)...)
-			return runCLI(t, dir, env, exe, pyArgs...)
+		code, out, stderr := runCLI(t, work, env, goBin, "config", "describe", "--candidate", "current/../candidate.toml")
+		if code != 0 {
+			t.Fatalf("candidate symlink/.. exit=%d (%q): %s", code, stderr, out)
 		}
-
-		args1 := []string{"config", "describe", "--candidate", "current/../candidate.toml"}
-		goCode, goOut, goErr := runCLI(t, work, env, goBin, args1...)
-		pyCode, pyOut, pyErr := runPyInDir(work, args1...)
-		if goCode != 0 || pyCode != 0 {
-			t.Fatalf("candidate symlink/.. codes: go=%d (%q) py=%d (%q)", goCode, goErr, pyCode, pyErr)
+		dCode, dOut, dErr := runCLI(t, work, env, goBin, "config", "describe", "--candidate", candPath)
+		if dCode != 0 {
+			t.Fatalf("direct candidate exit=%d (%q): %s", dCode, dErr, dOut)
 		}
-		if g, p := canonicalizeJSON(t, "go cand", goOut), canonicalizeJSON(t, "py cand", pyOut); g != p {
-			t.Errorf("candidate symlink/.. mismatch:\nGO: %s\nPY: %s", g, p)
+		if canonicalizeJSON(t, "symlink cand", out) != canonicalizeJSON(t, "direct cand", dOut) {
+			t.Errorf("symlink cand mismatch:\nSYM:    %s\nDIRECT: %s", out, dOut)
 		}
 
 		// 2. candidate TOML containing bundle.path = "current/../remote.json"
-		//    Create a symlink inside work (current -> group/subdir), candidate in work/rel.toml.
 		relCand := filepath.Join(work, "rel.toml")
 		relContent := strings.Replace(
-			string(validTOMLBytes),
+			validTOML,
 			`path = "../contracts/bundle.valid.json"`,
 			`path = "current/../remote.json"`,
 			1,
@@ -119,30 +108,28 @@ func TestW1b2aReviewRegressionsSymlinkDotDotAndLoopback(t *testing.T) {
 		if err := os.WriteFile(relCand, []byte(relContent), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		args2 := []string{"config", "describe", "--candidate", relCand}
-		goCode, goOut, goErr = runCLI(t, work, env, goBin, args2...)
-		pyCode, pyOut, pyErr = runPyInDir(work, args2...)
-		if goCode != 0 || pyCode != 0 {
-			t.Fatalf("bundle.path symlink/.. codes: go=%d (%q) py=%d (%q)", goCode, goErr, pyCode, pyErr)
+		code, out, stderr = runCLI(t, work, env, goBin, "config", "describe", "--candidate", relCand)
+		if code != 0 {
+			t.Fatalf("bundle.path symlink/.. exit=%d (%q): %s", code, stderr, out)
 		}
-		if g, p := canonicalizeJSON(t, "go rel", goOut), canonicalizeJSON(t, "py rel", pyOut); g != p {
-			t.Errorf("bundle.path symlink/.. mismatch:\nGO: %s\nPY: %s", g, p)
+		relDoc := decodeJSONMap(t, "symlink bundle", out)
+		if relDoc["status"] != "prepared" {
+			t.Errorf("expected status=prepared, got %s", out)
 		}
 
-		// 3. progress --workspace current/../ws (initialized via Python inferyard init)
+		// 3. progress --workspace current/../ws matches direct progress --workspace <group/ws>.
 		wsPath := filepath.Join(group, "ws")
-		initCode, _, initErr := runPyInDir(root, "init", "--out", wsPath)
+		initCode, _, initErr := runCLI(t, root, env, goBin, "init", "--out", wsPath)
 		if initCode != 0 {
-			t.Fatalf("python inferyard init failed (%d): %s", initCode, initErr)
+			t.Fatalf("inferyard init failed (%d): %s", initCode, initErr)
 		}
-		args3 := []string{"progress", "--workspace", "current/../ws"}
-		goCode, goOut, goErr = runCLI(t, work, env, goBin, args3...)
-		pyCode, pyOut, pyErr = runPyInDir(work, args3...)
-		if goCode != 0 || pyCode != 0 {
-			t.Fatalf("progress symlink/.. codes: go=%d (%q) py=%d (%q)", goCode, goErr, pyCode, pyErr)
+		directCode, directOut, directErr := runCLI(t, work, env, goBin, "progress", "--workspace", wsPath)
+		symCode, symOut, symErr := runCLI(t, work, env, goBin, "progress", "--workspace", "current/../ws")
+		if directCode != 0 || symCode != 0 {
+			t.Fatalf("progress codes: direct=%d (%q) sym=%d (%q)", directCode, directErr, symCode, symErr)
 		}
-		if g, p := canonicalizeJSON(t, "go progress", goOut), canonicalizeJSON(t, "py progress", pyOut); g != p {
-			t.Errorf("progress symlink/.. mismatch:\nGO: %s\nPY: %s", g, p)
+		if canonicalizeJSON(t, "direct progress", directOut) != canonicalizeJSON(t, "sym progress", symOut) {
+			t.Errorf("progress symlink/.. mismatch:\nSYM:    %s\nDIRECT: %s", symOut, directOut)
 		}
 	})
 }

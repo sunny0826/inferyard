@@ -128,40 +128,8 @@ func TestCatalogAddEndToEndAndEndpointOverrides(t *testing.T) {
 	}
 }
 
-const pyCatalogAddParityDriver = `
-import json, sys
-from pathlib import Path
-from inferyard.catalog.curation import CatalogAddOptions, add_catalog_entry
-from inferyard.provisioning import model_resolve
-
-req = json.loads(sys.stdin.read())
-hf_payload, ms_payload = req["hf_payload"], req["ms_payload"]
-model_resolve.resolve_model_url = lambda url, **_kw: ms_payload if "modelscope.cn" in url else hf_payload
-res = add_catalog_entry(
-    source_url=req["source_url"],
-    model_id=req["model_id"],
-    models_dir=Path(req["models_dir"]),
-    options=CatalogAddOptions(
-        artifact_id=req.get("artifact_id") or None,
-        title=req.get("title") or None,
-        engine=req.get("engine") or "llama-cpp",
-        quantization=req.get("quantization") or "",
-        probe_modelscope_mirror=not bool(req.get("no_mirror_probe", False)),
-    ),
-)
-cat_doc = json.loads((Path(req["models_dir"]) / "catalog.json").read_text(encoding="utf-8"))
-sys.stdout.write(json.dumps({"result": res, "catalog": cat_doc}))
-`
-
-func TestCatalogAddCrossLanguageParity(t *testing.T) {
-	modelsDir := FindRepoModelsDir()
-	if modelsDir == "" {
-		t.Skip("repo models/ directory not found")
-	}
-	repoRoot := filepath.Dir(modelsDir)
+func TestCatalogAddResolverWritesSchemaValidEntry(t *testing.T) {
 	goDir := makeEmptyModelsDir(t)
-	pyDir := makeEmptyModelsDir(t)
-
 	hfPayload := sampleHFGGUF(int64(2500000000))
 	msPayload := sampleMSGGUF(int64(2500000000))
 	sourceURL := "https://huggingface.co/unsloth/Demo-GGUF/blob/main/Demo-Q4_K_M.gguf"
@@ -178,38 +146,28 @@ func TestCatalogAddCrossLanguageParity(t *testing.T) {
 		},
 	})
 	if err != nil {
-		t.Fatalf("Go AddCatalogEntry: %v", err)
+		t.Fatalf("AddCatalogEntry: %v", err)
 	}
-
-	pyReq, _ := json.Marshal(map[string]any{
-		"source_url": sourceURL, "model_id": "demo-7b", "models_dir": pyDir,
-		"artifact_id": "model-demo-7b-q4km", "quantization": "Q4_K_M", "engine": "llama-cpp",
-		"hf_payload": hfPayload, "ms_payload": msPayload,
-	})
-	pyOut := runPythonCLI(t, repoRoot, pyReq, "-c", pyCatalogAddParityDriver)
-	var pyPayload struct {
-		Result  CatalogAddResult `json:"result"`
-		Catalog map[string]any   `json:"catalog"`
+	if goRes.Status != "added" || goRes.ArtifactID != "model-demo-7b-q4km" || goRes.PreferredSource.Platform != "modelscope" {
+		t.Fatalf("unexpected AddCatalogEntry result: %+v", goRes)
 	}
-	if err := json.Unmarshal(pyOut, &pyPayload); err != nil {
-		t.Fatalf("decode python catalog add: %v", err)
+	if goRes.MirrorProbe["status"] != "matched" {
+		t.Fatalf("unexpected mirror_probe: %+v", goRes.MirrorProbe)
 	}
-
-	goResJSON, _ := json.Marshal(goRes)
-	var goResNorm, pyResNorm any
-	_ = json.Unmarshal(goResJSON, &goResNorm)
-	pyResJSON, _ := json.Marshal(pyPayload.Result)
-	_ = json.Unmarshal(pyResJSON, &pyResNorm)
-	if !reflect.DeepEqual(goResNorm, pyResNorm) {
-		t.Fatalf("AddCatalogEntry result mismatch:\n got=%#v\nwant=%#v", goResNorm, pyResNorm)
+	ver, err := VerifyModelsDir(goDir)
+	if err != nil || len(ver.Errors) != 0 {
+		t.Fatalf("VerifyModelsDir after add: err=%v errors=%v", err, ver.Errors)
 	}
-
-	goCatRaw, _ := os.ReadFile(filepath.Join(goDir, "catalog.json"))
-	pyCatRaw, _ := os.ReadFile(filepath.Join(pyDir, "catalog.json"))
-	var goCat, pyCat any
-	_ = json.Unmarshal(goCatRaw, &goCat)
-	_ = json.Unmarshal(pyCatRaw, &pyCat)
-	if !reflect.DeepEqual(goCat, pyCat) {
-		t.Fatalf("catalog.json mismatch:\n got=%#v\nwant=%#v", goCat, pyCat)
+	raw, err := os.ReadFile(filepath.Join(goDir, "catalog.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var catDoc map[string]any
+	if err := json.Unmarshal(raw, &catDoc); err != nil {
+		t.Fatal(err)
+	}
+	models := catDoc["models"].([]any)
+	if len(models) != 1 {
+		t.Fatalf("expected 1 model family in catalog.json, got %d", len(models))
 	}
 }

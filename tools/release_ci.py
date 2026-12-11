@@ -8,7 +8,6 @@ import hashlib
 import json
 import os
 import re
-import tomllib
 import urllib.error
 import urllib.request
 from pathlib import Path
@@ -31,34 +30,15 @@ def validate_version(
     ref_type: str,
     ref_name: str,
 ) -> dict[str, str]:
-    cli_version = tomllib.loads(
-        (root / "cli/pyproject.toml").read_text(encoding="utf-8")
-    )["project"]["version"]
-    if not re.fullmatch(r"\d+\.\d+\.\d+", cli_version):
-        raise SystemExit(f"invalid cli version (expected X.Y.Z): {cli_version}")
-    init_match = re.search(
-        r"^__version__\s*=\s*['\"]([^'\"]+)['\"]",
-        (root / "cli/src/inferyard/__init__.py").read_text(encoding="utf-8"),
-        re.M,
-    )
-    if not init_match:
-        raise SystemExit("__version__ missing in cli/src/inferyard/__init__.py")
-    init_version = init_match.group(1)
-    studio_version_path = root / "studio/VERSION"
-    if not studio_version_path.is_file():
-        raise SystemExit("studio version missing in studio/VERSION")
-    studio_version = studio_version_path.read_text(encoding="utf-8").strip()
-    if not studio_version:
-        raise SystemExit("studio version missing in studio/VERSION")
-    if not re.fullmatch(r"\d+\.\d+\.\d+", studio_version):
-        raise SystemExit(
-            f"invalid studio version in studio/VERSION (expected X.Y.Z): {studio_version}"
-        )
-    if len({cli_version, init_version, studio_version}) != 1:
-        raise SystemExit(
-            f"version mismatch: cli={cli_version} init={init_version} studio={studio_version}"
-        )
-    expected_tag = f"v{cli_version}"
+    version_path = root / "studio/VERSION"
+    if not version_path.is_file():
+        raise SystemExit("release version missing in studio/VERSION")
+    version = version_path.read_text(encoding="utf-8").strip()
+    if not version:
+        raise SystemExit("release version missing in studio/VERSION")
+    if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+        raise SystemExit(f"invalid release version in studio/VERSION (expected X.Y.Z): {version}")
+    expected_tag = f"v{version}"
     if ref_type == "tag" and ref_name != expected_tag:
         raise SystemExit(f"tag mismatch: ref={ref_name} expected={expected_tag}")
     is_release_tag = ref == f"refs/tags/{expected_tag}"
@@ -70,7 +50,7 @@ def validate_version(
     if event_name == "push" and not is_tag_push:
         raise SystemExit(f"unexpected push ref: {ref} expected=refs/tags/{expected_tag}")
     return {
-        "version": cli_version,
+        "version": version,
         "tag": expected_tag,
         "allow_release": str(allow_release).lower(),
         "is_tag_push": str(is_tag_push).lower(),
@@ -140,6 +120,21 @@ def verify_dmg_entries(mount_point: Path) -> None:
         raise SystemExit(f"unexpected DMG entries: {entries}")
 
 
+_REQUIRED_STUDIO_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
+    (
+        "inferyard-studio-v*-darwin-arm64.dmg",
+        re.compile(r"^inferyard-studio-v(\d+\.\d+\.\d+)-darwin-arm64\.dmg$"),
+    ),
+    (
+        "inferyard-studio-v*-linux-amd64.tar.gz",
+        re.compile(r"^inferyard-studio-v(\d+\.\d+\.\d+)-linux-amd64\.tar\.gz$"),
+    ),
+    (
+        "inferyard-studio-v*-windows-amd64.exe",
+        re.compile(r"^inferyard-studio-v(\d+\.\d+\.\d+)-windows-amd64\.exe$"),
+    ),
+)
+
 _REQUIRED_INFERYARDD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
     ("inferyardd-v*-darwin-arm64", re.compile(r"^inferyardd-v(\d+\.\d+\.\d+)-darwin-arm64$")),
     ("inferyardd-v*-darwin-amd64", re.compile(r"^inferyardd-v(\d+\.\d+\.\d+)-darwin-amd64$")),
@@ -163,7 +158,7 @@ _REQUIRED_INFERYARD_PATTERNS: tuple[tuple[str, re.Pattern[str]], ...] = (
 )
 
 
-def _validate_go_binary_assets(
+def _validate_asset_group(
     names: list[str],
     kind: str,
     patterns: tuple[tuple[str, re.Pattern[str]], ...],
@@ -187,19 +182,16 @@ def _validate_go_binary_assets(
     return next(iter(versions))
 
 
-def generate_sha256sums(assets_dir: Path, *, expected_count: int = 15) -> Path:
+def generate_sha256sums(assets_dir: Path, *, expected_count: int = 13) -> Path:
     files = sorted(p for p in assets_dir.iterdir() if p.is_file() and p.name != "SHA256SUMS")
     names = [p.name for p in files]
-    inferyardd_version = _validate_go_binary_assets(
-        names, "inferyardd", _REQUIRED_INFERYARDD_PATTERNS
-    )
-    inferyard_version = _validate_go_binary_assets(
-        names, "inferyard", _REQUIRED_INFERYARD_PATTERNS
-    )
-    if inferyardd_version != inferyard_version:
+    studio_version = _validate_asset_group(names, "studio", _REQUIRED_STUDIO_PATTERNS)
+    inferyardd_version = _validate_asset_group(names, "inferyardd", _REQUIRED_INFERYARDD_PATTERNS)
+    inferyard_version = _validate_asset_group(names, "inferyard", _REQUIRED_INFERYARD_PATTERNS)
+    if len({studio_version, inferyardd_version, inferyard_version}) != 1:
         raise SystemExit(
-            "mismatched Go binary release versions: "
-            f"inferyardd={inferyardd_version} inferyard={inferyard_version}"
+            "mismatched release asset versions: "
+            f"studio={studio_version} inferyardd={inferyardd_version} inferyard={inferyard_version}"
         )
     if len(files) != expected_count:
         raise SystemExit(f"expected {expected_count} release assets, got {names}")

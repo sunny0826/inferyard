@@ -5,10 +5,6 @@ on:
       - "v*"
   workflow_dispatch:
     inputs:
-      publish_pypi:
-        description: Also publish CLI wheel and sdist to PyPI via Trusted Publishing
-        type: boolean
-        default: false
       draft:
         description: Create a Draft GitHub Release instead of publishing immediately
         type: boolean
@@ -35,12 +31,10 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            cli/pyproject.toml
-            cli/src/inferyard/__init__.py
             studio/VERSION
             tools/release_ci.py
           sparse-checkout-cone-mode: false
-      - name: Read and validate CLI and Studio versions
+      - name: Read and validate release version
         id: version
         shell: bash
         env:
@@ -57,56 +51,6 @@ jobs:
           MACOS_SELF_HOSTED_RUNNER: ${{ vars.MACOS_SELF_HOSTED_RUNNER }}
           REPOSITORY: ${{ github.repository }}
         run: python3 tools/release_ci.py select-darwin-runner
-
-  cli:
-    needs: metadata
-    runs-on: ubuntu-24.04
-    timeout-minutes: 20
-    permissions:
-      contents: read
-    env:
-      MISE_DISABLE_TOOLS: go
-    defaults:
-      run:
-        working-directory: cli
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          persist-credentials: false
-      - uses: jdx/mise-action@6be3c7ed4c21d4f76b208d351d95aac273ebb76d # v5.2.4
-      - name: Cache uv
-        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6
-        with:
-          path: ~/.cache/uv
-          key: uv-${{ runner.os }}-${{ hashFiles('cli/uv.lock') }}
-          restore-keys: |
-            uv-${{ runner.os }}-
-      - run: mise exec -- uv sync --frozen
-      - run: mise exec -- uv run --frozen ruff check src tests scripts hatch_build.py
-      - run: mise exec -- uv run --frozen python scripts/export_schemas.py --check
-      - run: mise exec -- uv run --frozen pytest -n auto -q
-      - name: Build CLI wheel and sdist
-        run: mise exec -- uv build --out-dir dist/cli
-      - name: Smoke-test installed wheel in a clean environment
-        shell: bash
-        env:
-          EXPECTED_VERSION: ${{ needs.metadata.outputs.version }}
-        run: |
-          smoke_venv="$RUNNER_TEMP/inferyard-cli-smoke"
-          mise exec -- uv venv "$smoke_venv"
-          mise exec -- uv pip install --python "$smoke_venv/bin/python" dist/cli/*.whl
-          "$smoke_venv/bin/inferyard" --help > /dev/null
-          "$smoke_venv/bin/inferyard" --versions > "$RUNNER_TEMP/versions.json"
-          "$smoke_venv/bin/inferyard" --schema studio_report > "$RUNNER_TEMP/studio_report.schema.json"
-          mise exec -- python ../tools/release_ci.py verify-cli-smoke
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
-        with:
-          name: cli-dist
-          path: |
-            cli/dist/cli/*.whl
-            cli/dist/cli/*.tar.gz
-          retention-days: 1
-          if-no-files-found: error
 
   studio:
     name: Studio (${{ matrix.target }})
@@ -265,39 +209,12 @@ jobs:
           retention-days: 1
           if-no-files-found: error
 
-  pypi:
-    needs: [metadata, cli, studio]
-    if: >-
-      needs.metadata.outputs.allow_release == 'true' &&
-      (needs.metadata.outputs.is_tag_push == 'true' ||
-        (github.event_name == 'workflow_dispatch' && inputs.publish_pypi == true && inputs.draft != true))
-    runs-on: ubuntu-24.04
-    timeout-minutes: 10
-    environment:
-      name: pypi
-      url: https://pypi.org/p/inferyard
-    permissions:
-      id-token: write
-    steps:
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: cli-dist
-          path: pypi-packages
-      - name: Publish CLI wheel and sdist using Trusted Publishing
-        uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # release/v1
-        with:
-          packages-dir: pypi-packages/
-          attestations: true
-
   github-release:
-    needs: [metadata, cli, studio, pypi]
+    needs: [metadata, studio]
     if: >-
-      always() &&
       needs.metadata.result == 'success' &&
-      needs.cli.result == 'success' &&
       needs.studio.result == 'success' &&
-      needs.metadata.outputs.allow_release == 'true' &&
-      (needs.pypi.result == 'success' || needs.pypi.result == 'skipped')
+      needs.metadata.outputs.allow_release == 'true'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     environment: github-release
@@ -308,15 +225,11 @@ jobs:
         with:
           persist-credentials: false
           sparse-checkout: |
-            cli/CHANGELOG.md
+            CHANGELOG.md
             tools/release_ci.py
             tools/release_manifest.py
             tools/release_notes.py
           sparse-checkout-cone-mode: false
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
-        with:
-          name: cli-dist
-          path: release-assets
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           pattern: studio-dist-*
@@ -356,7 +269,7 @@ jobs:
           SOURCE_COMMIT: ${{ github.sha }}
         run: |
           gh api "repos/$GH_REPO/releases/generate-notes" -f tag_name="$TAG" -f target_commitish="$SOURCE_COMMIT" --jq .body > generated-notes.md
-          python3 tools/release_notes.py --version "$VERSION" --changelog cli/CHANGELOG.md --generated generated-notes.md --out release-notes.md
+          python3 tools/release_notes.py --version "$VERSION" --changelog CHANGELOG.md --generated generated-notes.md --out release-notes.md
       - name: Publish GitHub Release
         shell: bash
         env:

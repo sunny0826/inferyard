@@ -4,7 +4,8 @@
 # Preserve model outputs and sealed validation files byte for byte.
 validation/** -text -whitespace
 benchmarks/bundles/zh-context-speed.json linguist-generated=true
-# Exported from runtime definitions by cli/scripts/export_schemas.py.
-cli/schemas/*.schema.json linguist-generated=true
-cli/src/inferyard/data/methods.json linguist-generated=true
-cli/src/inferyard/data/metrics.json linguist-generated=true
+# Exported from runtime definitions by cmd/export-schemas.
+schemas/*.schema.json linguist-generated=true
+internal/embedded/data/methods.json linguist-generated=true
+internal/embedded/data/metrics.json linguist-generated=true
+internal/embedded/data/community/profile/*.json linguist-generated=true

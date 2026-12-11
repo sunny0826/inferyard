@@ -22,27 +22,8 @@ func TestNativeE2CRound1LogTailRedaction(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX crashing service script test")
 	}
-	repoPy := findRepoPython(t)
-	if repoPy == "" {
-		t.Skip("repo python not found")
-	}
 	h, _, peer := startNativeAgentForTest(t)
-	binDir := t.TempDir()
-	fakeEngine := filepath.Join(binDir, "llama-server")
-	script := fmt.Sprintf(`#!%s
-import sys, time
-for idx in range(1, 13):
-    sys.stderr.write(f"boot line {idx}\n")
-sys.stderr.write("proxy=https://admin:topsecret123@proxy.corp:8080\n")
-sys.stderr.write("\x1b[31mauth Header Bearer sk-secretkey123456 --api-key=mysecretval\x1b[0m\n")
-sys.stderr.write("fatal exit\n")
-sys.stderr.flush()
-time.sleep(0.15)
-sys.exit(2)
-`, repoPy)
-	if err := os.WriteFile(fakeEngine, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeEngine := writeFakeLlamaWrapper(t, "crash_secrets", "")
 	modelFile := filepath.Join(t.TempDir(), "demo.gguf")
 	writeMinimalGGUF(t, modelFile)
 
@@ -88,24 +69,9 @@ func TestNativeE2CRound1StartupTimeoutKillsChildProcessTree(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX process tree test")
 	}
-	repoPy := findRepoPython(t)
-	if repoPy == "" {
-		t.Skip("repo python not found")
-	}
 	h, _, peer := startNativeAgentForTest(t)
 	childMeta := filepath.Join(t.TempDir(), "child.json")
-	fakeEngine := filepath.Join(t.TempDir(), "llama-server")
-	script := fmt.Sprintf(`#!%s
-import json, subprocess, sys, time
-from inferyard.platforms.identity import process_start_ticks
-child = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(60)"])
-with open(%q, "w", encoding="utf-8") as fh:
-    json.dump({"pid": child.pid, "ticks": process_start_ticks(child.pid)}, fh)
-time.sleep(60)
-`, repoPy, childMeta)
-	if err := os.WriteFile(fakeEngine, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeEngine := writeFakeLlamaWrapper(t, "timeout_tree", childMeta)
 	modelFile := filepath.Join(t.TempDir(), "demo.gguf")
 	writeMinimalGGUF(t, modelFile)
 
@@ -142,37 +108,8 @@ func TestNativeE2CRound1RunningSamplesMemoryAndLateServedModel(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX fake llama-server script test")
 	}
-	repoPy := findRepoPython(t)
-	if repoPy == "" {
-		t.Skip("repo python not found")
-	}
 	_, _, peer := startNativeAgentForTest(t)
-	fakeEngine := filepath.Join(t.TempDir(), "llama-server")
-	script := fmt.Sprintf(`#!%s
-import http.server, json, sys, time
-port = 18080
-args = sys.argv[1:]
-for i, a in enumerate(args):
-    if a == "--port" and i + 1 < len(args):
-        port = int(args[i + 1])
-started = time.monotonic()
-class H(http.server.BaseHTTPRequestHandler):
-    def do_GET(self):
-        if self.path == "/health":
-            self.send_response(200); self.end_headers(); self.wfile.write(b'{"status":"ok"}')
-        elif self.path == "/v1/models":
-            if time.monotonic() - started < 1.0:
-                self.send_response(503); self.end_headers()
-            else:
-                self.send_response(200); self.end_headers(); self.wfile.write(json.dumps({"data":[{"id":"late-model"}]}).encode())
-        else:
-            self.send_response(404); self.end_headers()
-    def log_message(self, *a): pass
-http.server.ThreadingHTTPServer(("127.0.0.1", port), H).serve_forever()
-`, repoPy)
-	if err := os.WriteFile(fakeEngine, []byte(script), 0o755); err != nil {
-		t.Fatal(err)
-	}
+	fakeEngine := writeFakeLlamaWrapper(t, "late_model", "")
 	modelFile := filepath.Join(t.TempDir(), "demo.gguf")
 	writeMinimalGGUF(t, modelFile)
 
@@ -228,21 +165,7 @@ func TestNativeE2CRound1QueuedConfigFrozenAndGracefulCloseCancelsQueue(t *testin
 	defer slowSrv.Close()
 
 	// Copy valid.toml to a mutable temp directory along with its referenced bundle fixture.
-	srcCfg := filepath.Clean(filepath.Join("..", "..", "..", "cli", "tests", "fixtures", "config", "valid.toml"))
-	srcBundle, err := filepath.Abs(filepath.Join("..", "..", "..", "cli", "tests", "fixtures", "contracts", "bundle.valid.json"))
-	if err != nil {
-		t.Fatalf("abs bundle: %v", err)
-	}
-	cfgBytes, err := os.ReadFile(srcCfg)
-	if err != nil {
-		t.Fatalf("read valid.toml: %v", err)
-	}
-	tmpCfgDir := t.TempDir()
-	tmpCfg := filepath.Join(tmpCfgDir, "bench.toml")
-	mutated := strings.ReplaceAll(string(cfgBytes), `../contracts/bundle.valid.json`, filepath.ToSlash(srcBundle))
-	if err := os.WriteFile(tmpCfg, []byte(mutated), 0o600); err != nil {
-		t.Fatal(err)
-	}
+	tmpCfg, mutated := writeTestValidCandidateTOML(t)
 
 	agent1, err := NewAgent(AgentOptions{
 		StateDir:       h.stateDir,

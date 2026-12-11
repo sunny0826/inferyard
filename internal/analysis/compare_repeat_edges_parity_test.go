@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-func TestCompareTrialsAdditionalModesParity(t *testing.T) {
+func TestCompareTrialsAdditionalModes(t *testing.T) {
 	t.Run("config_cache_policy_factor", func(t *testing.T) {
 		left := makeCompareTrial(0, "config", "cache_policy")
 		right := makeCompareTrial(1, "config", "cache_policy")
@@ -15,7 +15,10 @@ func TestCompareTrialsAdditionalModesParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials cache_policy: %v", err)
 		}
-		assertParity(t, "cache_policy", got, runPyCompareTrials(t, left, right, CompareTrialsOptions{}))
+		assertCanonicalValid(t, "cache_policy", got)
+		if asBool(got["comparison_eligible"]) || len(asStringSlice(got["blockers"])) == 0 {
+			t.Fatalf("expected cache_policy without cache_sequence_evidence to report blockers, got %#v", got["blockers"])
+		}
 	})
 
 	t.Run("perf_first_event_and_block_gap_modes", func(t *testing.T) {
@@ -62,7 +65,11 @@ func TestCompareTrialsAdditionalModesParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials first_event: %v", err)
 		}
-		assertParity(t, "perf_first_event", gotFE, runPyCompareTrials(t, left, right, optsFE))
+		assertCanonicalValid(t, "perf_first_event", gotFE)
+		obsR := asMapSlice(right.Summary["metric_observations"])
+		if !ContextualMetricEligible(gotFE, obsR[1], "") {
+			t.Fatalf("expected L01 contextually eligible with first_event_assessments")
+		}
 
 		bgAssess := map[string]any{
 			"block_gap_assessments": map[string]any{
@@ -76,11 +83,14 @@ func TestCompareTrialsAdditionalModesParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("CompareTrials block_gap: %v", err)
 		}
-		assertParity(t, "perf_block_gap", gotBG, runPyCompareTrials(t, left, right, optsBG))
+		assertCanonicalValid(t, "perf_block_gap", gotBG)
+		if !ContextualMetricEligible(gotBG, obsR[len(obsR)-1], "c1") {
+			t.Fatalf("expected L05 within_request_p50 contextually eligible with block_gap_assessments")
+		}
 	})
 }
 
-func TestEngineCompareRunSetRejectionsParity(t *testing.T) {
+func TestEngineCompareRunSetRejections(t *testing.T) {
 	planSHA := "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	defVers := map[string]any{"measurement": "phase2.v4", "scoring": "phase2.v3", "comparison": "engine-comparison.v2"}
 	plan := map[string]any{
@@ -133,75 +143,49 @@ func TestEngineCompareRunSetRejectionsParity(t *testing.T) {
 		t.Fatalf("ComparisonSlots: %v", err)
 	}
 	got := BuildEngineComparisonRunSet(plan, slots, runs, nil, true)
-	_, stdin := roundtripStrict(t, map[string]any{"plan": plan, "runs": runs})
-	script := `
-import json, sys
-from inferyard.analysis.engine_comparison_runset import build_run_set
-from inferyard.config.comparison_plan import comparison_slots
-from inferyard.contracts.validation import json_bytes
-p = json.loads(sys.stdin.read())
-slots = comparison_slots(p["plan"])
-sys.stdout.buffer.write(json_bytes(build_run_set(p["plan"], slots, p["runs"], [], plan_hash_ok=True)))
-`
-	assertParity(t, "build_run_set_rejections", got, runPython(t, script, stdin))
+	assertCanonicalValid(t, "build_run_set_rejections", got)
+	if asBool(got["eligible"]) {
+		t.Fatal("expected run set with duplicate/same-pid/unplanned/broken-handoff to be ineligible")
+	}
+	diags := asMapSlice(got["diagnostics"])
+	if len(diags) < 4 {
+		t.Fatalf("expected >=4 rejection diagnostics, got %#v", diags)
+	}
 }
 
-func TestRepetitionMetricsEdgeCasesParity(t *testing.T) {
-	runPyRep := func(t *testing.T, plan map[string]any, pyRuns []map[string]any) []byte {
-		t.Helper()
-		_, stdin := roundtripStrict(t, map[string]any{"plan": plan, "trials": pyRuns})
-		script := `
-import json, sys
-from inferyard.analysis.repetition_metrics import repetition_metrics
-from inferyard.contracts.validation import json_bytes
-p = json.loads(sys.stdin.read())
-sys.stdout.buffer.write(json_bytes(repetition_metrics(p["plan"], p["trials"])))
-`
-		return runPython(t, script, stdin)
-	}
-
+func TestRepetitionMetricsEdgeCases(t *testing.T) {
 	t.Run("missing_repeat", func(t *testing.T) {
-		plan, trials, pyRuns := makeRepetitionFixture(t)
+		plan, trials, _ := makeRepetitionFixture(t)
 		got, err := ComputeRepetitionMetrics(plan, trials[:2])
 		if err != nil {
 			t.Fatalf("ComputeRepetitionMetrics missing: %v", err)
 		}
-		assertParity(t, "rep_missing", got, runPyRep(t, plan, pyRuns[:2]))
+		assertCanonicalValid(t, "rep_missing", got)
+		if len(got) != 1 || asInt64(got[0]["expected_repeats"]) != 4 || asString(asMap(got[0]["S03"])["reason"]) != "incomplete_or_unscorable_repeat_group" {
+			t.Fatalf("unexpected missing_repeat group: %#v", got)
+		}
 	})
 
 	t.Run("incomplete_repeat", func(t *testing.T) {
-		plan, trials, pyRuns := makeRepetitionFixture(t)
+		plan, trials, _ := makeRepetitionFixture(t)
 		trials[1].Summary["completeness"] = "incomplete"
-		pyRuns[1]["summary"].(map[string]any)["completeness"] = "incomplete"
 		got, err := ComputeRepetitionMetrics(plan, trials)
 		if err != nil {
 			t.Fatalf("ComputeRepetitionMetrics incomplete: %v", err)
 		}
-		assertParity(t, "rep_incomplete", got, runPyRep(t, plan, pyRuns))
+		assertCanonicalValid(t, "rep_incomplete", got)
+		if len(got) != 1 || asString(asMap(got[0]["S03"])["reason"]) != "incomplete_or_unscorable_repeat_group" {
+			t.Fatalf("expected incomplete_or_unscorable_repeat_group when repeat 1 is incomplete: %#v", got)
+		}
 	})
 
 	t.Run("case_order_mismatch", func(t *testing.T) {
-		plan, trials, pyRuns := makeRepetitionFixture(t)
+		plan, trials, _ := makeRepetitionFixture(t)
 		planTrials := plan["trials"].([]map[string]any)
 		planTrials[1]["case_order"] = []string{"c-qa-2", "c-qa-1", "c-perf-1"}
 		_, err := ComputeRepetitionMetrics(plan, trials)
 		if err == nil || !strings.Contains(err.Error(), "repetition_case_order_mismatch") {
 			t.Fatalf("expected repetition_case_order_mismatch error, got %v", err)
-		}
-		_, stdin := roundtripStrict(t, map[string]any{"plan": plan, "trials": pyRuns})
-		script := `
-import json, sys
-from inferyard.analysis.repetition_metrics import repetition_metrics
-p = json.loads(sys.stdin.read())
-try:
-    repetition_metrics(p["plan"], p["trials"])
-    sys.stdout.write("NO_ERROR")
-except Exception as exc:
-    sys.stdout.write(str(exc))
-`
-		pyOut := string(runPython(t, script, stdin))
-		if !strings.Contains(pyOut, "repetition_case_order_mismatch") {
-			t.Fatalf("expected python repetition_case_order_mismatch, got %q", pyOut)
 		}
 	})
 }

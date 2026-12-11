@@ -172,16 +172,16 @@
       "tier": "L1",
       "summary": "Resumable HTTP Range downloads recover .part files across mid-stream disconnects, verify SHA-256 before atomic publish, and reject tampered payloads.",
       "entrypoints": [
-        "mise:test",
+        "mise:test:go-core",
         "mise:test:studio:all",
         "mise:regress:local"
       ],
       "evidence": [
         {
-          "file": "cli/tests/integration/test_provisioning_and_proxy_e2e.py",
+          "file": "internal/provisioning/transfer_test.go",
           "symbols": [
-            "test_resumable_part_download_survives_midstream_drop_and_verifies_sha256",
-            "test_tampered_sha256_rejected_without_publishing_artifact"
+            "TestParallelRangeTransfer10MiBAndOutOfOrder",
+            "TestResume416PartPreservationAndChecksumCleanup"
           ]
         },
         {
@@ -235,16 +235,17 @@
       "tier": "L2",
       "summary": "Public Hugging Face and ModelScope URL pinning/resolution and real small-model acquisition work end-to-end on live networks.",
       "entrypoints": [
-        "mise:test",
+        "mise:test:go-core",
         "mise:test:studio:all",
         "mise:regress:hardware",
         "workflow:.github/workflows/nightly.yml::model-e2e"
       ],
       "evidence": [
         {
-          "file": "cli/tests/unit/test_node_downloads.py",
+          "file": "internal/provisioning/model_acquire_test.go",
           "symbols": [
-            "test_model_worker_resolves_repositories_and_accepts_pinned_direct_links"
+            "TestRewriteModelScopeLegacyURLAndResolve",
+            "TestAcquireSingleGGUFNinferAndUnpinned"
           ]
         },
         {

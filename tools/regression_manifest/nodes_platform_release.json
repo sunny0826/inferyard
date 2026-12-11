@@ -6,7 +6,7 @@
       "tier": "L1",
       "summary": "Go Hub <-> remote node (Go inferyardd) loopback pairing, mTLS control/RPC, bidirectional SSE tunnel, and offline remote report sync work cleanly.",
       "entrypoints": [
-        "mise:test",
+        "mise:test:go-core",
         "mise:test:studio:all",
         "mise:test:studio:e2e",
         "mise:regress:local"
@@ -95,7 +95,7 @@
       "tier": "L1",
       "summary": "Go inferyardd handles Control v2 upgrade, v0.0.46 manual transition, node revocation, superseded clean exit, and platform autostart manifests render without host side effects.",
       "entrypoints": [
-        "mise:test",
+        "mise:test:go-core",
         "mise:test:studio:all",
         "mise:test:studio:e2e",
         "mise:regress:local"
@@ -217,15 +217,22 @@
       "tier": "L1",
       "summary": "External downloads route through explicit download proxies while loopback health probes bypass proxies even with NO_PROXY cleared.",
       "entrypoints": [
-        "mise:test",
+        "mise:test:go-core",
         "mise:test:studio:all",
         "mise:regress:local"
       ],
       "evidence": [
         {
-          "file": "cli/tests/integration/test_provisioning_and_proxy_e2e.py",
+          "file": "internal/provisioning/transfer_test.go",
           "symbols": [
-            "test_proxy_isolation_downloads_use_explicit_proxy_while_loopback_probes_bypass"
+            "TestProxyValidationBypassSubprocessAndOutputDir",
+            "TestCrossOriginAuthStripRedirectRefreshAndTransient503"
+          ]
+        },
+        {
+          "file": "internal/adapters/http_sse_test.go",
+          "symbols": [
+            "TestLoopbackClientSecurityAndTransport"
           ]
         },
         {
@@ -310,7 +317,7 @@
       "id": "INV-PLAT-01",
       "domain": "cross_platform_ci",
       "tier": "L1",
-      "summary": "Windows Studio Go tests and CLI pytest run cleanly without Unix-permission failures on Nightly Windows runners.",
+      "summary": "Windows Studio Go tests and Go CLI core tests run cleanly without Unix-permission failures on Nightly Windows runners.",
       "entrypoints": [
         "workflow:.github/workflows/nightly.yml::cli-tests",
         "workflow:.github/workflows/nightly.yml::studio-tests",
@@ -318,9 +325,9 @@
       ],
       "evidence": [
         {
-          "file": "cli/tests/integration/test_windows_platform.py",
+          "file": "internal/platforms/device_check_test.go",
           "symbols": [
-            "test_wrong_native_identity_blocks"
+            "TestWindowsDiskFreeQueryPath"
           ]
         },
         {
@@ -349,13 +356,13 @@
       ],
       "evidence": [
         {
-          "file": "cli/tests/packaging/ci_model_e2e.py",
+          "file": "tools/model_e2e/ci_model_e2e.py",
           "symbols": [
             "main"
           ]
         },
         {
-          "file": "cli/tests/packaging/linux_candidate.py",
+          "file": "tools/model_e2e/linux_candidate.py",
           "symbols": [
             "prepare_linux_candidate"
           ]
@@ -378,14 +385,23 @@
       "id": "INV-REL-01",
       "domain": "packaging_and_release",
       "tier": "L3",
-      "summary": "Release builds exclude --debug-ui and --dev-* flags, enforce version and release manifest integrity, and verify cross-OS artifacts.",
+      "summary": "Release builds exclude --debug-ui and --dev-* flags, enforce pure-Go binary boundaries, single version and release manifest integrity, and verify cross-OS artifacts.",
       "entrypoints": [
         "mise:lint:studio",
+        "mise:test:go-core",
         "mise:test:tools",
-        "workflow:.github/workflows/release.yml::cli",
-        "workflow:.github/workflows/release.yml::studio"
+        "workflow:.github/workflows/release.yml::metadata",
+        "workflow:.github/workflows/release.yml::studio",
+        "workflow:.github/workflows/release.yml::github-release"
       ],
       "evidence": [
+        {
+          "file": "cmd/inferyard/boundaries_test.go",
+          "symbols": [
+            "TestHeadlessBinariesDoNotDependOnMyGoOrGUI",
+            "TestRootInternalAndCLIDoNotDependOnStudio"
+          ]
+        },
         {
           "file": "studio/options_release_test.go",
           "symbols": [
@@ -402,6 +418,12 @@
           "file": "tools/test_release.py",
           "symbols": [
             "test_guardrails_reject_dirty_non_main_existing_tag_and_merge_mismatch"
+          ]
+        },
+        {
+          "file": "tools/test_release_ci.py",
+          "symbols": [
+            "test_required_go_binary_patterns_match_supported_targets_and_workflow"
           ]
         },
         {

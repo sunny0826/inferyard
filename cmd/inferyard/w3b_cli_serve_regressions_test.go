@@ -10,12 +10,11 @@ import (
 	"path/filepath"
 	"runtime"
 	"slices"
-	"strings"
 	"testing"
 	"time"
 )
 
-func TestW3bServePrepareRepeatAndBracketCPUParity(t *testing.T) {
+func TestW3bServePrepareRepeatAndBracketCPU(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -27,37 +26,37 @@ func TestW3bServePrepareRepeatAndBracketCPUParity(t *testing.T) {
 
 	// 1. Repeat serve prepare into the same --out directory updates serve-plan.json (2048 -> 4096).
 	goOut := filepath.Join(tmp, "repeat-go")
-	pyOut := filepath.Join(tmp, "repeat-py")
 	for _, ctxSize := range []string{"2048", "4096"} {
 		gCode, gStdout, gStderr := runCLI(t, root, env, goBin,
 			"serve", "prepare", "--model", gguf, "--engine", llamaExe,
 			"--context-size", ctxSize, "--port", "48945", "--out", goOut,
 		)
-		pCode, pStdout, pStderr := runW2bPythonCLI(t, root, env,
-			"serve", "prepare", "--model", gguf, "--engine", llamaExe,
-			"--context-size", ctxSize, "--port", "48945", "--out", pyOut,
-		)
-		if gCode != 0 || pCode != 0 {
-			t.Fatalf("repeat ctx=%s exit go=%d (%s) py=%d (%s)", ctxSize, gCode, gStderr, pCode, pStderr)
+		if gCode != 0 {
+			t.Fatalf("repeat ctx=%s exit=%d (%s) stdout=%s", ctxSize, gCode, gStderr, gStdout)
 		}
-		if strings.ReplaceAll(canonicalizeJSON(t, "go repeat", gStdout), goOut, "<OUT>") !=
-			strings.ReplaceAll(canonicalizeJSON(t, "py repeat", pStdout), pyOut, "<OUT>") {
-			t.Fatalf("repeat ctx=%s stdout mismatch:\nGO=%s\nPY=%s", ctxSize, gStdout, pStdout)
-		}
+		_ = canonicalizeJSON(t, "repeat ctx="+ctxSize, gStdout)
 		gDisk, err := os.ReadFile(filepath.Join(goOut, "serve-plan.json"))
 		if err != nil {
-			t.Fatalf("read go serve-plan.json: %v", err)
+			t.Fatalf("read serve-plan.json: %v", err)
 		}
-		pDisk, err := os.ReadFile(filepath.Join(pyOut, "serve-plan.json"))
-		if err != nil {
-			t.Fatalf("read py serve-plan.json: %v", err)
+		assertServePlanSchema(t, "repeat ctx="+ctxSize, gDisk)
+		var plan map[string]any
+		if err := json.Unmarshal(gDisk, &plan); err != nil {
+			t.Fatal(err)
 		}
-		if canonicalizeJSON(t, "go disk", gDisk) != canonicalizeJSON(t, "py disk", pDisk) {
-			t.Fatalf("repeat ctx=%s disk serve-plan.json mismatch:\nGO=%s\nPY=%s", ctxSize, gDisk, pDisk)
+		rawArgv, _ := plan["argv"].([]any)
+		var argv []string
+		for _, item := range rawArgv {
+			if s, ok := item.(string); ok {
+				argv = append(argv, s)
+			}
+		}
+		if idx := slices.Index(argv, "-c"); idx < 0 || idx+1 >= len(argv) || argv[idx+1] != ctxSize {
+			t.Fatalf("repeat ctx=%s: expected -c %s in argv %v", ctxSize, ctxSize, argv)
 		}
 	}
 
-	// 2. CPU-only engine in a directory containing glob brackets ("[CPU]") must emit -ngl 0 on both CLIs.
+	// 2. CPU-only engine in a directory containing glob brackets ("[CPU]") must emit -ngl 0.
 	if runtime.GOOS == "darwin" {
 		cpuDir := filepath.Join(tmp, "engines", "llama [CPU]")
 		if err := os.MkdirAll(cpuDir, 0o755); err != nil {
@@ -71,14 +70,11 @@ func TestW3bServePrepareRepeatAndBracketCPUParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		outBrackets := filepath.Join(tmp, "serve-brackets")
-		gFiles, pFiles := w3bRunAndCompareSameOut(t, "serve-cpu-brackets", root, goBin, env, []string{
+		_, gFiles := w3bRunAndSnapshot(t, "serve-cpu-brackets", root, goBin, env, []string{
 			"serve", "prepare", "--model", gguf, "--engine", cpuExe,
 			"--context-size", "4096", "--port", "48946", "--out", outBrackets,
 		}, outBrackets)
-		if canonicalizeJSON(t, "go cpu brackets", gFiles[outBrackets+"/serve-plan.json"]) !=
-			canonicalizeJSON(t, "py cpu brackets", pFiles[outBrackets+"/serve-plan.json"]) {
-			t.Fatalf("serve-cpu-brackets serve-plan.json mismatch")
-		}
+		assertServePlanSchema(t, "serve-cpu-brackets", gFiles[outBrackets+"/serve-plan.json"])
 		var plan map[string]any
 		if err := json.Unmarshal(gFiles[outBrackets+"/serve-plan.json"], &plan); err != nil {
 			t.Fatal(err)

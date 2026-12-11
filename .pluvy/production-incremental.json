@@ -1,11 +1,15 @@
 {
   "version": 2,
   "include": [
-    "cli/src/*",
+    "cmd/*",
+    "internal/*",
     "studio/*.go",
     "studio/internal/*"
   ],
   "exclude": [
+    "cmd/*_test.go",
+    "internal/*_test.go",
+    "internal/embedded/data/*",
     "studio/build/*",
     "studio/dist/*",
     "studio/node_modules/*",

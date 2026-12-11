@@ -9,12 +9,29 @@ import (
 	"strings"
 	"testing"
 
+	jsonschema "github.com/santhosh-tekuri/jsonschema/v6"
+
 	"inferyard/internal/config"
-	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/contracts/schemas"
 	"inferyard/internal/evidence"
 )
 
-func TestW3bMissingSubcommandsAndHelpParity(t *testing.T) {
+func assertServePlanSchema(t *testing.T, label string, raw []byte) {
+	t.Helper()
+	sch, err := schemas.Compile("serve_plan")
+	if err != nil {
+		t.Fatalf("compile serve_plan schema: %v", err)
+	}
+	doc, err := jsonschema.UnmarshalJSON(bytes.NewReader(raw))
+	if err != nil {
+		t.Fatalf("%s invalid JSON: %v", label, err)
+	}
+	if err := sch.Validate(doc); err != nil {
+		t.Fatalf("%s failed serve_plan.schema.json validation: %v\nraw=%s", label, err, raw)
+	}
+}
+
+func TestW3bMissingSubcommandsAndHelp(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	env := w2bEnvWithOverrides(map[string]string{"INFERYARD_NO_DAEMON": "1"})
@@ -58,9 +75,8 @@ func TestW3bMissingSubcommandsAndHelpParity(t *testing.T) {
 	}
 	for _, args := range badCases {
 		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-		pyCode, _, pyErr := runW2bPythonCLI(t, root, env, args...)
-		if goCode != 2 || pyCode != 2 {
-			t.Errorf("%v codes: go=%d (%s) py=%d (%s), want 2", args, goCode, goErr, pyCode, pyErr)
+		if goCode != 2 {
+			t.Errorf("%v exit=%d (%s), want 2", args, goCode, goErr)
 			continue
 		}
 		var doc struct {
@@ -94,17 +110,16 @@ func TestW3bMissingSubcommandsAndHelpParity(t *testing.T) {
 	}
 	for _, args := range helpCases {
 		goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-		pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, args...)
-		if goCode != 0 || pyCode != 0 {
-			t.Errorf("%v help codes: go=%d (%s) py=%d (%s), want 0", args, goCode, goErr, pyCode, pyErr)
+		if goCode != 0 {
+			t.Errorf("%v help exit=%d (%s), want 0", args, goCode, goErr)
 		}
-		if strings.TrimSpace(string(goOut)) == "" || strings.TrimSpace(string(pyOut)) == "" {
-			t.Errorf("%v expected non-empty help stdout: go=%q py=%q", args, goOut, pyOut)
+		if strings.TrimSpace(string(goOut)) == "" {
+			t.Errorf("%v expected non-empty help stdout", args)
 		}
 	}
 }
 
-func TestW3bServePrepareCLIParity(t *testing.T) {
+func TestW3bServePrepareCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -116,32 +131,26 @@ func TestW3bServePrepareCLIParity(t *testing.T) {
 	llamaInst := w3bWriteInstallation(t, filepath.Join(llamaDir, "installation.json"), "llama-cpp", llamaExe, llamaDir)
 
 	outComm := filepath.Join(tmp, "serve-comm")
-	gFiles, pFiles := w3bRunAndCompareSameOut(t, "serve-comm", root, goBin, env, []string{
+	_, gFiles := w3bRunAndSnapshot(t, "serve-comm", root, goBin, env, []string{
 		"serve", "prepare", "--model", gguf, "--engine", llamaExe,
 		"--context-size", "4096", "--port", "48941", "--out", outComm, "--json",
 	}, outComm)
-	if canonicalizeJSON(t, "go serve-plan", gFiles[outComm+"/serve-plan.json"]) !=
-		canonicalizeJSON(t, "py serve-plan", pFiles[outComm+"/serve-plan.json"]) {
-		t.Errorf("serve-comm serve-plan.json mismatch")
-	}
+	assertServePlanSchema(t, "serve-comm", gFiles[outComm+"/serve-plan.json"])
 
 	outLocal := filepath.Join(tmp, "serve-local")
-	gFiles, pFiles = w3bRunAndCompareSameOut(t, "serve-local", root, goBin, env, []string{
+	_, gFiles = w3bRunAndSnapshot(t, "serve-local", root, goBin, env, []string{
 		"serve", "prepare", "--model", gguf, "--installation", llamaInst,
 		"--context-size", "4096", "--port", "48942", "--out", outLocal,
 	}, outLocal)
-	if canonicalizeJSON(t, "go local serve-plan", gFiles[outLocal+"/serve-plan.json"]) !=
-		canonicalizeJSON(t, "py local serve-plan", pFiles[outLocal+"/serve-plan.json"]) {
-		t.Errorf("serve-local serve-plan.json mismatch")
-	}
+	assertServePlanSchema(t, "serve-local", gFiles[outLocal+"/serve-plan.json"])
 
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	assertGoCLIExpect(t, root, goBin, env, []string{
 		"serve", "prepare", "--model", gguf, "--engine", llamaExe,
 		"--context-size", "32768", "--out", filepath.Join(tmp, "serve-ctx-err"),
 	}, 2, true)
 	existingFile := filepath.Join(tmp, "not-a-dir.txt")
 	_ = os.WriteFile(existingFile, []byte("x"), 0o600)
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	assertGoCLIExpect(t, root, goBin, env, []string{
 		"serve", "prepare", "--model", gguf, "--engine", llamaExe,
 		"--context-size", "4096", "--out", existingFile,
 	}, 2, true)
@@ -150,7 +159,7 @@ func TestW3bServePrepareCLIParity(t *testing.T) {
 		_ = os.MkdirAll(realTarget, 0o755)
 		outLink := filepath.Join(tmp, "serve-out-link")
 		if err := os.Symlink(realTarget, outLink); err == nil {
-			assertW3aParityMatch(t, root, goBin, env, []string{
+			assertGoCLIExpect(t, root, goBin, env, []string{
 				"serve", "prepare", "--model", gguf, "--engine", llamaExe,
 				"--context-size", "4096", "--out", outLink,
 			}, 2, true)
@@ -164,14 +173,15 @@ func TestW3bServePrepareCLIParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		realOut := filepath.Join(realParent, "serve-out ")
-		w3bRunAndCompareSameOut(t, "serve-symlink-space", root, goBin, env, []string{
+		_, symFiles := w3bRunAndSnapshot(t, "serve-symlink-space", root, goBin, env, []string{
 			"serve", "prepare", "--model", link + "/../sym-model .gguf",
 			"--engine", llamaExe, "--context-size", "4096", "--out", link + "/../serve-out ",
 		}, realOut)
+		assertServePlanSchema(t, "serve-symlink-space", symFiles[realOut+"/serve-plan.json"])
 	}
 }
 
-func TestW3bConfigCreateCLIParity(t *testing.T) {
+func TestW3bConfigCreateCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -184,7 +194,7 @@ func TestW3bConfigCreateCLIParity(t *testing.T) {
 	results := filepath.Join(tmp, "results")
 
 	outSingle := filepath.Join(tmp, "cand-single")
-	gFiles, pFiles := w3bRunAndCompareSameOut(t, "create-local-single", root, goBin, env, []string{
+	_, gFiles := w3bRunAndSnapshot(t, "create-local-single", root, goBin, env, []string{
 		"config", "create", "--installation", llamaInst, "--model", gguf, "--results", results,
 		"--bundle", "zh-smoke", "--out", outSingle,
 		"--prompt-cache", "disabled", "--reasoning-mode", "off",
@@ -192,43 +202,52 @@ func TestW3bConfigCreateCLIParity(t *testing.T) {
 		"--timeout-seconds", "120", "--port", "48943",
 		"--model-repo", "org/qwen3", "--model-revision", "rev1",
 	}, outSingle)
-	gCfg, err1 := config.ParseTOML(gFiles[outSingle+"/candidate.toml"], "config", "invalid")
-	pCfg, err2 := config.ParseTOML(pFiles[outSingle+"/candidate.toml"], "config", "invalid")
-	if err1 != nil || err2 != nil {
-		t.Fatalf("parse candidate.toml: go=%v py=%v", err1, err2)
+	gCfg, err := config.ParseTOML(gFiles[outSingle+"/candidate.toml"], "config", "invalid")
+	if err != nil {
+		t.Fatalf("parse candidate.toml: %v", err)
 	}
-	gCanon, _ := canonicaljson.MarshalCompact(gCfg)
-	pCanon, _ := canonicaljson.MarshalCompact(pCfg)
-	if !bytes.Equal(gCanon, pCanon) {
-		t.Errorf("candidate.toml mismatch:\nGO: %s\nPY: %s", gCanon, pCanon)
+	if mdl := gCfg["model"].(map[string]any); mdl["repo"] != "org/qwen3" || mdl["revision"] != "rev1" {
+		t.Errorf("unexpected model metadata: %+v", mdl)
+	}
+	if dCode, dOut, dErr := runCLI(t, root, env, goBin, "config", "describe", "--candidate", filepath.Join(outSingle, "candidate.toml")); dCode != 0 {
+		t.Fatalf("config describe created candidate failed (%d): %s\n%s", dCode, dErr, dOut)
 	}
 
 	outDirect := filepath.Join(tmp, "cand-direct-eng")
-	w3bRunAndCompareSameOut(t, "create-local-direct-engine", root, goBin, env, []string{
+	_, dFiles := w3bRunAndSnapshot(t, "create-local-direct-engine", root, goBin, env, []string{
 		"config", "create", "--engine", llamaExe, "--model", gguf, "--results", results,
 		"--bundle", "zh-smoke", "--out", outDirect, "--port", "48947",
 	}, outDirect)
+	if len(dFiles[outDirect+"/candidate.toml"]) == 0 {
+		t.Fatalf("expected non-empty candidate.toml under %s", outDirect)
+	}
 
 	outB1, outB2 := filepath.Join(tmp, "cand-batch-1"), filepath.Join(tmp, "cand-batch-2")
-	w3bRunAndCompareSameOut(t, "create-local-batch", root, goBin, env, []string{
+	_, bFiles := w3bRunAndSnapshot(t, "create-local-batch", root, goBin, env, []string{
 		"config", "create", "--installation", llamaInst, "--model", gguf, "--results", results,
 		"--bundle", "zh-smoke", "--out", outB1,
 		"--bundle", "zh-svg-pelican", "--out", outB2, "--port", "48944",
 	}, outB1, outB2)
+	if len(bFiles[outB1+"/candidate.toml"]) == 0 || len(bFiles[outB2+"/candidate.toml"]) == 0 {
+		t.Fatalf("expected candidate.toml in both batch dirs")
+	}
 
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	dupCanon, _ := assertGoCLIExpect(t, root, goBin, env, []string{
 		"config", "create", "--installation", llamaInst, "--model", gguf, "--results", results,
 		"--bundle", "zh-smoke", "--out", outSingle,
 	}, 2, true)
+	if !strings.Contains(dupCanon, `"output_exists"`) {
+		t.Errorf("expected output_exists: %s", dupCanon)
+	}
 	wsDir := filepath.Join(tmp, "ws-no-pf")
 	if initCode, _, initErr := runCLI(t, root, env, goBin, "init", "--out", wsDir, "--bundle", "zh-smoke"); initCode != 0 {
 		t.Fatalf("init workspace failed: code=%d stderr=%s", initCode, initErr)
 	}
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	assertGoCLIExpect(t, root, goBin, env, []string{
 		"config", "create", "--workspace", wsDir, "--engine", llamaExe,
 		"--bundle", "zh-smoke", "--out", filepath.Join(tmp, "cand-ws-err"),
 	}, 2, true)
-	assertW3aParityMatch(t, root, goBin, env, []string{
+	assertGoCLIExpect(t, root, goBin, env, []string{
 		"config", "create", "--engine", llamaExe, "--profile", "context-speed", "--context-size", "65536",
 		"--model", gguf, "--results", results, "--bundle", "zh-context-speed",
 		"--out", filepath.Join(tmp, "cand-prompt-cache-err"), "--prompt-cache", "disabled",
@@ -236,11 +255,14 @@ func TestW3bConfigCreateCLIParity(t *testing.T) {
 
 	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
 		outCS := filepath.Join(tmp, "cand-comm-cs")
-		w3bRunAndCompareSameOut(t, "create-comm-cs", root, goBin, env, []string{
+		_, csFiles := w3bRunAndSnapshot(t, "create-comm-cs", root, goBin, env, []string{
 			"config", "create", "--engine", llamaExe, "--profile", "context-speed", "--context-size", "65536",
 			"--model", gguf, "--results", results, "--bundle", "zh-context-speed",
 			"--out", outCS, "--port", "48945",
 		}, outCS)
+		if len(csFiles[outCS+"/candidate.toml"]) == 0 {
+			t.Fatalf("expected context-speed candidate.toml")
+		}
 	}
 
 	if runtime.GOOS != "windows" {
@@ -252,7 +274,7 @@ func TestW3bConfigCreateCLIParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		realOut := filepath.Join(realParent, "cand-sym ")
-		w3bRunAndCompareSameOut(t, "create-symlink-space", root, goBin, env, []string{
+		w3bRunAndSnapshot(t, "create-symlink-space", root, goBin, env, []string{
 			"config", "create", "--installation", llamaInst, "--model", gguf, "--results", results,
 			"--bundle", "zh-smoke", "--out", link + "/../cand-sym ", "--port", "48946",
 		}, realOut)

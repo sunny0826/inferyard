@@ -2,7 +2,6 @@ package reporting
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -14,48 +13,13 @@ import (
 	"inferyard/internal/evidence"
 )
 
-const pyEngineV2ReportScript = `
-import json, sys
-from pathlib import Path
-from types import SimpleNamespace
-from inferyard.contracts.validation import json_bytes
-from inferyard.evidence.storage import VerificationOptions
-from inferyard.reporting.engine_comparison_v2_report import verify, write
-
-op = sys.argv[1]
-payload = json.loads(sys.stdin.read())
-if op == "write":
-    req = SimpleNamespace(
-        frozen_plan=Path(payload["plan"]).resolve(),
-        batch=Path(payload["batch"]).resolve(),
-        out=Path(payload["out"]).resolve(),
-    )
-    res = write(req)
-elif op == "verify":
-    roots = tuple((Path(a).resolve(), Path(b).resolve()) for a, b in payload.get("source_roots", []))
-    res = verify(Path(payload["root"]).resolve(), options=VerificationOptions(roots))
-else:
-    raise ValueError(op)
-sys.stdout.buffer.write(json_bytes(res))
-`
-
-func runPyEngineV2Op(t *testing.T, op string, payload map[string]any) []byte {
-	t.Helper()
-	stdin, err := json.Marshal(payload)
-	if err != nil {
-		t.Fatal(err)
-	}
-	return runPython(t, pyEngineV2ReportScript, stdin, op)
-}
-
-func TestEngineComparisonV2ReportParity(t *testing.T) {
+func TestEngineComparisonV2Report(t *testing.T) {
 	fx := buildEngineV2Fixtures(t)
 	ctx := context.Background()
 
 	t.Run("eligible_6_block_batch_and_source_root_remap", func(t *testing.T) {
 		tmp := t.TempDir()
 		goOut := filepath.Join(tmp, "go-v2")
-		pyOut := filepath.Join(tmp, "py-v2")
 
 		goRes, err := WriteEngineComparisonV2(ctx, fx.EligiblePlan, fx.EligibleBatch, goOut)
 		if err != nil {
@@ -64,28 +28,22 @@ func TestEngineComparisonV2ReportParity(t *testing.T) {
 		if !asBool(goRes["eligible"]) {
 			t.Fatalf("expected eligible=true, blockers=%v", goRes["blockers"])
 		}
-		pyRes := runPyEngineV2Op(t, "write", map[string]any{
-			"plan": fx.EligiblePlan, "batch": fx.EligibleBatch, "out": pyOut,
-		})
-		assertJSONParity(t, "WriteEngineComparisonV2 eligible result", goRes, pyRes)
+		assertCanonicalValid(t, "WriteEngineComparisonV2 eligible", goRes)
 
-		goDisk, err := os.ReadFile(filepath.Join(goOut, "engine-comparison.json"))
-		if err != nil {
-			t.Fatal(err)
+		if _, err := os.Stat(filepath.Join(goOut, "engine-comparison.json")); err != nil {
+			t.Fatalf("missing engine-comparison.json: %v", err)
 		}
-		pyDisk, err := os.ReadFile(filepath.Join(pyOut, "engine-comparison.json"))
-		if err != nil {
-			t.Fatal(err)
-		}
-		assertBytesParity(t, "engine-comparison.json eligible disk", goDisk, pyDisk)
 
-		// Bidirectional verify
-		goVer, err := VerifyEngineComparisonV2(ctx, pyOut, nil)
+		goVer, err := VerifyEngineComparisonV2(ctx, goOut, nil)
 		if err != nil {
-			t.Fatalf("Go VerifyEngineComparisonV2(pyOut): %v", err)
+			t.Fatalf("VerifyEngineComparisonV2: %v", err)
 		}
-		pyVer := runPyEngineV2Op(t, "verify", map[string]any{"root": goOut})
-		assertJSONParity(t, "VerifyEngineComparisonV2 result", goVer, pyVer)
+		if !asBool(goVer["verified"]) || !asBool(goVer["semantic_verified"]) || !asBool(goVer["sources_verified"]) {
+			t.Fatalf("expected verified+semantic_verified+sources_verified, got %#v", goVer)
+		}
+		if sr, _ := strictInt(goVer["source_runs"]); sr != 6 {
+			t.Fatalf("expected 6 verified source_runs, got %v", goVer["source_runs"])
+		}
 
 		// Relocate plan + batch under a new parent and verify via --source-root.
 		origParent := filepath.Dir(filepath.Dir(fx.EligiblePlan))
@@ -94,19 +52,19 @@ func TestEngineComparisonV2ReportParity(t *testing.T) {
 
 		goVerRemap, err := VerifyEngineComparisonV2(ctx, goOut, remaps)
 		if err != nil {
-			t.Fatalf("Go VerifyEngineComparisonV2(remap): %v", err)
+			t.Fatalf("VerifyEngineComparisonV2(remap): %v", err)
 		}
-		pyVerRemap := runPyEngineV2Op(t, "verify", map[string]any{
-			"root":         goOut,
-			"source_roots": [][]string{{origParent, movedParent}},
-		})
-		assertJSONParity(t, "VerifyEngineComparisonV2 remap", goVerRemap, pyVerRemap)
+		if !asBool(goVerRemap["verified"]) || !asBool(goVerRemap["semantic_verified"]) || !asBool(goVerRemap["sources_verified"]) {
+			t.Fatalf("expected remapped verified+semantic_verified+sources_verified, got %#v", goVerRemap)
+		}
+		if sr, _ := strictInt(goVerRemap["source_runs"]); sr != 6 {
+			t.Fatalf("expected 6 remapped source_runs, got %v", goVerRemap["source_runs"])
+		}
 	})
 
 	t.Run("ineligible_blocked_batch_still_writes_and_verifies", func(t *testing.T) {
 		tmp := t.TempDir()
 		goOut := filepath.Join(tmp, "go-blocked")
-		pyOut := filepath.Join(tmp, "py-blocked")
 
 		goRes, err := WriteEngineComparisonV2(ctx, fx.BlockedPlan, fx.BlockedBatch, goOut)
 		if err != nil {
@@ -119,21 +77,9 @@ func TestEngineComparisonV2ReportParity(t *testing.T) {
 		if !slices.Contains(lims, "comparison_output_blocked_no_metrics") {
 			t.Fatalf("expected comparison_output_blocked_no_metrics in limitations, got %v", lims)
 		}
-		pyRes := runPyEngineV2Op(t, "write", map[string]any{
-			"plan": fx.BlockedPlan, "batch": fx.BlockedBatch, "out": pyOut,
-		})
-		assertJSONParity(t, "WriteEngineComparisonV2 blocked result", goRes, pyRes)
-
-		goDisk, _ := os.ReadFile(filepath.Join(goOut, "engine-comparison.json"))
-		pyDisk, _ := os.ReadFile(filepath.Join(pyOut, "engine-comparison.json"))
-		assertBytesParity(t, "engine-comparison.json blocked disk", goDisk, pyDisk)
-
-		goVer, err := VerifyEngineComparisonV2(ctx, pyOut, nil)
-		if err != nil {
-			t.Fatalf("Go VerifyEngineComparisonV2(blocked pyOut): %v", err)
+		if _, err := VerifyEngineComparisonV2(ctx, goOut, nil); err != nil {
+			t.Fatalf("VerifyEngineComparisonV2(blocked): %v", err)
 		}
-		pyVer := runPyEngineV2Op(t, "verify", map[string]any{"root": goOut})
-		assertJSONParity(t, "VerifyEngineComparisonV2 blocked", goVer, pyVer)
 
 		// Missing plan path still writes an ineligible report and verifies offline.
 		badPlan := filepath.Join(tmp, "missing-plan.json")
@@ -153,7 +99,7 @@ func TestEngineComparisonV2ReportParity(t *testing.T) {
 			t.Fatalf("VerifyEngineComparisonV2(missing plan): %v", err)
 		}
 
-		// Syntactically valid non-v3 plan JSON matches Python byte-for-byte.
+		// Syntactically valid non-v3 plan JSON still writes an ineligible report and verifies offline.
 		invPlanDir := filepath.Join(tmp, "inv-plan-dir")
 		if err := os.MkdirAll(invPlanDir, 0o755); err != nil {
 			t.Fatal(err)
@@ -163,15 +109,16 @@ func TestEngineComparisonV2ReportParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		goInvOut := filepath.Join(tmp, "go-inv-plan")
-		pyInvOut := filepath.Join(tmp, "py-inv-plan")
 		goInvRes, err := WriteEngineComparisonV2(ctx, invalidPlan, fx.BlockedBatch, goInvOut)
 		if err != nil {
 			t.Fatalf("WriteEngineComparisonV2(invalid plan): %v", err)
 		}
-		pyInvRes := runPyEngineV2Op(t, "write", map[string]any{
-			"plan": invalidPlan, "batch": fx.BlockedBatch, "out": pyInvOut,
-		})
-		assertJSONParity(t, "WriteEngineComparisonV2 invalid plan", goInvRes, pyInvRes)
+		if asBool(goInvRes["eligible"]) {
+			t.Fatal("expected eligible=false for non-v3 plan")
+		}
+		if _, err := VerifyEngineComparisonV2(ctx, goInvOut, nil); err != nil {
+			t.Fatalf("VerifyEngineComparisonV2(invalid plan): %v", err)
+		}
 	})
 
 	t.Run("legacy_v1_v2_and_tamper_rejections", func(t *testing.T) {

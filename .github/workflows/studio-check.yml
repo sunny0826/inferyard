@@ -11,25 +11,10 @@ on:
       - "internal/**"
       - "benchmarks/**"
       - "models/**"
+      - "schemas/**"
       - "studio/**"
       - "!studio/README.md"
       - "tools/**"
-      - "cli/schemas/**"
-      - "cli/src/inferyard/analysis/**"
-      - "cli/src/inferyard/application/**"
-      - "cli/src/inferyard/cli/**"
-      - "cli/src/inferyard/config/**"
-      - "cli/src/inferyard/contracts/**"
-      - "cli/src/inferyard/extensions/**"
-      - "cli/src/inferyard/platforms/**"
-      - "cli/src/inferyard/provisioning/**"
-      - "cli/src/inferyard/reporting/**"
-      - "cli/src/inferyard/runtime/history_read.py"
-      - "cli/src/inferyard/runtime/host_files.py"
-      - "cli/src/inferyard/runtime/local_host.py"
-      - "cli/src/inferyard/runtime/lock.py"
-      - "cli/src/inferyard/runtime/overhead*.py"
-      - "cli/src/inferyard/data/**"
       - "mise.toml"
       - ".pluvy/**"
       - ".github/workflows/studio-check.yml"
@@ -42,25 +27,10 @@ on:
       - "internal/**"
       - "benchmarks/**"
       - "models/**"
+      - "schemas/**"
       - "studio/**"
       - "!studio/README.md"
       - "tools/**"
-      - "cli/schemas/**"
-      - "cli/src/inferyard/analysis/**"
-      - "cli/src/inferyard/application/**"
-      - "cli/src/inferyard/cli/**"
-      - "cli/src/inferyard/config/**"
-      - "cli/src/inferyard/contracts/**"
-      - "cli/src/inferyard/extensions/**"
-      - "cli/src/inferyard/platforms/**"
-      - "cli/src/inferyard/provisioning/**"
-      - "cli/src/inferyard/reporting/**"
-      - "cli/src/inferyard/runtime/history_read.py"
-      - "cli/src/inferyard/runtime/host_files.py"
-      - "cli/src/inferyard/runtime/local_host.py"
-      - "cli/src/inferyard/runtime/lock.py"
-      - "cli/src/inferyard/runtime/overhead*.py"
-      - "cli/src/inferyard/data/**"
       - "mise.toml"
       - ".pluvy/**"
       - ".github/workflows/studio-check.yml"
@@ -139,7 +109,6 @@ jobs:
             git cat-file -e "${base_sha}^{commit}" 2>/dev/null || git fetch --no-tags --depth=1 origin "$base_sha"
             cmds+=(
               "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/production-incremental.json --base '$base_sha'"
-              "mise exec -- uvx --python 3.13 --from pluvy==0.0.5 pluvy --config .pluvy/python-types.json --base '$base_sha'"
             )
           fi
           pids=(); logs=(); rc=0
@@ -153,11 +122,10 @@ jobs:
             cat "${logs[$i]}"; rm -f "${logs[$i]}"
           done
           exit "$rc"
-      - name: Go core vet, schema export, and golden parity checks
+      - name: Go core vet, schema export, and unit tests
         run: |
           mise exec -- go vet ./internal/... ./cmd/...
           mise exec -- go run ./cmd/export-schemas --check
-          mise exec -- uv sync --frozen --directory cli
           mise exec -- go test -count=1 ./internal/... ./cmd/... ./studio/internal/mygol10n
       - name: Go vet, i18n parity, and release boundary checks
         working-directory: studio

@@ -20,14 +20,24 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-func TestW4bEngineFitServerHelperProcess(t *testing.T) {
-	if os.Getenv("GO_W4B_EF_HELPER") != "1" {
-		return
+func TestMain(m *testing.M) {
+	if os.Getenv("GO_W4B_EF_HELPER") == "1" {
+		runW4bEngineFitHelper()
+		os.Exit(0)
 	}
-	port, engine, served := "0", os.Getenv("GO_W4B_EF_ENGINE"), os.Getenv("GO_W4B_EF_MODEL")
+	os.Exit(m.Run())
+}
+
+func runW4bEngineFitHelper() {
+	port := os.Getenv("GO_W4B_EF_PORT")
+	if port == "" {
+		port = "0"
+	}
+	engine := os.Getenv("GO_W4B_EF_ENGINE")
 	if engine == "" {
 		engine = "llama-cpp"
 	}
+	served := os.Getenv("GO_W4B_EF_MODEL")
 	if served == "" {
 		served = "demo-fit-model"
 	}
@@ -53,11 +63,22 @@ func TestW4bEngineFitServerHelperProcess(t *testing.T) {
 	})
 	mux.HandleFunc("/version", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
+		if engine == "mlx-lm" {
+			_, _ = w.Write([]byte(`{"engine_fit_protocol":"mlx-lm.v1","version":"0.22.1"}`))
+			return
+		}
 		_, _ = w.Write([]byte(`{"version":"0.8.5"}`))
 	})
 	mux.HandleFunc("/metrics", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/plain; version=0.0.4")
-		_, _ = w.Write([]byte("llamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n"))
+		switch engine {
+		case "mlx-lm":
+			_, _ = w.Write([]byte("engine_fit:num_requests_running 0\nengine_fit:num_requests_waiting 0\nengine_fit:poisoned 0\n"))
+		case "vllm":
+			_, _ = fmt.Fprintf(w, "vllm:num_requests_running{model_name=%q} 0\nvllm:num_requests_waiting{model_name=%q} 0\n", served, served)
+		default:
+			_, _ = w.Write([]byte("llamacpp:requests_processing 0\nllamacpp:requests_deferred 0\n"))
+		}
 	})
 	mux.HandleFunc("/v1/chat/completions", func(w http.ResponseWriter, _ *http.Request) {
 		w.Header().Set("Content-Type", "text/event-stream")
@@ -80,7 +101,6 @@ func TestW4bEngineFitServerHelperProcess(t *testing.T) {
 	_, _ = fmt.Printf("READY %d\n", os.Getpid())
 	_, _ = io.ReadAll(os.Stdin)
 	_ = srv.Close()
-	os.Exit(0)
 }
 
 func w4bWriteMinimalGGUF(t *testing.T, p string) {
@@ -118,15 +138,32 @@ func (p *w4bEFProc) stop() {
 	}
 }
 
-func w4bStartLlamaFitServer(t *testing.T, dir, ggufPath, served string) *w4bEFProc {
+func w4bStartFitServer(t *testing.T, dir, engine, modelTarget, served string) *w4bEFProc {
 	t.Helper()
 	port := w3bFreePort(t)
-	cmd := exec.Command(os.Args[0],
-		"-test.run=^TestW4bEngineFitServerHelperProcess$", "--",
-		"-m", ggufPath, "--port", strconv.Itoa(port),
-	)
+	var args []string
+	switch engine {
+	case "llama-cpp":
+		args = []string{"-m", modelTarget, "--port", strconv.Itoa(port)}
+	case "vllm":
+		args = []string{"serve", modelTarget}
+	case "mlx-lm":
+		scriptPath := filepath.Join(dir, "mlx_srv.py")
+		if err := os.WriteFile(scriptPath, []byte("# fixture mlx entrypoint\n"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		args = []string{scriptPath, "--model", modelTarget}
+	default:
+		t.Fatalf("unsupported fit helper engine %q", engine)
+	}
+	cmd := exec.Command(os.Args[0], args...)
 	cmd.Dir = dir
-	cmd.Env = append(os.Environ(), "GO_W4B_EF_HELPER=1", "GO_W4B_EF_ENGINE=llama-cpp", "GO_W4B_EF_MODEL="+served)
+	cmd.Env = append(os.Environ(),
+		"GO_W4B_EF_HELPER=1",
+		"GO_W4B_EF_ENGINE="+engine,
+		"GO_W4B_EF_MODEL="+served,
+		"GO_W4B_EF_PORT="+strconv.Itoa(port),
+	)
 	in, err := cmd.StdinPipe()
 	if err != nil {
 		t.Fatal(err)
@@ -142,105 +179,23 @@ func w4bStartLlamaFitServer(t *testing.T, dir, ggufPath, served string) *w4bEFPr
 	t.Cleanup(proc.stop)
 	line, err := bufio.NewReader(out).ReadString('\n')
 	if err != nil || !strings.HasPrefix(line, "READY ") {
-		t.Fatalf("llama fit server ready failed: line=%q err=%v", line, err)
-	}
-	return proc
-}
-
-const w4bPyFitServerScript = `import http.server, json, os, sys
-engine = os.environ["W4B_PY_EF_ENGINE"]
-served = os.environ["W4B_PY_EF_MODEL"]
-port = int(os.environ["W4B_PY_EF_PORT"])
-class H(http.server.BaseHTTPRequestHandler):
-    def log_message(self, *a): pass
-    def do_GET(self):
-        if self.path == "/v1/models":
-            body = json.dumps({"data": [{"id": served}]}).encode()
-            ctype = "application/json"
-        elif self.path == "/version":
-            doc = {"engine_fit_protocol": "mlx-lm.v1", "version": "0.22.1"} if engine == "mlx-lm" else {"version": "0.8.5"}
-            body = json.dumps(doc).encode()
-            ctype = "application/json"
-        elif self.path == "/metrics":
-            if engine == "mlx-lm":
-                body = b"engine_fit:num_requests_running 0\nengine_fit:num_requests_waiting 0\nengine_fit:poisoned 0\n"
-            else:
-                body = f'vllm:num_requests_running{{model_name="{served}"}} 0\nvllm:num_requests_waiting{{model_name="{served}"}} 0\n'.encode()
-            ctype = "text/plain; version=0.0.4"
-        else:
-            self.send_response(404); self.end_headers(); return
-        self.send_response(200); self.send_header("Content-Type", ctype); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-    def do_POST(self):
-        n = int(self.headers.get("Content-Length", "0"))
-        if n > 0: self.rfile.read(n)
-        if self.path != "/v1/chat/completions":
-            self.send_response(404); self.end_headers(); return
-        chunks = [
-            'data: {"choices":[{"index":0,"delta":{"content":"42"},"finish_reason":null}]}\n\n',
-            'data: {"choices":[{"index":0,"delta":{},"finish_reason":"stop"}]}\n\n',
-            'data: {"choices":[],"usage":{"prompt_tokens":10,"completion_tokens":2,"total_tokens":12}}\n\n',
-            'data: [DONE]\n\n',
-        ]
-        body = "".join(chunks).encode()
-        self.send_response(200); self.send_header("Content-Type", "text/event-stream"); self.send_header("Content-Length", str(len(body))); self.end_headers(); self.wfile.write(body)
-srv = http.server.ThreadingHTTPServer(("127.0.0.1", port), H)
-sys.stdout.write(f"READY {os.getpid()}\n"); sys.stdout.flush()
-srv.serve_forever()
-`
-
-func w4bStartPyFitServer(t *testing.T, pyExe, dir, engine, modelDir, served string) *w4bEFProc {
-	t.Helper()
-	port := w3bFreePort(t)
-	var scriptPath string
-	var args []string
-	if engine == "vllm" {
-		scriptPath = filepath.Join(dir, "vllm")
-		args = []string{scriptPath, "serve", modelDir}
-	} else {
-		scriptPath = filepath.Join(dir, "mlx_srv.py")
-		args = []string{scriptPath, "--model", modelDir}
-	}
-	if err := os.WriteFile(scriptPath, []byte(w4bPyFitServerScript), 0o700); err != nil {
-		t.Fatal(err)
-	}
-	cmd := exec.Command(pyExe, args...)
-	cmd.Dir = dir
-	cmd.Env = append(os.Environ(),
-		"W4B_PY_EF_ENGINE="+engine,
-		"W4B_PY_EF_MODEL="+served,
-		"W4B_PY_EF_PORT="+strconv.Itoa(port),
-	)
-	out, err := cmd.StdoutPipe()
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := cmd.Start(); err != nil {
-		t.Fatal(err)
-	}
-	proc := &w4bEFProc{cmd: cmd, pid: cmd.Process.Pid, url: fmt.Sprintf("http://127.0.0.1:%d", port)}
-	t.Cleanup(proc.stop)
-	line, err := bufio.NewReader(out).ReadString('\n')
-	if err != nil || !strings.HasPrefix(line, "READY ") {
 		t.Fatalf("%s fit server ready failed: line=%q err=%v", engine, line, err)
 	}
 	return proc
 }
 
-func assertW4bEngineFitVerifyBoth(t *testing.T, root, goBin string, env []string, target string) {
+func assertW4bEngineFitVerify(t *testing.T, root, goBin string, env []string, target string) {
 	t.Helper()
 	goCode, goOut, goErr := runCLI(t, root, env, goBin, "engine-fit", "verify", "--path", target)
-	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, "engine-fit", "verify", "--path", target)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("engine-fit verify %s failed: go=%d (%s) py=%d (%s)", target, goCode, goErr, pyCode, pyErr)
+	if goCode != 0 {
+		t.Fatalf("engine-fit verify %s failed: code=%d (%s) out=%s", target, goCode, goErr, goOut)
 	}
-	if canonicalizeJSON(t, "go ef verify", goOut) != canonicalizeJSON(t, "py ef verify", pyOut) {
-		t.Fatalf("engine-fit verify %s JSON mismatch:\nGO: %s\nPY: %s", target, goOut, pyOut)
-	}
+	_ = canonicalizeJSON(t, "ef verify "+target, goOut)
 }
 
-func TestW4bEngineFitPlanRunCompareVerifyParity(t *testing.T) {
+func TestW4bEngineFitPlanRunCompareVerify(t *testing.T) {
 	if runtime.GOOS == "windows" {
-		t.Skip("POSIX engine-fit live CLI parity test")
+		t.Skip("POSIX engine-fit live CLI test")
 	}
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
@@ -250,7 +205,7 @@ func TestW4bEngineFitPlanRunCompareVerifyParity(t *testing.T) {
 		"INFERYARD_HOST_LOCK_DIR": filepath.Join(tmp, "locks"),
 	})
 
-	// 1. Single-GGUF `engine-fit plan` Go vs Python parity + `engine-fit run` + Go/Python `engine-fit verify`.
+	// 1. Single-GGUF `engine-fit plan` + `engine-fit run` + `verify` + `engine-fit verify`.
 	ggufPath := filepath.Join(tmp, "demo.gguf")
 	w4bWriteMinimalGGUF(t, ggufPath)
 	promptsPath := filepath.Join(tmp, "prompts.json")
@@ -259,38 +214,29 @@ func TestW4bEngineFitPlanRunCompareVerifyParity(t *testing.T) {
 		t.Fatal(err)
 	}
 	goGGUFPlan := filepath.Join(tmp, "gguf-plan-go")
-	pyGGUFPlan := filepath.Join(tmp, "gguf-plan-py")
 	gCode, gOut, gErr := runCLI(t, root, env, goBin,
 		"engine-fit", "plan", "--model", ggufPath, "--engines", "llama-cpp",
 		"--prompts", promptsPath, "--max-tokens", "16", "--request-timeout", "30",
 		"--repetitions", "1", "--skip-memory-stop", "ci diagnostic test", "--out", goGGUFPlan)
-	pCode, pOut, pErr := runW2bPythonCLI(t, root, env,
-		"engine-fit", "plan", "--model", ggufPath, "--engines", "llama-cpp",
-		"--prompts", promptsPath, "--max-tokens", "16", "--request-timeout", "30",
-		"--repetitions", "1", "--skip-memory-stop", "ci diagnostic test", "--out", pyGGUFPlan)
-	if gCode != 0 || pCode != 0 {
-		t.Fatalf("engine-fit plan failed: go=%d (%s) py=%d (%s)", gCode, gErr, pCode, pErr)
+	if gCode != 0 {
+		t.Fatalf("engine-fit plan failed: code=%d (%s) out=%s", gCode, gErr, gOut)
 	}
-	if normalizeInitEnvelope(t, "go ef plan", gOut, goGGUFPlan) != normalizeInitEnvelope(t, "py ef plan", pOut, pyGGUFPlan) {
-		t.Fatalf("engine-fit plan mismatch:\nGO: %s\nPY: %s", gOut, pOut)
-	}
-	assertW4aVerifyBoth(t, root, goBin, env, goGGUFPlan, "validated")
+	assertW4aVerify(t, root, goBin, env, goGGUFPlan, "validated")
 
-	llamaSrv := w4bStartLlamaFitServer(t, tmp, ggufPath, "demo-gguf")
+	llamaSrv := w4bStartFitServer(t, tmp, "llama-cpp", ggufPath, "demo-gguf")
 	llamaRunDir := filepath.Join(tmp, "run-llama")
 	lrCode, lrOut, lrErr := runCLI(t, root, env, goBin,
 		"engine-fit", "run", "--plan", filepath.Join(goGGUFPlan, "plan.json"), "--engine", "llama-cpp",
 		"--endpoint-url", llamaSrv.url, "--server-pid", strconv.Itoa(llamaSrv.pid),
 		"--served-model", "demo-gguf", "--out", llamaRunDir)
+	llamaSrv.stop()
 	if lrCode != 0 {
 		t.Fatalf("engine-fit run (llama-cpp) failed: code=%d stderr=%s stdout=%s", lrCode, lrErr, lrOut)
 	}
-	llamaSrv.stop()
-	assertW4bEngineFitVerifyBoth(t, root, goBin, env, llamaRunDir)
+	assertW4bEngineFitVerify(t, root, goBin, env, llamaRunDir)
 
-	// 2. Two-engine directory plan + run + compare + verify (on macOS with vllm + mlx-lm).
-	pyExe, ok := w2bPythonExe(t, root)
-	if runtime.GOOS != "darwin" || !ok {
+	// 2. Two-engine directory plan + run + compare + verify (vllm + mlx-lm).
+	if runtime.GOOS != "darwin" {
 		return
 	}
 	modelDir := filepath.Join(tmp, "dir-model")
@@ -312,7 +258,7 @@ func TestW4bEngineFitPlanRunCompareVerifyParity(t *testing.T) {
 	}
 
 	dirPlanFile := filepath.Join(dirPlan, "plan.json")
-	vllmSrv := w4bStartPyFitServer(t, pyExe, tmp, "vllm", modelDir, "demo-dir")
+	vllmSrv := w4bStartFitServer(t, tmp, "vllm", modelDir, "demo-dir")
 	vllmRun := filepath.Join(tmp, "run-vllm")
 	vc, vo, ve := runCLI(t, root, env, goBin,
 		"engine-fit", "run", "--plan", dirPlanFile, "--engine", "vllm",
@@ -323,7 +269,7 @@ func TestW4bEngineFitPlanRunCompareVerifyParity(t *testing.T) {
 		t.Fatalf("engine-fit run (vllm) failed: code=%d stderr=%s stdout=%s", vc, ve, vo)
 	}
 
-	mlxSrv := w4bStartPyFitServer(t, pyExe, tmp, "mlx-lm", modelDir, "demo-dir")
+	mlxSrv := w4bStartFitServer(t, tmp, "mlx-lm", modelDir, "demo-dir")
 	mlxRun := filepath.Join(tmp, "run-mlx")
 	mc, mo, me := runCLI(t, root, env, goBin,
 		"engine-fit", "run", "--plan", dirPlanFile, "--engine", "mlx-lm",
@@ -333,19 +279,18 @@ func TestW4bEngineFitPlanRunCompareVerifyParity(t *testing.T) {
 	if mc != 0 {
 		t.Fatalf("engine-fit run (mlx-lm) failed: code=%d stderr=%s stdout=%s", mc, me, mo)
 	}
-	assertW4bEngineFitVerifyBoth(t, root, goBin, env, vllmRun)
-	assertW4bEngineFitVerifyBoth(t, root, goBin, env, mlxRun)
+	assertW4bEngineFitVerify(t, root, goBin, env, vllmRun)
+	assertW4bEngineFitVerify(t, root, goBin, env, mlxRun)
 
-	// Compare both runs with BOTH Go & Python CLI and cross-verify via `engine-fit verify`.
+	// Compare both runs and verify via `engine-fit verify`.
 	goCmpDir := filepath.Join(tmp, "cmp-go")
-	pyCmpDir := filepath.Join(tmp, "cmp-py")
 	gc, goCmpOut, ge := runCLI(t, root, env, goBin, "engine-fit", "compare", "--runs", vllmRun, mlxRun, "--out", goCmpDir)
-	pc, pyCmpOut, pe := runW2bPythonCLI(t, root, env, "engine-fit", "compare", "--runs", vllmRun, mlxRun, "--out", pyCmpDir)
-	if gc != 0 || pc != 0 {
-		t.Fatalf("engine-fit compare failed: go=%d (%s) py=%d (%s)", gc, ge, pc, pe)
+	if gc != 0 {
+		t.Fatalf("engine-fit compare failed: code=%d (%s) out=%s", gc, ge, goCmpOut)
 	}
-	if normalizeInitEnvelope(t, "go ef cmp", goCmpOut, goCmpDir) != normalizeInitEnvelope(t, "py ef cmp", pyCmpOut, pyCmpDir) {
-		t.Fatalf("engine-fit compare mismatch:\nGO: %s\nPY: %s", goCmpOut, pyCmpOut)
+	cmpDoc := decodeJSONMap(t, "engine-fit compare", goCmpOut)
+	if cmpDoc["command"] != "engine-fit compare" || cmpDoc["status"] != "compared" {
+		t.Fatalf("unexpected engine-fit compare envelope: %s", goCmpOut)
 	}
-	assertW4bEngineFitVerifyBoth(t, root, goBin, env, goCmpDir)
+	assertW4bEngineFitVerify(t, root, goBin, env, goCmpDir)
 }

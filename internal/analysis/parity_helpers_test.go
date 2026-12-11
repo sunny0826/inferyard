@@ -3,13 +3,14 @@ package analysis
 import (
 	"bytes"
 	"encoding/json"
+	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
 	"testing"
 
+	"inferyard/internal/config"
 	"inferyard/internal/contracts/canonicaljson"
 )
 
@@ -20,38 +21,6 @@ func repoRoot(t *testing.T) string {
 		t.Fatal("cannot resolve caller path")
 	}
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
-}
-
-func runPython(t *testing.T, script string, stdin []byte) []byte {
-	t.Helper()
-	root := repoRoot(t)
-	cliDir := filepath.Join(root, "cli")
-	var pyExe string
-	for _, cand := range []string{
-		filepath.Join(cliDir, ".venv", "bin", "python"),
-		filepath.Join(cliDir, ".venv", "Scripts", "python.exe"),
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			pyExe = cand
-			break
-		}
-	}
-	var cmd *exec.Cmd
-	if pyExe != "" {
-		cmd = exec.Command(pyExe, "-B", "-c", script)
-	} else {
-		cmd = exec.Command("uv", "run", "--frozen", "--project", cliDir, "python", "-B", "-c", script)
-	}
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"))
-	cmd.Stdin = bytes.NewReader(stdin)
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python parity helper failed: %v\nstderr:\n%s", err, stderr.String())
-	}
-	return stdout.Bytes()
 }
 
 func roundtripStrict(t *testing.T, v any) (any, []byte) {
@@ -67,39 +36,123 @@ func roundtripStrict(t *testing.T, v any) (any, []byte) {
 	return parsed, raw
 }
 
-func assertParity(t *testing.T, label string, goVal any, pyOut []byte) {
+func assertCanonicalEqual(t *testing.T, label string, gotVal any, wantBytes []byte) {
 	t.Helper()
-	goOut, err := canonicaljson.Marshal(goVal, canonicaljson.Options{TrailingNewline: true})
+	gotBytes, err := canonicaljson.Marshal(gotVal, canonicaljson.Options{TrailingNewline: true})
 	if err != nil {
-		t.Fatalf("%s: marshal go output: %v", label, err)
+		t.Fatalf("%s: marshal value: %v", label, err)
 	}
-	if bytes.Equal(goOut, pyOut) {
+	if bytes.Equal(gotBytes, wantBytes) {
 		return
 	}
-	var goPretty, pyPretty bytes.Buffer
-	_ = json.Indent(&goPretty, goOut, "", "  ")
-	_ = json.Indent(&pyPretty, pyOut, "", "  ")
-	goLines := strings.Split(goPretty.String(), "\n")
-	pyLines := strings.Split(pyPretty.String(), "\n")
-	diffAt := -1
-	for i := 0; i < len(goLines) && i < len(pyLines); i++ {
-		if goLines[i] != pyLines[i] {
-			diffAt = i
-			break
+	var gotPretty, wantPretty bytes.Buffer
+	_ = json.Indent(&gotPretty, gotBytes, "", "  ")
+	_ = json.Indent(&wantPretty, wantBytes, "", "  ")
+	t.Fatalf("%s: canonical JSON mismatch\n--- GOT ---\n%s\n--- WANT ---\n%s", label, gotPretty.String(), wantPretty.String())
+}
+
+func assertCanonicalValid(t *testing.T, label string, val any) {
+	t.Helper()
+	if _, err := canonicaljson.MarshalCompact(val); err != nil {
+		t.Fatalf("%s: canonicaljson.MarshalCompact failed: %v", label, err)
+	}
+}
+
+func asInt64(v any) int64 {
+	n, _ := strictInt(v)
+	return n
+}
+
+func asStringSlice(v any) []string {
+	switch xs := v.(type) {
+	case []string:
+		return xs
+	case []any:
+		out := make([]string, 0, len(xs))
+		for _, item := range xs {
+			if s, ok := item.(string); ok {
+				out = append(out, s)
+			}
 		}
+		return out
+	default:
+		return nil
 	}
-	if diffAt < 0 {
-		diffAt = min(len(goLines), len(pyLines))
+}
+
+func cloneAnyTest(v any) any {
+	switch x := v.(type) {
+	case map[string]any:
+		out := make(map[string]any, len(x))
+		for k, val := range x {
+			out[k] = cloneAnyTest(val)
+		}
+		return out
+	case []any:
+		out := make([]any, len(x))
+		for i, val := range x {
+			out[i] = cloneAnyTest(val)
+		}
+		return out
+	case []string:
+		out := make([]string, len(x))
+		copy(out, x)
+		return out
+	default:
+		return v
 	}
-	start := max(0, diffAt-5)
-	endGo := min(len(goLines), diffAt+10)
-	endPy := min(len(pyLines), diffAt+10)
-	t.Fatalf(
-		"%s: canonical JSON mismatch at line %d (go %d bytes vs py %d bytes)\n--- GO [%d:%d] ---\n%s\n--- PY [%d:%d] ---\n%s",
-		label, diffAt+1, len(goOut), len(pyOut),
-		start, endGo, strings.Join(goLines[start:endGo], "\n"),
-		start, endPy, strings.Join(pyLines[start:endPy], "\n"),
-	)
+}
+
+func loadValidAnalysisConfig(t *testing.T, bundlePath, bundleVersion string) map[string]any {
+	t.Helper()
+	src := filepath.Join(repoRoot(t), "internal", "config", "testdata", "valid.toml")
+	raw, err := os.ReadFile(src)
+	if err != nil {
+		t.Fatalf("read valid.toml: %v", err)
+	}
+	text := strings.Replace(string(raw), `path = "../contracts/bundle.valid.json"`, `path = "`+filepath.ToSlash(bundlePath)+`"`, 1)
+	text = strings.Replace(text, `version = "fixture-v1"`, `version = "`+bundleVersion+`"`, 1)
+	staged := filepath.Join(t.TempDir(), "valid.toml")
+	if err := os.WriteFile(staged, []byte(text), 0o600); err != nil {
+		t.Fatalf("write staged valid.toml: %v", err)
+	}
+	cfg, err := config.LoadConfig(staged)
+	if err != nil {
+		t.Fatalf("LoadConfig(staged valid.toml): %v", err)
+	}
+	return cfg
+}
+
+func copyDirTree(t *testing.T, src, dst string) {
+	t.Helper()
+	err := filepath.WalkDir(src, func(p string, d os.DirEntry, err error) error {
+		if err != nil {
+			return err
+		}
+		rel, err := filepath.Rel(src, p)
+		if err != nil {
+			return err
+		}
+		target := filepath.Join(dst, rel)
+		if d.IsDir() {
+			return os.MkdirAll(target, 0o755)
+		}
+		in, err := os.Open(p)
+		if err != nil {
+			return err
+		}
+		defer in.Close()
+		out, err := os.Create(target)
+		if err != nil {
+			return err
+		}
+		defer out.Close()
+		_, err = io.Copy(out, in)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("copyDirTree(%s -> %s): %v", src, dst, err)
+	}
 }
 
 func makeTestScore(cat, qState string, opts map[string]any) map[string]any {

@@ -2,87 +2,16 @@ package reporting
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"testing"
 
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
 
-const efPyPlanOracle = `
-import sys
-from pathlib import Path
-from inferyard.config.engine_fit import load_plan
-from inferyard.contracts.validation import json_bytes
-
-plan = load_plan(Path(sys.argv[1]))
-sys.stdout.buffer.write(json_bytes(plan))
-`
-
-const efPyVerifyCLIOracle = `
-import sys
-from pathlib import Path
-from inferyard.application.types import CommandRequest
-from inferyard.application.verification import execute
-from inferyard.contracts.validation import json_bytes
-from inferyard.errors import ContractError, EvidenceError, UnsupportedFormat
-
-target = Path(sys.argv[1]).resolve()
-try:
-    code, res = execute(CommandRequest("verify", run=target))
-    out = {
-        "ok": True,
-        "exit_code": code,
-        "status": res.status,
-        "completeness": res.completeness,
-        "evidence_dir": res.evidence_dir,
-        "details": res.details,
-    }
-except UnsupportedFormat as exc:
-    out = {"ok": False, "exit_code": 2, "err": "UnsupportedFormat", "artifact": exc.artifact, "saved": exc.saved, "supported": exc.supported}
-except EvidenceError as exc:
-    out = {"ok": False, "exit_code": 4, "err": "EvidenceError", "code": str(exc)}
-except ContractError as exc:
-    out = {"ok": False, "exit_code": 2, "err": "ContractError", "field": exc.path}
-sys.stdout.buffer.write(json_bytes(out))
-`
-
-const efPyCompareBuilder = `
-import sys
-from pathlib import Path
-from inferyard.reporting.engine_fit import compare
-compare([Path(sys.argv[1]), Path(sys.argv[2])], Path(sys.argv[3]))
-`
-
-func efRunPyVerifyOracle(t *testing.T, path string) ([]byte, map[string]any) {
-	t.Helper()
-	raw := runPython(t, efPyVerifyCLIOracle, nil, path)
-	var parsed map[string]any
-	if err := json.Unmarshal(raw, &parsed); err != nil {
-		t.Fatalf("unmarshal py oracle: %v\nraw=%s", err, raw)
-	}
-	return raw, parsed
-}
-
-func efVerifyToCLIEnvelope(res *EngineFitVerifyResult) map[string]any {
-	cliDetails := make(map[string]any, len(res.Details)+1)
-	for k, v := range res.Details {
-		cliDetails[k] = v
-	}
-	cliDetails["artifact_type"] = "engine-fit"
-	return map[string]any{
-		"ok":           true,
-		"exit_code":    res.ExitCode,
-		"status":       res.Status,
-		"completeness": res.Completeness,
-		"evidence_dir": res.EvidenceDir,
-		"details":      cliDetails,
-	}
-}
-
-func TestEngineFitPlanParity(t *testing.T) {
+func TestEngineFitPlanContracts(t *testing.T) {
 	tmp := t.TempDir()
 	validPlans := map[string]map[string]any{
 		"v1_linux":    efPlanV1(t, "Linux"),
@@ -98,8 +27,11 @@ func TestEngineFitPlanParity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("LoadEngineFitPlan(%s): %v", name, err)
 			}
-			pyBytes := runPython(t, efPyPlanOracle, nil, p)
-			assertJSONParity(t, "LoadEngineFitPlan/"+name, got, pyBytes)
+			wantBytes, err := canonicaljson.MarshalCompact(plan)
+			if err != nil {
+				t.Fatal(err)
+			}
+			assertCanonicalEqual(t, "LoadEngineFitPlan/"+name, got, wantBytes)
 		})
 	}
 
@@ -114,7 +46,9 @@ func TestEngineFitPlanParity(t *testing.T) {
 		if err != nil {
 			t.Fatalf("valid surrogate/escaped plan failed: %v", err)
 		}
-		assertJSONParity(t, "LoadEngineFitPlan/pair", got, runPython(t, efPyPlanOracle, nil, fpath))
+		if asMapSlice(got["cases"])[0]["prompt"] != "emoji \U0001f600 and literal \\ud800" {
+			t.Fatalf("prompt roundtrip mismatch: %q", asMapSlice(got["cases"])[0]["prompt"])
+		}
 	})
 
 	t.Run("negative/tampered_plan_id", func(t *testing.T) {
@@ -167,7 +101,7 @@ func TestEngineFitPlanParity(t *testing.T) {
 	})
 }
 
-func TestEngineFitVerifyParity(t *testing.T) {
+func TestEngineFitVerifyContracts(t *testing.T) {
 	tmp := t.TempDir()
 	rowsStd := efCompletedRows(100, 200, false)
 
@@ -184,7 +118,7 @@ func TestEngineFitVerifyParity(t *testing.T) {
 	rowsV3Vllm := efCompletedRows(100, 200, true)
 	efSealRunDir(t, runV3VllmDir, planV2Pair, efBuildRun(planV2Pair, "engine_fit_run.v3", "vllm", "Darwin", "run-v3-vllm", rowsV3Vllm, true, nil), rowsV3Vllm, efManifestDef)
 
-	// 1 completed (int elapsed_ms) + 1 failed -> odd completed count tests _median int preservation!
+	// 1 completed (int elapsed_ms) + 1 failed -> odd completed count tests median int preservation!
 	runV3MlxDir := filepath.Join(tmp, "run-v3-mlx")
 	rowsV3Mlx := []map[string]any{
 		efCompletedRows(80, 120, false)[0],
@@ -201,7 +135,9 @@ func TestEngineFitVerifyParity(t *testing.T) {
 	efSealRunDir(t, runV6Dir, planWin, efBuildRun(planWin, "engine_fit_run.v6", "llama-cpp", "Windows", "run-v6", rowsStd, true, nil), rowsStd, efManifestDef)
 
 	compDir := filepath.Join(tmp, "comparison-v3")
-	runPython(t, efPyCompareBuilder, nil, runV3VllmDir, runV3MlxDir, compDir)
+	if compRes := ExecuteEngineFitCompare(context.Background(), []string{runV3VllmDir, runV3MlxDir}, compDir); compRes.ExitCode != 0 {
+		t.Fatalf("ExecuteEngineFitCompare failed: %+v", compRes)
+	}
 
 	ckptDir := filepath.Join(tmp, "partial-checkpoint")
 	if err := os.MkdirAll(ckptDir, 0o700); err != nil {
@@ -227,18 +163,18 @@ func TestEngineFitVerifyParity(t *testing.T) {
 	efWriteCanonFile(t, unsealedDir, "requests.json", rowsStd)
 
 	cases := []struct {
-		name, dir, wantStat, wantComp string
-		wantExit                      int
+		name, dir, wantStat, wantComp, wantKind string
+		wantExit                                int
 	}{
-		{"sealed_v1", runV1Dir, "verified", "complete", 0},
-		{"sealed_v2_mac", runV2Dir, "verified", "complete", 0},
-		{"sealed_v3_vllm", runV3VllmDir, "verified", "complete", 0},
-		{"sealed_v3_mlx", runV3MlxDir, "verified", "incomplete", 0},
-		{"sealed_v5_override", runV5Dir, "verified", "complete", 0},
-		{"sealed_v6_windows", runV6Dir, "verified", "complete", 0},
-		{"sealed_comparison", compDir, "verified", "complete", 0},
-		{"checkpoint_partial", ckptDir, "partial", "incomplete", 3},
-		{"unsealed_run", unsealedDir, "partial", "complete", 3},
+		{"sealed_v1", runV1Dir, "verified", "complete", "engine_fit_run", 0},
+		{"sealed_v2_mac", runV2Dir, "verified", "complete", "engine_fit_run", 0},
+		{"sealed_v3_vllm", runV3VllmDir, "verified", "complete", "engine_fit_run", 0},
+		{"sealed_v3_mlx", runV3MlxDir, "verified", "incomplete", "engine_fit_run", 0},
+		{"sealed_v5_override", runV5Dir, "verified", "complete", "engine_fit_run", 0},
+		{"sealed_v6_windows", runV6Dir, "verified", "complete", "engine_fit_run", 0},
+		{"sealed_comparison", compDir, "verified", "complete", "engine_fit_comparison", 0},
+		{"checkpoint_partial", ckptDir, "partial", "incomplete", "engine_fit_run", 3},
+		{"unsealed_run", unsealedDir, "partial", "complete", "engine_fit_run", 3},
 	}
 
 	for _, tc := range cases {
@@ -251,8 +187,10 @@ func TestEngineFitVerifyParity(t *testing.T) {
 				t.Fatalf("got (%d,%s,%s), want (%d,%s,%s)",
 					res.ExitCode, res.Status, res.Completeness, tc.wantExit, tc.wantStat, tc.wantComp)
 			}
-			pyRaw, _ := efRunPyVerifyOracle(t, tc.dir)
-			assertJSONParity(t, "VerifyEngineFit/"+tc.name, efVerifyToCLIEnvelope(res), pyRaw)
+			if asString(res.Details["kind"]) != tc.wantKind {
+				t.Fatalf("kind = %v, want %s", res.Details["kind"], tc.wantKind)
+			}
+			assertCanonicalValid(t, "VerifyEngineFit/"+tc.name, res.Details)
 		})
 	}
 }

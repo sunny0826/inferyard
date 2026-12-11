@@ -34,7 +34,7 @@ func DefaultStateDir() (string, error) {
 }
 
 // DefaultHostLockDir resolves the platform default directory holding inferyard-host.lock
-// and inferyard-host.state.json, matching cli/src/inferyard/runtime/lock.py.
+// and inferyard-host.state.json, matching internal/hostlock.
 func DefaultHostLockDir() string {
 	return hostlock.DefaultDir()
 }

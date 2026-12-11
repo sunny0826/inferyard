@@ -165,7 +165,7 @@ func TestW4bReviewTotalObserverControlV2PublicCLI(t *testing.T) {
 	if runEnv.Status != "executed" || runEnv.Completeness != "complete" || runEnv.EvidenceDir == nil {
 		t.Fatalf("unexpected extension run(v2) envelope: %s", rOut)
 	}
-	assertW4aVerifyBoth(t, root, goBin, env, *runEnv.EvidenceDir, "verified")
+	assertW4aVerify(t, root, goBin, env, *runEnv.EvidenceDir, "verified")
 }
 
 func TestW4bReviewCatalogImportEvidenceAndPlanMatrixRejectTrailingJSON(t *testing.T) {
@@ -206,17 +206,13 @@ func TestW4bReviewCatalogImportEvidenceAndPlanMatrixRejectTrailingJSON(t *testin
 		t.Fatal(err)
 	}
 
-	// Clean models dir: neither Go nor Python may create an artifact evidence file.
+	// Clean models dir: must reject concatenated report with exit 4 and create no evidence file.
 	goClean := filepath.Join(tmp, "models-go-clean")
-	pyClean := filepath.Join(tmp, "models-py-clean")
-	for _, d := range []string{goClean, pyClean} {
-		_ = os.MkdirAll(d, 0o755)
-		_ = os.WriteFile(filepath.Join(d, "catalog.json"), baseCatRaw, 0o600)
-	}
+	_ = os.MkdirAll(goClean, 0o755)
+	_ = os.WriteFile(filepath.Join(goClean, "catalog.json"), baseCatRaw, 0o600)
 	gCode, gOut, _ := runCLI(t, root, env, goBin, "catalog", "import-evidence", "--report", concatPath, "--models-dir", goClean)
-	pCode, pOut, _ := runW2bPythonCLI(t, root, env, "catalog", "import-evidence", "--report", concatPath, "--models-dir", pyClean)
-	if gCode != 4 || pCode != 4 {
-		t.Fatalf("concatenated report exit codes: go=%d (%s) py=%d (%s), want both 4", gCode, gOut, pCode, pOut)
+	if gCode != 4 {
+		t.Fatalf("concatenated report exit code=%d (%s), want 4", gCode, gOut)
 	}
 	evFile := filepath.Join(goClean, "evidence", knownAID+".json")
 	if _, err := os.Stat(evFile); !os.IsNotExist(err) {
@@ -241,25 +237,23 @@ func TestW4bReviewCatalogImportEvidenceAndPlanMatrixRejectTrailingJSON(t *testin
 		t.Fatalf("existing evidence file modified: err=%v got=%q", err, gotSentinel)
 	}
 
-	// plan-matrix --hardware-json with trailing JSON object must also be rejected identically.
+	// plan-matrix --hardware-json with trailing JSON object must also be rejected (exit 4).
 	hwConcat := filepath.Join(tmp, "hw-concat.json")
 	hwOne := []byte(`{"os":"darwin","arch":"arm64","accelerator":"metal","ram_total_bytes":34359738368}`)
 	if err := os.WriteFile(hwConcat, append(append(hwOne, '\n'), hwOne...), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gHWCode, gHWOut, _ := runCLI(t, root, env, goBin, "catalog", "plan-matrix", "--hardware-json", hwConcat, "--models-dir", goClean)
-	pHWCode, pHWOut, _ := runW2bPythonCLI(t, root, env, "catalog", "plan-matrix", "--hardware-json", hwConcat, "--models-dir", pyClean)
-	if gHWCode != 4 || pHWCode != 4 {
-		t.Fatalf("concatenated hardware-json exit codes: go=%d (%s) py=%d (%s), want both 4", gHWCode, gHWOut, pHWCode, pHWOut)
+	if gHWCode != 4 {
+		t.Fatalf("concatenated hardware-json exit code=%d (%s), want 4", gHWCode, gHWOut)
 	}
-	// Non-object valid JSON (e.g. array) must still return exit 2 on both Go and Python.
+	// Non-object valid JSON (e.g. array) must still return exit 2.
 	hwArr := filepath.Join(tmp, "hw-array.json")
 	if err := os.WriteFile(hwArr, []byte(`[]`), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	gArrCode, gArrOut, _ := runCLI(t, root, env, goBin, "catalog", "plan-matrix", "--hardware-json", hwArr, "--models-dir", goClean)
-	pArrCode, pArrOut, _ := runW2bPythonCLI(t, root, env, "catalog", "plan-matrix", "--hardware-json", hwArr, "--models-dir", pyClean)
-	if gArrCode != 2 || pArrCode != 2 {
-		t.Fatalf("non-object hardware-json exit codes: go=%d (%s) py=%d (%s), want both 2", gArrCode, gArrOut, pArrCode, pArrOut)
+	if gArrCode != 2 {
+		t.Fatalf("non-object hardware-json exit code=%d (%s), want 2", gArrCode, gArrOut)
 	}
 }

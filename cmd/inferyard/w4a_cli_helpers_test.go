@@ -336,24 +336,16 @@ func w4aWriteLiveAssets(t *testing.T, dir string) (modelPath, tmplPath, bundlePa
 	return modelPath, tmplPath, bundlePath, evidence.SHA256Bytes(bRaw)
 }
 
-func assertW4aVerifyBoth(t *testing.T, root, goBin string, env []string, target, wantStatus string) {
+func assertW4aVerify(t *testing.T, root, goBin string, env []string, target, wantStatus string) {
 	t.Helper()
-	for _, tc := range []struct {
-		name string
-		run  func() (int, []byte, []byte)
-	}{
-		{"go", func() (int, []byte, []byte) { return runCLI(t, root, env, goBin, "verify", "--path", target) }},
-		{"py", func() (int, []byte, []byte) { return runW2bPythonCLI(t, root, env, "verify", "--path", target) }},
-	} {
-		code, out, stderr := tc.run()
-		if code != 0 {
-			t.Fatalf("%s verify %s failed: exit=%d stderr=%s stdout=%s", tc.name, target, code, stderr, out)
-		}
-		var doc struct {
-			Status string `json:"status"`
-		}
-		if err := json.Unmarshal(out, &doc); err != nil || doc.Status != wantStatus {
-			t.Fatalf("%s verify %s status=%q want %q: %s", tc.name, target, doc.Status, wantStatus, out)
-		}
+	code, out, stderr := runCLI(t, root, env, goBin, "verify", "--path", target)
+	if code != 0 {
+		t.Fatalf("verify %s failed: exit=%d stderr=%s stdout=%s", target, code, stderr, out)
+	}
+	var doc struct {
+		Status string `json:"status"`
+	}
+	if err := json.Unmarshal(out, &doc); err != nil || doc.Status != wantStatus {
+		t.Fatalf("verify %s status=%q want %q: %s", target, doc.Status, wantStatus, out)
 	}
 }

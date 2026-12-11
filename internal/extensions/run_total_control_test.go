@@ -70,9 +70,6 @@ func TestRunExtensionTotalObserverControlV1AndV2Live(t *testing.T) {
 		if verified["valid_control"] != true {
 			t.Fatalf("expected valid_control=true for v1, got %+v", verified)
 		}
-		if pyCode, pyPayload := runPyExtCLI(t, "verify", "--path", *res.EvidenceDir); pyCode != 0 {
-			t.Fatalf("Python verify rejected Go v1 packet: code=%d payload=%+v", pyCode, pyPayload)
-		}
 	})
 
 	t.Run("total_observer_control.v2", func(t *testing.T) {
@@ -137,10 +134,6 @@ func TestRunExtensionTotalObserverControlV1AndV2Live(t *testing.T) {
 		if verified["valid_control"] != true || len(vt) != 2 {
 			t.Fatalf("expected valid_control=true and 2 verified on-arms, got valid=%v vt=%d summary=%+v",
 				verified["valid_control"], len(vt), verified)
-		}
-		pyCode, pyPayload := runPyExtCLI(t, "verify", "--path", *res.EvidenceDir)
-		if pyCode != 0 {
-			t.Fatalf("Python verify rejected Go v2 packet: code=%d payload=%+v", pyCode, pyPayload)
 		}
 	})
 }

@@ -107,26 +107,17 @@ func w3bWriteInstallation(t *testing.T, p, family, exe, cwd string) string {
 	return p
 }
 
-func w3bRunAndCompareSameOut(
-	t *testing.T, label, root, goBin string, env []string, args []string, cleanDirs ...string,
-) (map[string][]byte, map[string][]byte) {
+func w3bRunAndSnapshot(
+	t *testing.T, label, root, goBin string, env []string, args []string, outDirs ...string,
+) (map[string]any, map[string][]byte) {
 	t.Helper()
 	goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
 	if goCode != 0 {
-		t.Fatalf("%s Go exit=%d stderr=%q stdout=%s", label, goCode, goErr, goOut)
+		t.Fatalf("%s exit=%d stderr=%q stdout=%s", label, goCode, goErr, goOut)
 	}
-	goFiles := w3bSnapshotDirs(t, label+" go", cleanDirs, true)
-	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, args...)
-	if pyCode != 0 {
-		t.Fatalf("%s Python exit=%d stderr=%q stdout=%s", label, pyCode, pyErr, pyOut)
-	}
-	if string(goErr) != string(pyErr) {
-		t.Errorf("%s stderr mismatch:\nGO: %q\nPY: %q", label, goErr, pyErr)
-	}
-	if gC, pC := canonicalizeJSON(t, label+" go", goOut), canonicalizeJSON(t, label+" py", pyOut); gC != pC {
-		t.Errorf("%s stdout JSON mismatch:\nGO: %s\nPY: %s", label, gC, pC)
-	}
-	return goFiles, w3bSnapshotDirs(t, label+" py", cleanDirs, false)
+	_ = canonicalizeJSON(t, label, goOut)
+	doc := decodeJSONMap(t, label, goOut)
+	return doc, w3bSnapshotDirs(t, label, outDirs, false)
 }
 
 func w3bSnapshotDirs(t *testing.T, label string, dirs []string, remove bool) map[string][]byte {

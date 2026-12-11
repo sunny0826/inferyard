@@ -15,11 +15,11 @@ import (
 var (
 	reCoreErrLiteral      = regexp.MustCompile(`\bErr\("([a-z0-9_]+)"\)`)
 	reCoreConflictLiteral = regexp.MustCompile(`\bConflict\("([a-z0-9_]+)"\)`)
-	rePyErrorRaise        = regexp.MustCompile(`(?:PreparationError|MatrixBlocked|PreflightError|RPCError)\(\s*"([a-z0-9_]+)"`)
-	rePyReturnString      = regexp.MustCompile(`return\s+"([a-z0-9_]+)"`)
-	rePyErrorKwarg        = regexp.MustCompile(`\berror="([a-z0-9_]+)"`)
-	rePyRecordErrorAssign = regexp.MustCompile(`record\["error"\]\s*=\s*"([a-z0-9_]+)"(?:\s+if\s+[^\n]+?\s+else\s+"([a-z0-9_]+)")?`)
-	rePyErrorFallback     = regexp.MustCompile(`\.get\("error"\)\s+or\s+"([a-z0-9_]+)"`)
+	reGoPrepReason        = regexp.MustCompile(`PreparationError\{[^}]*Reason:\s*"([a-z0-9_]+)"`)
+	reGoMatrixBlocked     = regexp.MustCompile(`MatrixBlockedError\{[^}]*Reason:\s*"([a-z0-9_]+)"`)
+	reGoPreflightCode     = regexp.MustCompile(`PreflightError\{[^}]*Code:\s*"([a-z0-9_]+)"`)
+	reGoRPCCode           = regexp.MustCompile(`RPCError\{[^}]*Code:\s*"([a-z0-9_]+)"`)
+	reGoServiceErrorSet   = regexp.MustCompile(`(?:\.Error\s*=\s*|ServiceRecord\{[^}]*Error:\s*)"([a-z0-9_]+)"`)
 )
 
 var suppressedLedgerLimitations = []string{
@@ -78,64 +78,60 @@ func TestStudioCoreErrorsAndConflictsHaveBilingualTranslations(t *testing.T) {
 }
 
 func TestCLIBoundaryErrorCodesHaveBilingualStudioTranslations(t *testing.T) {
-	cliBase := filepath.Join("..", "..", "..", "cli", "src", "inferyard")
-	pyFiles := []string{
-		filepath.Join(cliBase, "provisioning", "preparation_io.py"),
-		filepath.Join(cliBase, "matrix", "runner.py"),
-		filepath.Join(cliBase, "matrix", "preflight.py"),
-		filepath.Join(cliBase, "config", "serve_plan.py"),
-		filepath.Join(cliBase, "node", "rpc_workers.py"),
-		filepath.Join(cliBase, "node", "rpc_job_worker.py"),
-		filepath.Join(cliBase, "node", "download_manager.py"),
-		filepath.Join(cliBase, "node", "service_supervisor.py"),
-		filepath.Join(cliBase, "node", "diagnostics.py"),
-	}
-	localEnginesDir := filepath.Join(cliBase, "config", "local_engines")
-	leEntries, err := os.ReadDir(localEnginesDir)
-	if err != nil {
-		t.Fatalf("read cli config/local_engines: %v", err)
-	}
-	for _, entry := range leEntries {
-		if !entry.IsDir() && strings.HasSuffix(entry.Name(), ".py") {
-			pyFiles = append(pyFiles, filepath.Join(localEnginesDir, entry.Name()))
-		}
+	repoRoot := filepath.Join("..", "..", "..")
+	goFiles := []string{
+		filepath.Join(repoRoot, "internal", "preparation", "candidate_io.go"),
+		filepath.Join(repoRoot, "internal", "preparation", "serve_plan.go"),
+		filepath.Join(repoRoot, "internal", "preparation", "serve_local.go"),
+		filepath.Join(repoRoot, "internal", "preparation", "serve_params.go"),
+		filepath.Join(repoRoot, "internal", "preparation", "serve_backend.go"),
+		filepath.Join(repoRoot, "internal", "matrix", "lock_unix.go"),
+		filepath.Join(repoRoot, "internal", "matrix", "lock_windows.go"),
+		filepath.Join(repoRoot, "internal", "matrix", "runner.go"),
+		filepath.Join(repoRoot, "internal", "matrix", "runner_state.go"),
+		filepath.Join(repoRoot, "internal", "matrix", "runner_trials.go"),
+		filepath.Join(repoRoot, "internal", "matrix", "preflight.go"),
+		filepath.Join(repoRoot, "internal", "matrix", "supervisor.go"),
+		filepath.Join(repoRoot, "internal", "matrix", "trial.go"),
+		filepath.Join(repoRoot, "internal", "engines", "check.go"),
+		filepath.Join(repoRoot, "internal", "engines", "startup_validate.go"),
+		filepath.Join("..", "remotenode", "services.go"),
+		filepath.Join("..", "remotenode", "service_lifecycle.go"),
+		filepath.Join("..", "remotenode", "service_adopted.go"),
+		filepath.Join("..", "remotenode", "job_temp_service.go"),
+		filepath.Join("..", "remotenode", "jobs.go"),
+		filepath.Join("..", "remotenode", "downloads.go"),
+		filepath.Join("..", "remotenode", "download_worker.go"),
+		filepath.Join("..", "remotenode", "asset_delete.go"),
+		filepath.Join("..", "remotenode", "cleanup_guards.go"),
 	}
 
 	cliCodes := map[string]struct{}{}
 	for _, seed := range []string{"unsupported_format", "invalid_input", "preflight_blocked", "evidence_error", "io_error", "cancelled", "internal_error", "tool_internal_error"} {
 		cliCodes[seed] = struct{}{}
 	}
-	for _, path := range pyFiles {
+	extractors := []*regexp.Regexp{
+		reGoPrepReason,
+		reGoMatrixBlocked,
+		reGoPreflightCode,
+		reGoRPCCode,
+		reGoServiceErrorSet,
+	}
+	for _, path := range goFiles {
 		raw, err := os.ReadFile(path)
 		if err != nil {
 			t.Fatalf("read %s: %v", path, err)
 		}
-		src, base := string(raw), filepath.Base(path)
-		for _, m := range rePyErrorRaise.FindAllStringSubmatch(src, -1) {
-			cliCodes[m[1]] = struct{}{}
-		}
-		if base == "preparation_io.py" || base == "preflight.py" {
-			for _, m := range rePyReturnString.FindAllStringSubmatch(src, -1) {
+		src := string(raw)
+		for _, re := range extractors {
+			for _, m := range re.FindAllStringSubmatch(src, -1) {
 				cliCodes[m[1]] = struct{}{}
-			}
-		}
-		if base == "service_supervisor.py" || base == "diagnostics.py" {
-			for _, re := range []*regexp.Regexp{rePyErrorKwarg, rePyErrorFallback} {
-				for _, m := range re.FindAllStringSubmatch(src, -1) {
-					cliCodes[m[1]] = struct{}{}
-				}
-			}
-			for _, m := range rePyRecordErrorAssign.FindAllStringSubmatch(src, -1) {
-				cliCodes[m[1]] = struct{}{}
-				if m[2] != "" {
-					cliCodes[m[2]] = struct{}{}
-				}
 			}
 		}
 	}
-	for _, must := range []string{"startup_timeout", "engine_exited", "engine_start_failed"} {
+	for _, must := range []string{"startup_timeout", "engine_exited", "engine_start_failed", "matrix_already_running", "output_not_empty", "too_many_trials", "version_mismatch"} {
 		if _, ok := cliCodes[must]; !ok {
-			t.Fatalf("expected node service error code %q extracted from Python sources", must)
+			t.Fatalf("expected boundary error code %q extracted from Go control-plane sources", must)
 		}
 	}
 

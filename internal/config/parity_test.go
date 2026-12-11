@@ -4,46 +4,44 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
 	"inferyard/internal/bundles"
-	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
 
-const pyDescribeScript = `
-import sys
-from pathlib import Path
-from types import SimpleNamespace
-from inferyard.config.local_engines.binding import describe
-from inferyard.contracts.validation import json_bytes
-
-result = describe(SimpleNamespace(candidate=Path(sys.argv[1])))
-sys.stdout.buffer.write(json_bytes(result))
-`
-
-func TestParityDescribeLegacyValidTOML(t *testing.T) {
-	fixture := filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml")
-	pyBytes := runPython(t, pyDescribeScript, nil, fixture)
+func TestDescribeLegacyAndLocalCandidatesContract(t *testing.T) {
+	fixture := validFixturePath(t)
 	goDesc, err := DescribeCandidate(context.Background(), fixture, DescribeOptions{})
 	if err != nil {
-		t.Fatalf("Go DescribeCandidate(legacy): %v", err)
+		t.Fatalf("DescribeCandidate(legacy): %v", err)
 	}
-	assertJSONParity(t, "describe_legacy(valid.toml)", goDesc, pyBytes)
-}
+	if goDesc["definition"] != LegacyDescriptionDefinition || goDesc["adapter"] != "prism_llama_server_v1" {
+		t.Fatalf("unexpected legacy description: %+v", goDesc)
+	}
 
-func TestParityDescribeLocalLlamaCpp(t *testing.T) {
-	fix := buildLlamaCppCandidateFixture(t, t.TempDir())
-	pyBytes := runPython(t, pyDescribeScript, nil, fix.candidatePath)
-	goDesc, err := DescribeCandidate(context.Background(), fix.candidatePath, DescribeOptions{})
+	llamaFix := buildLlamaCppCandidateFixture(t, t.TempDir())
+	llamaDesc, err := DescribeCandidate(context.Background(), llamaFix.candidatePath, DescribeOptions{})
 	if err != nil {
-		t.Fatalf("Go DescribeCandidate(llama-cpp): %v", err)
+		t.Fatalf("DescribeCandidate(llama-cpp): %v", err)
 	}
-	assertJSONParity(t, "describe_local(llama-cpp)", goDesc, pyBytes)
+	if llamaDesc["definition"] != LocalDescriptionDefinition || llamaDesc["family"] != "llama-cpp" || llamaDesc["bound"] != false {
+		t.Fatalf("unexpected llama-cpp description: %+v", llamaDesc)
+	}
+
+	strataFix := buildQwen4StrataCandidateFixture(t, t.TempDir())
+	strataDesc, err := DescribeCandidate(context.Background(), strataFix.candidatePath, DescribeOptions{})
+	if err != nil {
+		t.Fatalf("DescribeCandidate(qwen4 strata): %v", err)
+	}
+	if strataDesc["definition"] != LocalDescriptionDefinition || strataDesc["family"] != "strata" {
+		t.Fatalf("unexpected strata description: %+v", strataDesc)
+	}
 }
 
-func TestParityDescribeLocalMLXExistingScript(t *testing.T) {
+func TestDescribeLocalMLXExistingScript(t *testing.T) {
 	requireDarwinArm64(t)
 	tmp := t.TempDir()
 	scriptPath := filepath.Join(tmp, "local_engine", "mlx_server.py")
@@ -54,37 +52,20 @@ func TestParityDescribeLocalMLXExistingScript(t *testing.T) {
 		t.Fatal(err)
 	}
 	fix := buildMLXCandidateFixture(t, tmp, []string{scriptPath, "--model", "$MODEL", "--max-model-len", "8192"})
-	pyBytes := runPython(t, pyDescribeScript, nil, fix.candidatePath)
 	goDesc, err := DescribeCandidate(context.Background(), fix.candidatePath, DescribeOptions{StateDir: t.TempDir()})
 	if err != nil {
-		t.Fatalf("Go DescribeCandidate(mlx-lm): %v", err)
+		t.Fatalf("DescribeCandidate(mlx-lm): %v", err)
 	}
-	assertJSONParity(t, "describe_local(mlx-lm)", goDesc, pyBytes)
+	if goDesc["definition"] != LocalDescriptionDefinition || goDesc["family"] != "mlx-lm" {
+		t.Fatalf("unexpected mlx-lm description: %+v", goDesc)
+	}
 }
 
-func TestParityDescribePolystrataQwen4(t *testing.T) {
-	fix := buildQwen4StrataCandidateFixture(t, t.TempDir())
-	pyBytes := runPython(t, pyDescribeScript, nil, fix.candidatePath)
-	goDesc, err := DescribeCandidate(context.Background(), fix.candidatePath, DescribeOptions{})
-	if err != nil {
-		t.Fatalf("Go DescribeCandidate(qwen4 strata): %v", err)
-	}
-	assertJSONParity(t, "describe_local(qwen4 strata)", goDesc, pyBytes)
-}
-
-func TestParityCompilePlanFixedAndSeeded(t *testing.T) {
-	const pyCompileScript = `
-import json, sys
-from inferyard.config.planning import compile_plan
-from inferyard.contracts.validation import json_bytes
-
-exp = json.loads(sys.stdin.read())
-plan = compile_plan(exp)
-sys.stdout.buffer.write(json_bytes(plan))
-`
+func TestCompilePlanFixedSeededAndDuration(t *testing.T) {
 	hex64 := strings.Repeat("b", 64)
 	cases := []string{"c01", "c02", "c03", "c04", "c05", "c06", "c07", "c08", "c09", "c10", "c11", "c12"}
 
+	orders := map[string][]any{}
 	for _, tc := range []struct {
 		name  string
 		order string
@@ -97,20 +78,32 @@ sys.stdout.buffer.write(json_bytes(plan))
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			exp := buildValidExperimentMap(t, "config.toml", hex64, "bundle.json", hex64, cases, tc.order, tc.seed)
-			inBytes, err := canonicaljson.MarshalCompact(exp)
+			p1, err := CompilePlan(exp)
 			if err != nil {
-				t.Fatal(err)
+				t.Fatalf("CompilePlan(%s): %v", tc.name, err)
 			}
-			pyBytes := runPython(t, pyCompileScript, inBytes)
-			goPlan, err := CompilePlan(exp)
+			p2, err := CompilePlan(exp)
 			if err != nil {
-				t.Fatalf("Go CompilePlan(%s): %v", tc.name, err)
+				t.Fatalf("CompilePlan(%s) repeat: %v", tc.name, err)
 			}
-			assertJSONParity(t, "compile_plan("+tc.name+")", goPlan, pyBytes)
+			if p1["plan_sha256"] != p2["plan_sha256"] {
+				t.Fatalf("non-deterministic plan_sha256: %v vs %v", p1["plan_sha256"], p2["plan_sha256"])
+			}
+			trial := p1["trials"].([]any)[0].(map[string]any)
+			order := trial["case_order"].([]any)
+			if len(order) != len(cases) {
+				t.Fatalf("case_order len = %d, want %d", len(order), len(cases))
+			}
+			orders[tc.name] = order
 		})
 	}
+	if reflect.DeepEqual(orders["fixed"], orders["seeded-42"]) {
+		t.Fatalf("expected seeded-42 order to differ from fixed order")
+	}
+	if reflect.DeepEqual(orders["seeded-42"], orders["seeded-999999"]) {
+		t.Fatalf("expected distinct seeds to produce different case_order")
+	}
 
-	// Duration protocol with float budgets matches Python byte-for-byte.
 	t.Run("duration-float", func(t *testing.T) {
 		exp := buildValidExperimentMap(t, "config.toml", hex64, "bundle.json", hex64, []string{"c01", "c02"}, "fixed", nil)
 		w := exp["workloads"].([]any)[0].(map[string]any)
@@ -126,25 +119,24 @@ sys.stdout.buffer.write(json_bytes(plan))
 			"min_completed_per_case_per_window": int64(1),
 			"drain_timeout_seconds":             float64(15.0),
 		}
-		inBytes, err := canonicaljson.MarshalCompact(exp)
-		if err != nil {
-			t.Fatal(err)
-		}
-		pyBytes := runPython(t, pyCompileScript, inBytes)
 		goPlan, err := CompilePlan(exp)
 		if err != nil {
-			t.Fatalf("Go CompilePlan(duration-float): %v", err)
+			t.Fatalf("CompilePlan(duration-float): %v", err)
 		}
-		assertJSONParity(t, "compile_plan(duration-float)", goPlan, pyBytes)
+		if hash, err := PlanHash(goPlan); err != nil || hash != goPlan["plan_sha256"] {
+			t.Fatalf("duration plan hash mismatch: %s vs %v (err=%v)", hash, goPlan["plan_sha256"], err)
+		}
+		if _, ok := goPlan["total_budget_seconds"].(float64); !ok {
+			t.Fatalf("expected float64 total_budget_seconds for float duration budgets, got %T", goPlan["total_budget_seconds"])
+		}
 	})
 }
 
-func TestParityReadFrozenPlanAndClassifyVerifiedInputs(t *testing.T) {
-	// Python writes a frozen plan; Go ReadFrozenPlan reads it and matches Python read_frozen_plan byte-for-byte.
+func TestWriteReadFrozenPlanAndClassifyVerifiedInputs(t *testing.T) {
 	srcDir := t.TempDir()
 	_, bndRaw := writeTestBundle(t, srcDir)
 	bndSHA := evidence.SHA256Bytes(bndRaw)
-	fixtureTOML, err := os.ReadFile(filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml"))
+	fixtureTOML, err := os.ReadFile(validFixturePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,38 +157,20 @@ func TestParityReadFrozenPlanAndClassifyVerifiedInputs(t *testing.T) {
 	expPath := filepath.Join(srcDir, "experiment.json")
 	writeCanonicalJSONFile(t, expPath, exp)
 
-	planDir := filepath.Join(t.TempDir(), "frozen-from-py")
-	const pyWriteAndRead = `
-import sys
-from pathlib import Path
-from inferyard.config.planning import write_plan
-from inferyard.config.plan_inputs import read_frozen_plan
-from inferyard.contracts.validation import json_bytes
-
-write_plan(Path(sys.argv[1]), Path(sys.argv[2]))
-plan, loaded = read_frozen_plan(Path(sys.argv[2]) / "plan.json")
-out = {
-    "plan": plan,
-    "configs": {k: v.config.to_dict() for k, v in loaded.items()},
-}
-sys.stdout.buffer.write(json_bytes(out))
-`
-	pyOut := runPython(t, pyWriteAndRead, nil, expPath, planDir)
-
+	planDir := filepath.Join(t.TempDir(), "frozen-plan")
+	writtenPlan, err := WritePlan(expPath, planDir, "")
+	if err != nil {
+		t.Fatalf("WritePlan: %v", err)
+	}
 	goFrozen, err := ReadFrozenPlan(filepath.Join(planDir, "plan.json"))
 	if err != nil {
-		t.Fatalf("Go ReadFrozenPlan: %v", err)
+		t.Fatalf("ReadFrozenPlan: %v", err)
 	}
-	goConfigs := map[string]any{}
-	for k, v := range goFrozen.Workloads {
-		goConfigs[k] = v.Config
+	if goFrozen.Plan["plan_sha256"] != writtenPlan["plan_sha256"] || len(goFrozen.Workloads) != 1 {
+		t.Fatalf("ReadFrozenPlan mismatch: sha=%v vs %v workloads=%d", goFrozen.Plan["plan_sha256"], writtenPlan["plan_sha256"], len(goFrozen.Workloads))
 	}
-	assertJSONParity(t, "read_frozen_plan", map[string]any{
-		"plan":    goFrozen.Plan,
-		"configs": goConfigs,
-	}, pyOut)
 
-	// Cross-check ClassifyVerifiedInputs against Python on real zh-context-speed bundle.
+	// Verify ClassifyVerifiedInputs on real zh-context-speed bundle.
 	rawCSBundle, err := bundles.BundleBytes("zh-context-speed")
 	if err != nil {
 		t.Fatal(err)
@@ -205,7 +179,7 @@ sys.stdout.buffer.write(json_bytes(out))
 	if err != nil {
 		t.Fatal(err)
 	}
-	cfg, err := LoadConfig(filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml"))
+	cfg, err := LoadConfig(validFixturePath(t))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,30 +214,18 @@ sys.stdout.buffer.write(json_bytes(out))
 	}
 	goClass, err := ClassifyVerifiedInputs(csPlan, cfg, csBundle)
 	if err != nil {
-		t.Fatalf("Go ClassifyVerifiedInputs: %v", err)
+		t.Fatalf("ClassifyVerifiedInputs: %v", err)
 	}
-	const pyClassify = `
-import json, sys
-from inferyard.config.context_speed_profile import classify_verified_inputs
-from inferyard.contracts.validation import json_bytes
-
-payload = json.loads(sys.stdin.read())
-res = classify_verified_inputs(payload["plan"], payload["config"], payload["bundle"])
-sys.stdout.buffer.write(json_bytes({"profile": res}))
-`
-	inPayload, err := canonicaljson.MarshalCompact(map[string]any{"plan": csPlan, "config": cfg, "bundle": csBundle})
-	if err != nil {
-		t.Fatal(err)
+	if goClass != ContextSpeedProfile {
+		t.Fatalf("ClassifyVerifiedInputs = %q, want %q", goClass, ContextSpeedProfile)
 	}
-	pyClassBytes := runPython(t, pyClassify, inPayload)
-	assertJSONParity(t, "classify_verified_inputs", map[string]any{"profile": goClass}, pyClassBytes)
 }
 
-func TestParityReadGGUFMetadata(t *testing.T) {
+func TestReadGGUFMetadataContract(t *testing.T) {
 	tmp := t.TempDir()
-	ggufPath := filepath.Join(tmp, "parity.gguf")
+	ggufPath := filepath.Join(tmp, "contract.gguf")
 	raw := buildSyntheticGGUF(t, 3, 16, []ggufKV{
-		{key: "general.name", kind: 8, val: "Qwen4-Parity"},
+		{key: "general.name", kind: 8, val: "Qwen4-Contract"},
 		{key: "general.architecture", kind: 8, val: "qwen4exp"},
 		{key: "general.file_type", kind: 4, val: uint32(143)},
 		{key: "qwen4exp.context_length", kind: 4, val: uint32(262144)},
@@ -277,16 +239,10 @@ func TestParityReadGGUFMetadata(t *testing.T) {
 	}
 	goMeta, err := ReadGGUFMetadata(ggufPath, "qwen4exp.strata_experts", "qwen4exp.strata_tier")
 	if err != nil {
-		t.Fatalf("Go ReadGGUFMetadata: %v", err)
+		t.Fatalf("ReadGGUFMetadata: %v", err)
 	}
-	const pyGGUF = `
-import sys
-from inferyard.platforms.gguf_metadata import read_metadata
-from inferyard.contracts.validation import json_bytes
-
-md = read_metadata(sys.argv[1], extra_keys=("qwen4exp.strata_experts", "qwen4exp.strata_tier"))
-sys.stdout.buffer.write(json_bytes(md))
-`
-	pyMetaBytes := runPython(t, pyGGUF, nil, ggufPath)
-	assertJSONParity(t, "read_gguf_metadata", goMeta, pyMetaBytes)
+	if goMeta["general.name"] != "Qwen4-Contract" || goMeta["general.architecture"] != "qwen4exp" ||
+		goMeta["qwen4exp.strata_experts"] != "Qwen4-35B-A3B-Ultra.strata" || goMeta["qwen4exp.strata_tier"] != "ultra" {
+		t.Fatalf("unexpected GGUF metadata: %+v", goMeta)
+	}
 }

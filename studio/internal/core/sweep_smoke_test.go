@@ -31,11 +31,18 @@ func TestSweepRealHardwareSmoke(t *testing.T) {
 	if err != nil || modelInfo.IsDir() || modelInfo.Size() > 2500<<20 {
 		t.Fatalf("invalid smoke model %s: info=%+v err=%v", modelSrc, modelInfo, err)
 	}
+	rootDir := t.TempDir()
 	cliBin := os.Getenv("INFERYARD_SWEEP_SMOKE_CLI")
 	if cliBin == "" {
 		if wd, err := os.Getwd(); err == nil {
-			if cand := filepath.Clean(filepath.Join(wd, "..", "..", "..", "cli", ".venv", "bin", "inferyard")); func() bool { _, e := os.Stat(cand); return e == nil }() {
-				cliBin = cand
+			repoRoot := filepath.Clean(filepath.Join(wd, "..", "..", ".."))
+			built := filepath.Join(rootDir, "inferyard")
+			cmd := exec.Command("go", "build", "-o", built, "./cmd/inferyard")
+			cmd.Dir = repoRoot
+			if out, buildErr := cmd.CombinedOutput(); buildErr == nil {
+				cliBin = built
+			} else {
+				t.Logf("go build ./cmd/inferyard fallback failed: %v\n%s", buildErr, string(out))
 			}
 		}
 	}
@@ -44,7 +51,6 @@ func TestSweepRealHardwareSmoke(t *testing.T) {
 		must(t, err)
 	}
 
-	rootDir := t.TempDir()
 	ws := filepath.Join(rootDir, "ws")
 	if out, err := exec.Command(cliBin, "init", "--out", ws, "--bundle", SweepBundle).CombinedOutput(); err != nil {
 		t.Fatalf("inferyard init failed: %v\n%s", err, string(out))

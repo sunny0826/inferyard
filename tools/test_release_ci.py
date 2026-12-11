@@ -24,21 +24,14 @@ class _FakeResp(io.BytesIO):
 
 
 class ReleaseCITests(unittest.TestCase):
-    def _seed_versions(self, root: Path, cli: str, init: str, studio: str) -> None:
-        (root / "cli/src/inferyard").mkdir(parents=True, exist_ok=True)
+    def _seed_version(self, root: Path, studio: str) -> None:
         (root / "studio").mkdir(parents=True, exist_ok=True)
-        (root / "cli/pyproject.toml").write_text(
-            f'[project]\nname = "inferyard"\nversion = "{cli}"\n', encoding="utf-8"
-        )
-        (root / "cli/src/inferyard/__init__.py").write_text(
-            f'__version__ = "{init}"\n', encoding="utf-8"
-        )
         (root / "studio/VERSION").write_text(f"{studio}\n", encoding="utf-8")
 
-    def test_validate_version_tag_push_and_mismatch(self) -> None:
+    def test_validate_version_tag_push_and_dispatch(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             root = Path(td)
-            self._seed_versions(root, "0.0.41", "0.0.41", "0.0.41")
+            self._seed_version(root, "0.0.41")
             out = release_ci.validate_version(
                 root,
                 event_name="push",
@@ -55,7 +48,28 @@ class ReleaseCITests(unittest.TestCase):
                     "is_tag_push": "true",
                 },
             )
-            self._seed_versions(root, "0.0.41", "0.0.40", "0.0.41")
+            dispatch_main = release_ci.validate_version(
+                root,
+                event_name="workflow_dispatch",
+                ref="refs/heads/main",
+                ref_type="branch",
+                ref_name="main",
+            )
+            self.assertEqual(dispatch_main["allow_release"], "true")
+            self.assertEqual(dispatch_main["is_tag_push"], "false")
+
+            dispatch_feature = release_ci.validate_version(
+                root,
+                event_name="workflow_dispatch",
+                ref="refs/heads/feat/demo",
+                ref_type="branch",
+                ref_name="feat/demo",
+            )
+            self.assertEqual(dispatch_feature["allow_release"], "false")
+
+    def test_validate_version_rejects_missing_invalid_and_mismatched_tag(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
             with self.assertRaises(SystemExit):
                 release_ci.validate_version(
                     root,
@@ -65,7 +79,7 @@ class ReleaseCITests(unittest.TestCase):
                     ref_name="v0.0.41",
                 )
             for bad_studio in ("", "v0.0.41", "0.0.41\n0.0.42", "0.0.40"):
-                self._seed_versions(root, "0.0.41", "0.0.41", bad_studio)
+                self._seed_version(root, bad_studio)
                 with self.subTest(bad_studio=bad_studio), self.assertRaises(SystemExit):
                     release_ci.validate_version(
                         root,
@@ -99,11 +113,53 @@ class ReleaseCITests(unittest.TestCase):
         self.assertEqual(fallback["is_self_hosted"], "false")
         self.assertEqual(json.loads(fallback["runner_json"]), "macos-15")
 
+        var_only, _ = release_ci.select_darwin_runner(token="", repo="owner/repo", self_hosted_var="true")
+        self.assertEqual(var_only["is_self_hosted"], "true")
+
+        def broken_opener(_req: object, timeout: int = 10) -> object:
+            raise OSError("network down")
+
+        err_fallback, reason = release_ci.select_darwin_runner(
+            token="tok", repo="owner/repo", self_hosted_var="", opener=broken_opener
+        )
+        self.assertEqual(err_fallback["is_self_hosted"], "false")
+        self.assertIn("runner API check failed", reason)
+
+    def test_validate_version_rejects_non_tag_push_ref(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            self._seed_version(root, "0.0.41")
+            with self.assertRaisesRegex(SystemExit, "unexpected push ref"):
+                release_ci.validate_version(
+                    root,
+                    event_name="push",
+                    ref="refs/heads/main",
+                    ref_type="branch",
+                    ref_name="main",
+                )
+
+    def test_verify_cli_smoke_and_dmg_reject_invalid_inputs(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "versions.json").write_text('{"tool_version": "0.0.40"}', encoding="utf-8")
+            (root / "studio_report.schema.json").write_text('{"$id": "urn:test"}', encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, "tool_version mismatch"):
+                release_ci.verify_cli_smoke(root, "0.0.41")
+
+            (root / "versions.json").write_text('{"tool_version": "0.0.41"}', encoding="utf-8")
+            (root / "studio_report.schema.json").write_text("{}", encoding="utf-8")
+            with self.assertRaisesRegex(SystemExit, r"schema missing \$id"):
+                release_ci.verify_cli_smoke(root, "0.0.41")
+
+            mnt = root / "bad_dmg"
+            mnt.mkdir()
+            (mnt / "InferYard Studio.app").mkdir()
+            with self.assertRaisesRegex(SystemExit, "unexpected DMG entries"):
+                release_ci.verify_dmg_entries(mnt)
+
     def _seed_release_assets(self, assets: Path, version: str = "0.0.45") -> dict[str, bytes]:
         assets.mkdir(parents=True, exist_ok=True)
         payloads = {
-            f"inferyard-{version}-py3-none-any.whl": b"cli-wheel",
-            f"inferyard-{version}.tar.gz": b"cli-sdist",
             f"inferyard-studio-v{version}-darwin-arm64.dmg": b"studio-darwin",
             f"inferyard-studio-v{version}-linux-amd64.tar.gz": b"studio-linux",
             f"inferyard-studio-v{version}-windows-amd64.exe": b"studio-windows",
@@ -138,7 +194,7 @@ class ReleaseCITests(unittest.TestCase):
 
             assets = root / "assets"
             payloads = self._seed_release_assets(assets, version="0.0.45")
-            self.assertEqual(len(payloads), 15)
+            self.assertEqual(len(payloads), 13)
             sums = release_ci.generate_sha256sums(assets)
             expected_lines = [
                 f"{hashlib.sha256(payloads[name]).hexdigest()}  {name}"
@@ -169,7 +225,7 @@ class ReleaseCITests(unittest.TestCase):
                     with self.assertRaisesRegex(SystemExit, f"missing required {kind}"):
                         release_ci.generate_sha256sums(assets)
 
-                    # Even with 15 files total, a wrongly named replacement must be rejected.
+                    # Even with 13 files total, a wrongly named replacement must be rejected.
                     (assets / "unexpected-extra.bin").write_bytes(b"extra")
                     with self.assertRaisesRegex(SystemExit, f"missing required {kind}"):
                         release_ci.generate_sha256sums(assets)
@@ -199,7 +255,7 @@ class ReleaseCITests(unittest.TestCase):
                 with self.assertRaisesRegex(SystemExit, f"mismatched {kind} release versions"):
                     release_ci.generate_sha256sums(assets)
 
-        # Cross-mismatch: all 5 inferyardd at 0.0.45, all 5 inferyard at 0.0.44.
+        # Cross-mismatch: Studio + inferyardd at 0.0.45, inferyard at 0.0.44.
         with tempfile.TemporaryDirectory() as td:
             assets = Path(td) / "assets"
             self._seed_release_assets(assets, version="0.0.45")
@@ -209,23 +265,23 @@ class ReleaseCITests(unittest.TestCase):
                 )
             with self.assertRaisesRegex(
                 SystemExit,
-                r"mismatched Go binary release versions: inferyardd=0\.0\.45 inferyard=0\.0\.44",
+                r"mismatched release asset versions: studio=0\.0\.45 inferyardd=0\.0\.45 inferyard=0\.0\.44",
             ):
                 release_ci.generate_sha256sums(assets)
 
-    def test_generate_sha256sums_rejects_wrong_asset_count(self) -> None:
+    def test_generate_sha256sums_rejects_missing_studio_and_extra_assets(self) -> None:
         with tempfile.TemporaryDirectory() as td:
             assets = Path(td) / "assets"
             self._seed_release_assets(assets, version="0.0.45")
             (assets / "inferyard-studio-v0.0.45-darwin-arm64.dmg").unlink()
-            with self.assertRaisesRegex(SystemExit, "expected 15 release assets"):
+            with self.assertRaisesRegex(SystemExit, "missing required studio release assets"):
                 release_ci.generate_sha256sums(assets)
 
         with tempfile.TemporaryDirectory() as td:
             assets = Path(td) / "assets"
             self._seed_release_assets(assets, version="0.0.45")
             (assets / "extra.bin").write_bytes(b"extra")
-            with self.assertRaisesRegex(SystemExit, "expected 15 release assets"):
+            with self.assertRaisesRegex(SystemExit, "expected 13 release assets"):
                 release_ci.generate_sha256sums(assets)
 
     def test_required_go_binary_patterns_match_supported_targets_and_workflow(self) -> None:
@@ -262,18 +318,21 @@ class ReleaseCITests(unittest.TestCase):
             "./cmd/inferyard",
             "./cmd/inferyardd",
             "-X inferyard/internal/embedded.VersionOverride=${VERSION}",
+            "studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.dmg",
+            "studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.exe",
+            "studio/dist/studio-${{ matrix.target }}/inferyard-studio-v${{ needs.metadata.outputs.version }}-${{ matrix.target }}.tar.gz",
             "studio/dist/studio-${{ matrix.target }}/inferyard-v${{ needs.metadata.outputs.version }}-*",
             "studio/dist/studio-${{ matrix.target }}/inferyardd-v${{ needs.metadata.outputs.version }}-*",
-            "pypa/gh-action-pypi-publish@",
+            "--changelog CHANGELOG.md",
         ):
             self.assertIn(snippet, workflow_text)
-        # VersionOverride must be passed to Studio, inferyardd, and standalone inferyard builds.
+        for retired in ("pypa/gh-action-pypi-publish", "cli-dist", "cli/CHANGELOG.md", "publish_pypi"):
+            self.assertNotIn(retired, workflow_text)
         self.assertGreaterEqual(
             workflow_text.count("-X inferyard/internal/embedded.VersionOverride=${VERSION}"),
             3,
         )
-        # verify-cli-smoke must run for both transitional Python wheel and native Go CLI.
-        self.assertGreaterEqual(workflow_text.count("verify-cli-smoke"), 2)
+        self.assertEqual(workflow_text.count("verify-cli-smoke"), 1)
 
 
 if __name__ == "__main__":

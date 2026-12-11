@@ -12,7 +12,7 @@ import (
 )
 
 func TestLoadConfigValidFixtureTOMLAndJSON(t *testing.T) {
-	fixture := filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml")
+	fixture := validFixturePath(t)
 	loaded, err := LoadConfigWithBundle(fixture)
 	if err != nil {
 		t.Fatalf("LoadConfigWithBundle(%s): %v", fixture, err)
@@ -104,7 +104,7 @@ func TestValidateEndpointRejectsUnsafeWithoutEchoingSecret(t *testing.T) {
 }
 
 func TestValidateRuntimeConfigRejections(t *testing.T) {
-	fixture := filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml")
+	fixture := validFixturePath(t)
 	base, err := LoadConfig(fixture)
 	if err != nil {
 		t.Fatal(err)
@@ -253,7 +253,7 @@ func TestReadDocumentEnforcesMaxSizeAndMissingBundleVersion(t *testing.T) {
 	bundlePath, _ := writeTestBundle(t, tmp)
 
 	// Config with mismatched bundle version
-	fixture := filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml")
+	fixture := validFixturePath(t)
 	raw, err := os.ReadFile(fixture)
 	if err != nil {
 		t.Fatal(err)

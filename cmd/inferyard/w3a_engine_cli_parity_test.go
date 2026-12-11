@@ -56,7 +56,7 @@ func hasTransferProgressStage(stderr, wantStage string) bool {
 	return false
 }
 
-func TestW3aEngineAcquireAndPrepareCLIParity(t *testing.T) {
+func TestW3aEngineAcquireAndPrepareCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -86,11 +86,14 @@ func TestW3aEngineAcquireAndPrepareCLIParity(t *testing.T) {
 		{"engine", "prepare", "--source", validURL, "--out", existingOut},
 	}
 	for _, args := range cases {
-		assertW3aParityMatch(t, root, goBin, env, args, 2, true)
+		canon, _ := assertGoCLIExpect(t, root, goBin, env, args, 2, true)
+		if !strings.Contains(canon, `"status":"blocked"`) {
+			t.Errorf("%v expected status=blocked: %s", args, canon)
+		}
 	}
 }
 
-func TestW3aEngineVenvStrataAndPolystrataCLIParity(t *testing.T) {
+func TestW3aEngineVenvStrataAndPolystrataCLI(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	tmp := canonicalTempDir(t)
@@ -119,11 +122,14 @@ func TestW3aEngineVenvStrataAndPolystrataCLIParity(t *testing.T) {
 		{"engine", "prepare-polystrata", "--out", existingOut},
 	}
 	for _, args := range cases {
-		assertW3aParityMatch(t, root, goBin, env, args, 2, true)
+		canon, _ := assertGoCLIExpect(t, root, goBin, env, args, 2, true)
+		if !strings.Contains(canon, `"status":"blocked"`) {
+			t.Errorf("%v expected status=blocked: %s", args, canon)
+		}
 	}
 }
 
-func TestW3aProgressStreamStderrParity(t *testing.T) {
+func TestW3aProgressStreamStderr(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shell mock uv fixture")
 	}
@@ -145,27 +151,24 @@ func TestW3aProgressStreamStderrParity(t *testing.T) {
 		"INFERYARD_UV_DIR":    fakeUVDir,
 	})
 	goVenvOut := filepath.Join(tmp, "go-venv")
-	pyVenvOut := filepath.Join(tmp, "py-venv")
 	gCode, gOut, gErr := runCLI(t, root, venvEnv, goBin,
 		"engine", "prepare-venv", "--family", "mlx-lm", "--out", goVenvOut, "--package", "mlx-lm", "--progress-stream",
 	)
-	pCode, pOut, pErr := runW2bPythonCLI(t, root, venvEnv,
-		"engine", "prepare-venv", "--family", "mlx-lm", "--out", pyVenvOut, "--package", "mlx-lm", "--progress-stream",
-	)
-	if gCode != 2 || pCode != 2 {
-		t.Fatalf("prepare-venv progress codes: go=%d (%s) py=%d (%s), want 2", gCode, gErr, pCode, pErr)
+	if gCode != 2 {
+		t.Fatalf("prepare-venv progress exit=%d (%s), want 2", gCode, gErr)
 	}
-	if canonicalizeJSON(t, "go venv", gOut) != canonicalizeJSON(t, "py venv", pOut) {
-		t.Errorf("prepare-venv JSON mismatch:\nGO: %s\nPY: %s", gOut, pOut)
+	_ = canonicalizeJSON(t, "prepare-venv", gOut)
+	if !strings.Contains(string(gOut), `"engine_install_failed"`) {
+		t.Errorf("expected engine_install_failed limitation: %s", gOut)
 	}
-	if !hasTransferProgressStage(string(gErr), "creating_venv") || !hasTransferProgressStage(string(pErr), "creating_venv") {
-		t.Errorf("expected creating_venv NDJSON progress on stderr:\nGO: %s\nPY: %s", gErr, pErr)
+	if !hasTransferProgressStage(string(gErr), "creating_venv") {
+		t.Errorf("expected creating_venv NDJSON progress on stderr:\n%s", gErr)
 	}
 	if !strings.Contains(string(gErr), "engine venv preparation failed: engine_install_failed (error: mock uv failure)") {
 		t.Errorf("unexpected Go prepare-venv stderr: %q", string(gErr))
 	}
 
-	// 2. engine prepare-strata --progress-stream emits preflight & downloading_runtime on local invalid-layout archive.
+	// 2. engine prepare-strata --progress-stream emits preflight NDJSON on local invalid-layout archive.
 	badStrata := filepath.Join(tmp, "strata-control-0.1.74-macos-arm64.tar.gz")
 	writeMockTarGz(t, badStrata, map[string]string{"README.txt": "not a terminal"})
 	strataEnv := w2bEnvWithOverrides(map[string]string{"INFERYARD_NO_DAEMON": "1"})
@@ -173,17 +176,14 @@ func TestW3aProgressStreamStderrParity(t *testing.T) {
 		"engine", "prepare-strata", "--out", filepath.Join(tmp, "strata-go"),
 		"--terminal", badStrata, "--skip-engine", "--progress-stream",
 	)
-	pSCode, pSOut, pSErr := runW2bPythonCLI(t, root, strataEnv,
-		"engine", "prepare-strata", "--out", filepath.Join(tmp, "strata-py"),
-		"--terminal", badStrata, "--skip-engine", "--progress-stream",
-	)
-	if gSCode != 2 || pSCode != 2 {
-		t.Fatalf("prepare-strata progress codes: go=%d (%s) py=%d (%s), want 2", gSCode, gSErr, pSCode, pSErr)
+	if gSCode != 2 {
+		t.Fatalf("prepare-strata progress exit=%d (%s), want 2", gSCode, gSErr)
 	}
-	if canonicalizeJSON(t, "go strata", gSOut) != canonicalizeJSON(t, "py strata", pSOut) {
-		t.Errorf("prepare-strata JSON mismatch:\nGO: %s\nPY: %s", gSOut, pSOut)
+	doc := decodeJSONMap(t, "prepare-strata", gSOut)
+	if doc["status"] != "blocked" {
+		t.Errorf("expected blocked status: %s", gSOut)
 	}
-	if !hasTransferProgressStage(string(gSErr), "preflight") || !hasTransferProgressStage(string(pSErr), "preflight") {
-		t.Errorf("expected preflight NDJSON progress on stderr:\nGO: %s\nPY: %s", gSErr, pSErr)
+	if !hasTransferProgressStage(string(gSErr), "preflight") {
+		t.Errorf("expected preflight NDJSON progress on stderr:\n%s", gSErr)
 	}
 }

@@ -11,7 +11,7 @@ import (
 
 func main() {
 	checkOnly := flag.Bool("check", false, "check exported schema files for drift without writing")
-	targetDir := flag.String("dir", "cli/schemas", "directory containing exported *.schema.json files")
+	targetDir := flag.String("dir", "schemas", "directory containing exported *.schema.json files")
 	flag.Parse()
 
 	stale, err := schemas.Export(*targetDir, *checkOnly)

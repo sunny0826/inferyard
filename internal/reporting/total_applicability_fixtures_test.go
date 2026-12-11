@@ -1,167 +1,238 @@
 package reporting
 
 import (
-	"encoding/json"
+	"bytes"
+	"fmt"
+	"os"
+	"path/filepath"
 	"testing"
+
+	"inferyard/internal/analysis"
+	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/evidence"
 )
 
 type extOverheadFixtures struct {
-	ExtClosed        string `json:"ext_closed"`
-	ExtConditional   string `json:"ext_conditional"`
-	ExtNativeTools   string `json:"ext_native_tools"`
-	ExtV1            string `json:"ext_v1"`
-	ExtLiveTotalV2   string `json:"ext_live_total_v2"`
-	OverheadV1       string `json:"overhead_v1"`
-	OverheadV2       string `json:"overhead_v2"`
-	OverheadV3       string `json:"overhead_v3"`
-	OverheadV3NoBind string `json:"overhead_v3_nobind"`
-	OverheadTotal    string `json:"overhead_total_only"`
-	OverheadFail     string `json:"overhead_fail"`
-	TargetRun        string `json:"target_run"`
-	MismatchTarget   string `json:"mismatch_target"`
+	ExtClosed        string
+	ExtConditional   string
+	ExtNativeTools   string
+	ExtV1            string
+	ExtLiveTotalV2   string
+	OverheadV1       string
+	OverheadV2       string
+	OverheadV3       string
+	OverheadV3NoBind string
+	OverheadTotal    string
+	OverheadFail     string
+	TargetRun        string
+	MismatchTarget   string
 }
 
-const pyFixtureTotalControlPart = `
-guard_policy = {"interval_seconds": 0.5, "max_cpu_temp_c": 95}
-guard_pol_sha = digest(guard_policy)
-tc_spec = {
-    "schema_version": 3, "definition": "total_observer_control.v2", "case_ids": case_ids,
-    "tolerance_ratio": 0.2, "max_wall_seconds": 60.0, "max_guard_gap_ns": 5_000_000_000,
-    "tool_source_sha256": tool_sha, "config_sha256": cfg_sha, "bundle_sha256": bnd_sha,
-    "guardian_policy_sha256": guard_pol_sha,
-    "trial_plan_path": str(base / "measurement-plan.json"),
-    "trial_plan_sha256": plan["plan_sha256"],
-    "trial_id": plan["trials"][0]["trial_id"],
+func buildTotalControlPacket(
+	t *testing.T,
+	base, dirName, tag string,
+	cfg, bundle, plan map[string]any,
+	rawTOML []byte,
+	startNS int64,
+	richCollector bool,
+) (string, int64) {
+	t.Helper()
+	cfgSHA, _ := canonicalDigest(cfg)
+	bndSHA, _ := canonicalDigest(bundle)
+	cases := bundle["cases"].([]any)
+	caseIDs := make([]any, len(cases))
+	for i, rc := range cases {
+		caseIDs[i] = asMap(rc)["case_id"]
+	}
+	guardPolicy := map[string]any{"interval_seconds": 0.5, "max_cpu_temp_c": int64(95)}
+	guardPolSHA, _ := canonicalDigest(guardPolicy)
+	tid := asString(asMapSlice(plan["trials"])[0]["trial_id"])
+	tcSpec := map[string]any{
+		"schema_version": int64(3), "definition": "total_observer_control.v2", "case_ids": caseIDs,
+		"tolerance_ratio": 0.2, "max_wall_seconds": 60.0, "max_guard_gap_ns": int64(5_000_000_000),
+		"tool_source_sha256": extToolSHA, "config_sha256": cfgSHA, "bundle_sha256": bndSHA,
+		"guardian_policy_sha256": guardPolSHA,
+		"trial_plan_path":        filepath.Join(base, fmt.Sprintf("mplan-%s.json", tag)),
+		"trial_plan_sha256":      plan["plan_sha256"],
+		"trial_id":               tid,
+	}
+	tcProtoHash, _ := canonicalDigest(tcSpec)
+	tcRoot := filepath.Join(base, dirName)
+	if err := os.MkdirAll(tcRoot, 0o700); err != nil {
+		t.Fatalf("mkdir %s: %v", tcRoot, err)
+	}
+	writeCanonicalFile(t, filepath.Join(tcRoot, "plan.json"), map[string]any{"spec": tcSpec})
+	writeCanonicalFile(t, filepath.Join(tcRoot, "measurement-plan.json"), plan)
+	writeCanonicalFile(t, filepath.Join(tcRoot, "identity.json"), map[string]any{"verification": "verified"})
+
+	armsRows := make([]any, 0, len(OverheadOrder))
+	children := []any{}
+	cur := startNS
+	tcStart := cur
+	cov := expectedTotalCoverage(true)
+	covAny := make([]any, len(cov))
+	for i, c := range cov {
+		covAny[i] = c
+	}
+
+	for idx, mode := range OverheadOrder {
+		armBegin := cur
+		if mode == "on" {
+			armDir, nextCur := buildOverheadTrial(
+				t, filepath.Join(tcRoot, "observer-arms"), fmt.Sprintf("tc-%s-%d-on", tag, idx+1),
+				cfg, bundle, plan, rawTOML, overheadTrialOpts{
+					t0: cur + 1_000_000, durNS: 52_000_000, collectorID: "linux-resource.v2",
+					withSamples: true, withBoundary: true, withPeriodic: true, richCollector: richCollector,
+				},
+			)
+			td, err := analysis.ReadTrial(armDir, analysis.ReadTrialOptions{})
+			if err != nil {
+				t.Fatalf("ReadTrial(tc on-arm): %v", err)
+			}
+			armEnd := nextCur + 1_000_000
+			cur = armEnd + 1_000_000
+			rel, _ := filepath.Rel(tcRoot, armDir)
+			rel = filepath.ToSlash(rel)
+			mSHA, _, err := evidence.SHA256File(filepath.Join(armDir, "manifest.json"))
+			if err != nil {
+				t.Fatalf("sha256 manifest(tc on-arm): %v", err)
+			}
+			children = append(children, map[string]any{"path": rel, "manifest_sha256": mSHA})
+			armsRows = append(armsRows, map[string]any{
+				"mode": "on", "client_pid": int64(1001), "clock_id": extClockID,
+				"begin_ns": armBegin, "after_close_ns": armEnd, "finalized": true,
+				"protocol_sha256": tcProtoHash,
+				"tool_source_sha256": extToolSHA, "config_sha256": cfgSHA, "bundle_sha256": bndSHA,
+				"coverage": covAny, "measurement_path": "run_trial.v1",
+				"trial_plan_sha256": plan["plan_sha256"], "trial_path": rel, "trial_manifest_sha256": mSHA,
+				"requests": projectedArmRequests(td.Requests),
+			})
+			continue
+		}
+		evList := make([]map[string]any, 0, len(cases)*2)
+		rCur := cur + 1_000_000
+		for ci, rc := range cases {
+			cm := asMap(rc)
+			reqID := fmt.Sprintf("base-%s-%d:formal:%d", tag, idx+1, ci+1)
+			sNS, eNS := rCur, rCur+50_000_000
+			evList = append(evList,
+				map[string]any{"event_type": "request_started", "phase": "formal", "request_id": reqID, "data": map[string]any{"case_id": cm["case_id"]}, "monotonic_ns": sNS},
+				map[string]any{"event_type": "request_finished", "phase": "formal", "request_id": reqID, "data": map[string]any{
+					"execution_state": "completed", "t_send_ns": sNS, "t_terminal_ns": eNS,
+					"content": cm["reference_answer"], "reasoning": "",
+					"completion_tokens": int64(20), "token_source": "endpoint.usage", "token_scope": "completion_tokens",
+				}, "monotonic_ns": eNS},
+			)
+			rCur = eNS + 10_400_000
+		}
+		baseRows, err := formalRequestsFromEvents(evList)
+		if err != nil {
+			t.Fatalf("formalRequestsFromEvents: %v", err)
+		}
+		armEnd := rCur + 11_000_000
+		cur = armEnd + 1_000_000
+		bName := fmt.Sprintf("baseline-%d.json", idx+1)
+		writeCanonicalFile(t, filepath.Join(tcRoot, bName), map[string]any{
+			"definition": "trial_control_baseline.v1", "run_id": fmt.Sprintf("baseline-%s-%d", tag, idx+1),
+			"clock_id":  extClockID,
+			"snapshots": map[string]any{"plan.json": plan, "config.frozen.json": cfg, "bundle.json": bundle},
+			"events":    evList, "observations": []any{}, "requests": baseRows,
+			"preservation": "memory_during_arm_file_after_measured_close",
+		})
+		armsRows = append(armsRows, map[string]any{
+			"mode": "off", "client_pid": int64(1001), "clock_id": extClockID,
+			"begin_ns": armBegin, "after_close_ns": armEnd, "finalized": true,
+			"protocol_sha256": tcProtoHash,
+			"tool_source_sha256": extToolSHA, "config_sha256": cfgSHA, "bundle_sha256": bndSHA,
+			"coverage": []any{}, "measurement_path": "run_trial.v1",
+			"trial_plan_sha256": plan["plan_sha256"], "baseline_path": bName,
+			"requests": projectedArmRequests(baseRows),
+		})
+	}
+
+	var guardSamples []any
+	var guardBuf bytes.Buffer
+	for gTS := tcStart - 1_000_000; gTS <= cur+1_000_000; gTS += 500_000_000 {
+		s := map[string]any{"monotonic_ns": gTS, "safe": true, "environment_identity": extEnvSnap()}
+		guardSamples = append(guardSamples, s)
+		line, _ := canonicaljson.MarshalCompact(s)
+		guardBuf.Write(line)
+	}
+	lastTS, _ := strictInt(asMap(guardSamples[len(guardSamples)-1])["monotonic_ns"])
+	if lastTS < cur+1_000_000 {
+		s := map[string]any{"monotonic_ns": cur + 1_000_000, "safe": true, "environment_identity": extEnvSnap()}
+		guardSamples = append(guardSamples, s)
+		line, _ := canonicaljson.MarshalCompact(s)
+		guardBuf.Write(line)
+	}
+	if err := os.WriteFile(filepath.Join(tcRoot, "guardian.jsonl"), guardBuf.Bytes(), 0o600); err != nil {
+		t.Fatalf("write guardian.jsonl: %v", err)
+	}
+	guardDoc := map[string]any{
+		"policy_sha256": guardPolSHA, "policy": guardPolicy, "clock_id": extClockID,
+		"pid": int64(2002), "process_start_ticks": int64(555), "samples": guardSamples,
+	}
+	tcPkt := map[string]any{"spec": tcSpec, "rows": armsRows, "guard": guardDoc, "evidence_kind": "live"}
+	writeSealedExtPacket(t, tcRoot, "tc-"+tag, "extension_packet.v2", "live_driver", tcPkt, map[string]any{
+		"child-evidence.json": children,
+	})
+	return tcRoot, cur
 }
-tc_proto_hash = digest(tc_spec)
-tc_store = ExtensionJournal(base / "ext_live_tc")
-tc_root = tc_store.path
-tc_store.snapshot("plan.json", {"spec": tc_spec})
-tc_store.snapshot("measurement-plan.json", plan)
-tc_store.snapshot("identity.json", {"verification": "verified"})
 
-arms_rows, children = [], []
-tc_start_ns = cur
-for idx, mode in enumerate(ORDER):
-    arm_begin = cur
-    if mode == "on":
-        arm_dir, cur = build_trial(
-            tc_root / "observer-arms", f"tc-arm-{idx+1}-on", cfg, bundle, plan, raw_toml,
-            t0=cur + 1_000_000, dur_ns=52_000_000, collector_id="linux-resource.v2",
-            with_samples=True, with_observer=False, with_boundary=True, with_periodic=True,
-        )
-        td = read_trial(arm_dir)
-        arm_end = cur + 1_000_000
-        cur = arm_end + 1_000_000
-        rel = str(arm_dir.relative_to(tc_root))
-        m_sha = sha256_file(arm_dir / "manifest.json")
-        children.append({"path": rel, "manifest_sha256": m_sha})
-        arms_rows.append({
-            "mode": "on", "client_pid": 1001, "clock_id": CLOCK_ID,
-            "begin_ns": arm_begin, "after_close_ns": arm_end, "finalized": True,
-            "protocol_sha256": tc_proto_hash,
-            "tool_source_sha256": tool_sha, "config_sha256": cfg_sha, "bundle_sha256": bnd_sha,
-            "coverage": [*COVERAGE, "offline_reconstruction"],
-            "measurement_path": "run_trial.v1", "trial_plan_sha256": plan["plan_sha256"],
-            "trial_path": rel, "trial_manifest_sha256": m_sha,
-            "requests": projected_arm_requests(td["requests"]),
-        })
-    else:
-        ev_list = []
-        r_cur = cur + 1_000_000
-        for ci, case in enumerate(bundle["cases"]):
-            req_id = f"base-{idx+1}:formal:{ci+1}"
-            s_ns, e_ns = r_cur, r_cur + 50_000_000
-            ev_list.append({"event_type": "request_started", "phase": "formal", "request_id": req_id, "data": {"case_id": case["case_id"]}, "monotonic_ns": s_ns})
-            ev_list.append({"event_type": "request_finished", "phase": "formal", "request_id": req_id, "data": {
-                "execution_state": "completed", "t_send_ns": s_ns, "t_terminal_ns": e_ns,
-                "content": case["reference_answer"], "reasoning": "",
-                "completion_tokens": 20, "token_source": "endpoint.usage", "token_scope": "completion_tokens",
-            }, "monotonic_ns": e_ns})
-            r_cur = e_ns + 10_400_000
-        base_rows = formal_requests_from_events(ev_list)
-        arm_end = r_cur + 11_000_000
-        cur = arm_end + 1_000_000
-        b_name = f"baseline-{idx+1}.json"
-        tc_store.snapshot(b_name, {
-            "definition": "trial_control_baseline.v1", "run_id": f"baseline-{idx+1}",
-            "clock_id": CLOCK_ID, "snapshots": {"plan.json": plan, "config.frozen.json": cfg, "bundle.json": bundle},
-            "events": ev_list, "observations": [], "requests": base_rows,
-            "preservation": "memory_during_arm_file_after_measured_close",
-        })
-        arms_rows.append({
-            "mode": "off", "client_pid": 1001, "clock_id": CLOCK_ID,
-            "begin_ns": arm_begin, "after_close_ns": arm_end, "finalized": True,
-            "protocol_sha256": tc_proto_hash,
-            "tool_source_sha256": tool_sha, "config_sha256": cfg_sha, "bundle_sha256": bnd_sha,
-            "coverage": [],
-            "measurement_path": "run_trial.v1", "trial_plan_sha256": plan["plan_sha256"],
-            "baseline_path": b_name,
-            "requests": projected_arm_requests(base_rows),
-        })
-
-guard_samples = []
-g_ts = tc_start_ns - 1_000_000
-while g_ts <= cur + 1_000_000:
-    guard_samples.append({"monotonic_ns": g_ts, "safe": True, "environment_identity": deepcopy(ENV_SNAP)})
-    g_ts += 500_000_000
-if guard_samples[-1]["monotonic_ns"] < cur + 1_000_000:
-    guard_samples.append({"monotonic_ns": cur + 1_000_000, "safe": True, "environment_identity": deepcopy(ENV_SNAP)})
-(tc_root / "guardian.jsonl").write_bytes(b"".join(json_bytes(s) for s in guard_samples))
-guard_doc = {
-    "policy_sha256": guard_pol_sha, "policy": guard_policy, "clock_id": CLOCK_ID,
-    "pid": 2002, "process_start_ticks": 555, "samples": guard_samples,
+func writeTotalBinding(t *testing.T, ovDir, tcRoot string) {
+	t.Helper()
+	resolved, err := evidence.ResolvePath(tcRoot)
+	if err != nil {
+		t.Fatalf("ResolvePath(%s): %v", tcRoot, err)
+	}
+	mSHA, _, err := evidence.SHA256File(filepath.Join(resolved, "manifest.json"))
+	if err != nil {
+		t.Fatalf("sha256 manifest(%s): %v", resolved, err)
+	}
+	writeCanonicalFile(t, filepath.Join(ovDir, "total-control-binding.json"), map[string]any{
+		"definition":      "total_observer_binding.v1",
+		"path":            resolved,
+		"manifest_sha256": mSHA,
+	})
 }
-tc_store.snapshot("child-evidence.json", children)
-tc_pkt = {"spec": tc_spec, "rows": arms_rows, "guard": guard_doc, "evidence_kind": "live"}
-tc_store.snapshot("run.json", {"kind": "extension_packet.v2", "origin": "live_driver", "tool_source_sha256": tool_sha, "evidence_kind": "live"})
-tc_store.snapshot("packet.json", tc_pkt)
-tc_store.snapshot("summary.json", reduce_packet(tc_pkt))
-tc_store.seal()
-tc_store.close()
-
-binding_doc = {"definition": "total_observer_binding.v1", "path": str(tc_root.resolve()), "manifest_sha256": sha256_file(tc_root / "manifest.json")}
-atomic_bytes(ov3 / "total-control-binding.json", json_bytes(binding_doc))
-ov_total = base / "ov_total_only"
-ov_total.mkdir(parents=True, exist_ok=False)
-atomic_bytes(ov_total / "total-control-binding.json", json_bytes(binding_doc))
-
-target_run, cur = build_trial(
-    base / "target_root", "target-run-01", cfg, bundle, plan, raw_toml,
-    t0=cur + 100_000_000, dur_ns=51_000_000, collector_id="linux-resource.v2",
-    with_samples=True, with_observer=True, with_boundary=True, with_periodic=True,
-)
-mismatch_target, _ = build_trial(
-    base / "mismatch_root", "mismatch-run-01", cfg, bundle, plan, raw_toml,
-    t0=cur + 100_000_000, dur_ns=51_000_000, collector_id="linux-resource.v2",
-    with_samples=True, with_observer=True, with_boundary=True, with_periodic=True,
-    answer_suffix=" [altered]",
-)
-
-print(json.dumps({
-    "ext_closed": str(ext_closed),
-    "ext_conditional": str(ext_cond),
-    "ext_native_tools": str(ext_nt),
-    "ext_v1": str(ext_v1),
-    "ext_live_total_v2": str(tc_root),
-    "overhead_v1": str(ov1),
-    "overhead_v2": str(ov2),
-    "overhead_v3": str(ov3),
-    "overhead_v3_nobind": str(ov3_nb),
-    "overhead_total_only": str(ov_total),
-    "overhead_fail": str(ov_fail),
-    "target_run": str(target_run),
-    "mismatch_target": str(mismatch_target),
-}))
-`
 
 func buildExtOverheadFixtures(t *testing.T) extOverheadFixtures {
 	t.Helper()
-	script := pyFixtureCommonPart + pyFixtureOverheadPart + pyFixtureTotalControlPart
-	out := runPython(t, script, nil, t.TempDir())
-	var f extOverheadFixtures
-	if err := json.Unmarshal(out, &f); err != nil {
-		t.Fatalf("parse fixture paths: %v\nraw: %s", err, string(out))
+	base, err := evidence.ResolvePath(t.TempDir())
+	if err != nil {
+		t.Fatalf("ResolvePath(TempDir): %v", err)
 	}
-	return f
+	extClosed, extCond, extNT, extV1 := buildCoreExtPackets(t, base)
+	cfg, bundle, plan, rawTOML := loadBaseOverheadInputs(t, filepath.Join(base, "work"), "parity-model-q4")
+
+	ov1, cur := makeOverheadDir(t, filepath.Join(base, "ov_v1"), cfg, bundle, plan, rawTOML, 1, 0.2, false, 52_000_000, 10_000_000_000)
+	ov2, cur := makeOverheadDir(t, filepath.Join(base, "ov_v2"), cfg, bundle, plan, rawTOML, 2, 0.2, false, 52_000_000, cur)
+	ov3, cur := makeOverheadDir(t, filepath.Join(base, "ov_v3"), cfg, bundle, plan, rawTOML, 3, 0.2, true, 52_000_000, cur)
+	ov3NB, cur := makeOverheadDir(t, filepath.Join(base, "ov_v3_nobind"), cfg, bundle, plan, rawTOML, 3, 0.2, true, 52_000_000, cur)
+	ovFail, cur := makeOverheadDir(t, filepath.Join(base, "ov_fail"), cfg, bundle, plan, rawTOML, 3, 0.01, true, 65_000_000, cur)
+
+	tcRoot, cur := buildTotalControlPacket(t, base, "ext_live_tc", "ext", cfg, bundle, plan, rawTOML, cur, false)
+	writeTotalBinding(t, ov3, tcRoot)
+	ovTotal := filepath.Join(base, "ov_total_only")
+	if err := os.MkdirAll(ovTotal, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	writeTotalBinding(t, ovTotal, tcRoot)
+
+	targetRun, cur := buildOverheadTrial(t, filepath.Join(base, "target_root"), "target-run-01", cfg, bundle, plan, rawTOML, overheadTrialOpts{
+		t0: cur + 100_000_000, durNS: 51_000_000, collectorID: "linux-resource.v2",
+		withSamples: true, withObserver: true, withBoundary: true, withPeriodic: true,
+	})
+	mismatchTarget, _ := buildOverheadTrial(t, filepath.Join(base, "mismatch_root"), "mismatch-run-01", cfg, bundle, plan, rawTOML, overheadTrialOpts{
+		t0: cur + 100_000_000, durNS: 51_000_000, collectorID: "linux-resource.v2",
+		withSamples: true, withObserver: true, withBoundary: true, withPeriodic: true,
+		answerSuffix: " [altered]",
+	})
+
+	return extOverheadFixtures{
+		ExtClosed: extClosed, ExtConditional: extCond, ExtNativeTools: extNT, ExtV1: extV1,
+		ExtLiveTotalV2: tcRoot, OverheadV1: ov1, OverheadV2: ov2, OverheadV3: ov3,
+		OverheadV3NoBind: ov3NB, OverheadTotal: ovTotal, OverheadFail: ovFail,
+		TargetRun: targetRun, MismatchTarget: mismatchTarget,
+	}
 }

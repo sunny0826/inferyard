@@ -7,7 +7,7 @@ import (
 	"inferyard/internal/contracts/timing"
 )
 
-func TestLengthsPositionsBudgetCacheParity(t *testing.T) {
+func TestLengthsPositionsBudgetCacheContracts(t *testing.T) {
 	hashA, hashB := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	selected := []string{"c-100", "c-20", "c-unv"}
 	budgets := map[string]any{
@@ -60,7 +60,7 @@ func TestLengthsPositionsBudgetCacheParity(t *testing.T) {
 		"cases": cases, "requests": reqs, "cache_events": cacheEvents,
 		"cfg_dis": cacheCfgDisabled, "cfg_en": cacheCfgEnabled,
 	}
-	parsed, raw := roundtripStrict(t, fixture)
+	parsed, _ := roundtripStrict(t, fixture)
 	pm := parsed.(map[string]any)
 	run, ev := asMap(pm["run"]), asMapSlice(pm["evidence"])
 	reqSlice, caseSlice := asMapSlice(pm["requests"]), asMapSlice(pm["cases"])
@@ -69,58 +69,51 @@ func TestLengthsPositionsBudgetCacheParity(t *testing.T) {
 	if err != nil {
 		t.Fatalf("BindTokenCounts: %v", err)
 	}
+	if len(counts) != 2 || asInt64(counts["c-100"]["actual_input_tokens"]) != 100 || asInt64(counts["c-20"]["actual_input_tokens"]) != 20 {
+		t.Fatalf("unexpected BindTokenCounts: %#v", counts)
+	}
+
+	targetCheck := CheckInputTarget(asMap(pm["wl_pos"]), selected, counts)
+	assertCanonicalValid(t, "target_check", targetCheck)
+	if asBool(targetCheck["passed"]) {
+		t.Fatalf("expected CheckInputTarget passed=false (c-20 out of tolerance + c-unv unverified): %#v", targetCheck)
+	}
+
 	lenSum, lenObs, err := InputLengthSummary(run, asMap(pm["wl_pos"]), reqSlice, counts, ev, true, nil)
-	if err != nil {
-		t.Fatalf("InputLengthSummary: %v", err)
+	if err != nil || len(lenObs) == 0 {
+		t.Fatalf("InputLengthSummary: len=%d err=%v", len(lenObs), err)
 	}
+	assertCanonicalValid(t, "len_sum", lenSum)
+
 	posSum, posObs, err := PositionSummary(run, asMap(pm["wl_pos"]), reqSlice, counts, ev, true)
-	if err != nil {
-		t.Fatalf("PositionSummary: %v", err)
+	if err != nil || len(posObs) == 0 {
+		t.Fatalf("PositionSummary: len=%d err=%v", len(posObs), err)
 	}
+	assertCanonicalValid(t, "pos_sum", posSum)
+
 	x03Nat, err := OutputBudgetObservations(run, asMap(pm["wl_pos"]), caseSlice, reqSlice, ev, true)
-	if err != nil {
-		t.Fatalf("OutputBudgetObservations nat: %v", err)
+	if err != nil || len(x03Nat) == 0 {
+		t.Fatalf("OutputBudgetObservations nat: len=%d err=%v", len(x03Nat), err)
 	}
+	assertCanonicalValid(t, "x03_nat", x03Nat)
+
 	x03Strict, err := OutputBudgetObservations(run, asMap(pm["wl_strict"]), caseSlice, reqSlice, ev, true)
-	if err != nil {
-		t.Fatalf("OutputBudgetObservations strict: %v", err)
+	if err != nil || len(x03Strict) == 0 {
+		t.Fatalf("OutputBudgetObservations strict: len=%d err=%v", len(x03Strict), err)
 	}
-	countsAny := map[string]any{}
-	for k, v := range counts {
-		countsAny[k] = v
-	}
-	goOut := map[string]any{
-		"counts": countsAny, "target_check": CheckInputTarget(asMap(pm["wl_pos"]), selected, counts),
-		"len_sum": lenSum, "len_obs": lenObs, "pos_sum": posSum, "pos_obs": posObs,
-		"x03_nat": x03Nat, "x03_strict": x03Strict,
-		"cache_dis": CacheSeries(asMapSlice(pm["cache_events"]), asMap(pm["cfg_dis"]), reqSlice, true),
-		"cache_en":  CacheSeries(asMapSlice(pm["cache_events"]), asMap(pm["cfg_en"]), reqSlice, true),
-	}
+	assertCanonicalValid(t, "x03_strict", x03Strict)
 
-	pyScript := `
-import json, sys
-from inferyard.analysis.input_lengths import bind_token_counts, check_input_target, input_length_summary, position_summary
-from inferyard.analysis.output_budget import output_budget_observations
-from inferyard.analysis.cache_observations import cache_series
-from inferyard.contracts.validation import json_bytes
-
-d = json.loads(sys.stdin.read())
-counts = bind_token_counts(d["selected"], d["budgets"], 32)
-len_sum, len_obs = input_length_summary(d["run"], d["wl_pos"], d["requests"], counts, d["evidence"], complete=True)
-pos_sum, pos_obs = position_summary(d["run"], d["wl_pos"], d["requests"], counts, d["evidence"], complete=True)
-out = {
-    "counts": counts,
-    "target_check": check_input_target(d["wl_pos"], d["selected"], counts),
-    "len_sum": len_sum, "len_obs": len_obs,
-    "pos_sum": pos_sum, "pos_obs": pos_obs,
-    "x03_nat": output_budget_observations(d["run"], d["wl_pos"], d["cases"], d["requests"], d["evidence"], complete=True),
-    "x03_strict": output_budget_observations(d["run"], d["wl_strict"], d["cases"], d["requests"], d["evidence"], complete=True),
-    "cache_dis": cache_series(d["cache_events"], d["cfg_dis"], d["requests"], build_verified=True),
-    "cache_en": cache_series(d["cache_events"], d["cfg_en"], d["requests"], build_verified=True),
-}
-sys.stdout.buffer.write(json_bytes(out))
-`
-	assertParity(t, "lengths_positions_budget_cache", goOut, runPython(t, pyScript, raw))
+	cacheDis := CacheSeries(asMapSlice(pm["cache_events"]), asMap(pm["cfg_dis"]), reqSlice, true)
+	cacheEn := CacheSeries(asMapSlice(pm["cache_events"]), asMap(pm["cfg_en"]), reqSlice, true)
+	assertCanonicalValid(t, "cache_dis", cacheDis)
+	assertCanonicalValid(t, "cache_en", cacheEn)
+	if cacheDis["policy_consistent"] != false {
+		t.Fatalf("expected cache_dis policy_consistent=false because r2 had cache_n=10 under disabled policy: %#v", cacheDis)
+	}
+	enRows := asMapSlice(cacheEn["rows"])
+	if len(enRows) != 3 || enRows[0]["policy_consistent"] != true || enRows[1]["policy_consistent"] != true || cacheEn["policy_consistent"] != nil {
+		t.Fatalf("expected cache_en rows 0/1 policy_consistent=true and overall nil (1 unexecuted): %#v", cacheEn)
+	}
 
 	if _, err := BindTokenCounts([]string{"a"}, map[string]any{"definition": TokenBudgetsDefinition, "entries": []any{}}, 32); err == nil || err.Error() != "template_token_inventory_mismatch" {
 		t.Fatalf("expected template_token_inventory_mismatch, got %v", err)

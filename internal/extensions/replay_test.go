@@ -124,14 +124,17 @@ func TestReplayExtensionAllProtocolsVerifyAndParity(t *testing.T) {
 			if err != nil {
 				t.Fatalf("VerifyExtensionPacket(%s) failed: %v", name, err)
 			}
-			pyOut := filepath.Join(t.TempDir(), "py-rep")
-			pyCode, pyPayload := runPyExtCLI(t, "extension", "replay", "--packet", pktPath, "--out", pyOut)
-			if pyCode != 0 {
-				t.Fatalf("python replay(%s) failed: %d %v", name, pyCode, pyPayload)
+			detailsBytes, err := canonicaljson.MarshalCompact(goRes.Details)
+			if err != nil {
+				t.Fatal(err)
 			}
-			pyBytes, _ := canonicaljson.MarshalCompact(pyPayload["details"])
-			assertJSONParity(t, name+" replay summary", goRes.Details, pyBytes)
-			assertJSONParity(t, name+" verified summary", verified, pyBytes)
+			verifiedBytes, err := canonicaljson.MarshalCompact(verified)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if string(detailsBytes) != string(verifiedBytes) {
+				t.Fatalf("%s replay vs verified summary mismatch:\nREPLAY:   %s\nVERIFIED: %s", name, string(detailsBytes), string(verifiedBytes))
+			}
 		})
 	}
 

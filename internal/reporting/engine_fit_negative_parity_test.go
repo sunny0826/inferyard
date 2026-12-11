@@ -78,10 +78,6 @@ func TestEngineFitVerifyLegacyV2AndNegative(t *testing.T) {
 		if !errors.As(err, &uf) || uf.Artifact != "engine-fit manifest" || uf.SavedVersion != efLegacyV2ManifestDef {
 			t.Fatalf("got %v, want UnsupportedFormatError engine-fit manifest / v2", err)
 		}
-		_, py := efRunPyVerifyOracle(t, v2Intact)
-		if py["exit_code"] != float64(2) || py["err"] != "UnsupportedFormat" {
-			t.Fatalf("python oracle mismatch: %#v", py)
-		}
 	})
 
 	// Tampered v2 manifest (hash mismatch on report.html) -> EvidenceError (exit 4).
@@ -95,10 +91,6 @@ func TestEngineFitVerifyLegacyV2AndNegative(t *testing.T) {
 		if !evidence.IsEvidenceCode(err, "engine_fit_hash_mismatch") {
 			t.Fatalf("got %v, want engine_fit_hash_mismatch", err)
 		}
-		_, py := efRunPyVerifyOracle(t, v2TamperedHash)
-		if py["exit_code"] != float64(4) || py["err"] != "EvidenceError" {
-			t.Fatalf("python oracle mismatch: %#v", py)
-		}
 	})
 
 	// Tampered v2 manifest (valid hashes, broken semantics) -> EvidenceError (exit 4).
@@ -111,10 +103,6 @@ func TestEngineFitVerifyLegacyV2AndNegative(t *testing.T) {
 		if !evidence.IsEvidenceCode(err, "engine_fit_diagnostic_required") {
 			t.Fatalf("got %v, want engine_fit_diagnostic_required", err)
 		}
-		_, py := efRunPyVerifyOracle(t, v2TamperedSem)
-		if py["exit_code"] != float64(4) || py["err"] != "EvidenceError" {
-			t.Fatalf("python oracle mismatch: %#v", py)
-		}
 	})
 
 	// Comparison with intact v2 source -> UnsupportedFormatError (exit 2).
@@ -126,10 +114,6 @@ func TestEngineFitVerifyLegacyV2AndNegative(t *testing.T) {
 		if !errors.As(err, &uf) || uf.SavedVersion != efLegacyV2ManifestDef {
 			t.Fatalf("got %v, want UnsupportedFormatError v2", err)
 		}
-		_, py := efRunPyVerifyOracle(t, v2CompIntact)
-		if py["exit_code"] != float64(2) || py["err"] != "UnsupportedFormat" {
-			t.Fatalf("python oracle mismatch: %#v", py)
-		}
 	})
 
 	// Comparison with v2 source AND tampered rebuild -> EvidenceError (exit 4) BEFORE version gate!
@@ -139,10 +123,6 @@ func TestEngineFitVerifyLegacyV2AndNegative(t *testing.T) {
 		_, err := VerifyEngineFit(context.Background(), v2CompTampered)
 		if !evidence.IsEvidenceCode(err, "engine_fit_comparison_rebuild_mismatch") {
 			t.Fatalf("got %v, want engine_fit_comparison_rebuild_mismatch", err)
-		}
-		_, py := efRunPyVerifyOracle(t, v2CompTampered)
-		if py["exit_code"] != float64(4) || py["err"] != "EvidenceError" {
-			t.Fatalf("python oracle mismatch: %#v", py)
 		}
 	})
 
@@ -164,10 +144,6 @@ func TestEngineFitVerifyLegacyV2AndNegative(t *testing.T) {
 			_, err := VerifyEngineFit(context.Background(), dir)
 			if !evidence.IsEvidenceCode(err, "engine_fit_invalid_json") {
 				t.Fatalf("%s: got %v, want engine_fit_invalid_json", label, err)
-			}
-			_, py := efRunPyVerifyOracle(t, dir)
-			if py["exit_code"] != float64(4) {
-				t.Fatalf("%s: python oracle mismatch: %#v", label, py)
 			}
 		}
 	})

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"encoding/json"
 	"os"
 	"path/filepath"
@@ -10,69 +9,108 @@ import (
 	"testing"
 
 	"inferyard/internal/analysis"
+	"inferyard/internal/bundles"
+	"inferyard/internal/config"
+	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
 
-const publicCLIFixturePy = `
-import json, sys
-from copy import deepcopy
-from pathlib import Path
-from inferyard import SCHEMA_VERSION
-from inferyard.analysis.scoring import ScoringContext
-from inferyard.bundles.registry import bundle_bytes
-from inferyard.config.loader import load_config
-from inferyard.config.single_plan import compile_single_plan
-from inferyard.config.toml_writer import render
-from inferyard.contracts.validation import json_bytes
-from inferyard.evidence.journal import TrialJournal
-
-base = Path(sys.argv[1]).resolve()
-core = json.loads(bundle_bytes("zh-core").decode("utf-8"))
-bundle = {**deepcopy(core), "schema_version": SCHEMA_VERSION, "cases": [deepcopy(core["cases"][0])]}
-bpath, model, tmpl = base / "b.json", base / "m.gguf", base / "t.jinja"
-bpath.write_bytes(json_bytes(bundle)); model.write_bytes(b"gguf"); tmpl.write_text("{{messages}}")
-cfg = load_config(Path("cli/tests/fixtures/config/valid.toml")).config.to_dict()
-cfg["schema_version"] = SCHEMA_VERSION
-cfg["model"].update(display_name="pub-cli", local_path=str(model), template_path=str(tmpl))
-cfg["engine"]["startup_args"] = ["-m", str(model), "--chat-template-file", str(tmpl), "--host", "127.0.0.1", "--port", "8080"]
-cfg["bundle"].update(path=str(bpath), version=bundle["version"])
-cfg["generation"]["seed_support"] = "supported"
-cfg["conditions"].update(cache_policy="disabled", model_loaded=True, epp="e1")
-cfg["output"]["root"] = str(base / "runs")
-plan = compile_single_plan(cfg, bundle)
-st = TrialJournal(base / "runs", plan, plan["trials"][0]["trial_id"], cfg, bundle, run_id="r1", execution_mode="single", scoring_context=ScoringContext())
-env = {"platform": "Linux", "architecture": "x86_64", "kernel": "k", "os_release": {"ID": "f", "VERSION_ID": "1"}, "cpu_flags": ["f"], "scaling_driver": "d", "cpu_model": "C", "logical_cpus": 4, "memory_total_bytes": 16*1024**3, "ac_online": True, "profile": "balanced", "governor": "powersave", "epp": "e1", "swap_pages": {"pswpin": 0, "pswpout": 0}}
-st.observe("environment", deepcopy(env), stage="start")
-st.observe("environment", deepcopy(env), stage="end")
-st.event("run_stopped", "finalizing", None, {"reason": "user_cancelled"}, monotonic_ns=10**9)
-st.seal(); st.close()
-mc, xc = base / "ok.toml", base / "bad.toml"
-mc.write_text(render(cfg), encoding="utf-8")
-bad = deepcopy(cfg); bad["conditions"]["threads"] += 1
-xc.write_text(render(bad), encoding="utf-8")
-print(json.dumps({"sealed_run": str(st.path.resolve()), "matching_config": str(mc), "mismatch_config": str(xc)}))
-`
-
-func TestSafeReasonExactSetAndFilteringParity(t *testing.T) {
-	root := repoRoot(t)
-	rawPy := runPyScript(t, root, `import json; from inferyard.contracts.error_reasons import SAFE_REASONS; print(json.dumps(sorted(SAFE_REASONS)))`)
-	var pyReasons []string
-	if err := json.Unmarshal(rawPy, &pyReasons); err != nil {
-		t.Fatalf("parse SAFE_REASONS: %v", err)
+func buildPublicCLIFixtures(t *testing.T, root string) map[string]string {
+	t.Helper()
+	base := canonicalTempDir(t)
+	rawCore, err := bundles.BundleBytes("zh-core")
+	if err != nil {
+		t.Fatal(err)
 	}
-	pySet := make(map[string]struct{}, len(pyReasons))
-	for _, r := range pyReasons {
-		pySet[r] = struct{}{}
-		if _, ok := safeReasons[r]; !ok {
-			t.Errorf("Go safeReasons missing %q", r)
-		}
+	parsedCore, err := canonicaljson.ParseStrict(rawCore)
+	if err != nil {
+		t.Fatal(err)
+	}
+	core := parsedCore.(map[string]any)
+	bundle := cloneMapJSON(t, core)
+	bundle["schema_version"] = int64(evidence.SchemaVersion)
+	bundle["cases"] = []any{cloneAnyJSON(t, core["cases"].([]any)[0])}
+
+	bpath := filepath.Join(base, "b.json")
+	model := filepath.Join(base, "m.gguf")
+	tmpl := filepath.Join(base, "t.jinja")
+	mustWriteCanonicalJSON(t, bpath, bundle)
+	_ = os.WriteFile(model, []byte("gguf"), 0o600)
+	_ = os.WriteFile(tmpl, []byte("{{messages}}"), 0o600)
+
+	lb := loadBaseFixtureConfig(t, root)
+	cfg := cloneMapJSON(t, lb.Config)
+	cfg["schema_version"] = int64(evidence.SchemaVersion)
+	mdl := cfg["model"].(map[string]any)
+	mdl["display_name"], mdl["local_path"], mdl["template_path"] = "pub-cli", model, tmpl
+	cfg["engine"].(map[string]any)["startup_args"] = []any{"-m", model, "--chat-template-file", tmpl, "--host", "127.0.0.1", "--port", "8080"}
+	cfg["bundle"] = map[string]any{"path": bpath, "version": bundle["version"]}
+	cfg["generation"].(map[string]any)["seed_support"] = "supported"
+	cond := cfg["conditions"].(map[string]any)
+	cond["cache_policy"], cond["model_loaded"], cond["epp"] = "disabled", true, "e1"
+	cfg["output"].(map[string]any)["root"] = filepath.Join(base, "runs")
+
+	plan, err := config.CompileSinglePlan(cfg, bundle, "")
+	if err != nil {
+		t.Fatalf("CompileSinglePlan: %v", err)
+	}
+	j := openFixtureJournal(t, filepath.Join(base, "runs"), plan, 0, cfg, bundle, "r1", "single")
+	envDoc := map[string]any{
+		"platform": "Linux", "architecture": "x86_64", "kernel": "k",
+		"os_release": map[string]any{"ID": "f", "VERSION_ID": "1"},
+		"cpu_flags": []any{"f"}, "scaling_driver": "d", "cpu_model": "C",
+		"logical_cpus": int64(4), "memory_total_bytes": int64(16) << 30,
+		"ac_online": true, "profile": "balanced", "governor": "powersave", "epp": "e1",
+		"swap_pages": map[string]any{"pswpin": int64(0), "pswpout": int64(0)},
+	}
+	_ = j.Observe("environment", "start", "", cloneMapJSON(t, envDoc))
+	_ = j.Observe("environment", "end", "", cloneMapJSON(t, envDoc))
+	_ = j.AppendEvent(map[string]any{
+		"event_type": "run_stopped", "phase": "finalizing", "request_id": nil,
+		"monotonic_ns": int64(1_000_000_000), "data": map[string]any{"reason": "user_cancelled"},
+	})
+	if _, err := j.Seal(evidence.TrialSealOptions{}); err != nil {
+		t.Fatal(err)
+	}
+	_ = j.Close()
+
+	mc := filepath.Join(base, "ok.toml")
+	xc := filepath.Join(base, "bad.toml")
+	okTOML, err := config.RenderTOML(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(mc, []byte(okTOML), 0o600)
+	badCfg := cloneMapJSON(t, cfg)
+	badCond := badCfg["conditions"].(map[string]any)
+	threads, _ := jsonInt64(badCond["threads"])
+	badCond["threads"] = threads + 1
+	badTOML, err := config.RenderTOML(badCfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_ = os.WriteFile(xc, []byte(badTOML), 0o600)
+
+	sealedDir, err := evidence.ResolvePath(j.Dir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	return map[string]string{
+		"sealed_run":      sealedDir,
+		"matching_config": mc,
+		"mismatch_config": xc,
+	}
+}
+
+func TestSafeReasonInvariantsAndFiltering(t *testing.T) {
+	if len(safeReasons) < 900 {
+		t.Fatalf("expected >=900 safeReasons entries, got %d", len(safeReasons))
 	}
 	for r := range safeReasons {
-		if _, ok := pySet[r]; !ok {
-			t.Errorf("Go safeReasons extra %q", r)
+		if r == "" || strings.ContainsAny(r, " :\t\n") || r != strings.ToLower(r) {
+			t.Errorf("invalid safeReasons entry %q", r)
 		}
 	}
-
 	for _, tc := range [][3]string{
 		{"public_local_configuration_mismatch", "evidence_error", "public_local_configuration_mismatch"},
 		{"windows_phase2_live_not_supported", "preflight_blocked", "windows_phase2_live_not_supported"},
@@ -117,15 +155,12 @@ func TestSafeReasonExactSetAndFilteringParity(t *testing.T) {
 	}
 }
 
-func TestW1b2bPublicCLICrossLanguageParity(t *testing.T) {
+func TestW1b2bPublicCLIBehaviorAndRoundTrips(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
-	env := append(os.Environ(), "PYTHONPATH="+filepath.Join(root, "cli", "src"), "INFERYARD_NO_DAEMON=1")
+	env := append(os.Environ(), "INFERYARD_NO_DAEMON=1")
 
-	var fx map[string]string
-	if err := json.Unmarshal(runPyScript(t, root, publicCLIFixturePy, canonicalTempDir(t)), &fx); err != nil {
-		t.Fatalf("fixtures: %v", err)
-	}
+	fx := buildPublicCLIFixtures(t, root)
 	tmp := canonicalTempDir(t)
 
 	t.Run("help_and_invalid_args", func(t *testing.T) {
@@ -135,9 +170,8 @@ func TestW1b2bPublicCLICrossLanguageParity(t *testing.T) {
 			{"public", "plan", "--help"}, {"public", "plan", "-h"}, {"public", "plan", "--run", fx["sealed_run"], "--config", fx["matching_config"], "--help"},
 		} {
 			gc, goOut, ge := runCLI(t, root, env, goBin, args...)
-			pc, pyOut, pe := runPyInferyard(t, root, env, args...)
-			if gc != 0 || pc != 0 || len(goOut) == 0 || len(pyOut) == 0 || len(ge) != 0 || len(pe) != 0 {
-				t.Errorf("%v: go=(%d,%d,%q) py=(%d,%d,%q)", args, gc, len(goOut), ge, pc, len(pyOut), pe)
+			if gc != 0 || len(goOut) == 0 || len(ge) != 0 {
+				t.Errorf("%v: code=%d outLen=%d stderr=%q", args, gc, len(goOut), ge)
 			}
 		}
 		for _, args := range [][]string{
@@ -147,83 +181,68 @@ func TestW1b2bPublicCLICrossLanguageParity(t *testing.T) {
 			{"public", "plan", "--", "--help"},
 		} {
 			gc, goOut, ge := runCLI(t, root, env, goBin, args...)
-			pc, pyOut, _ := runPyInferyard(t, root, env, args...)
-			var gd, pd map[string]any
-			if gc != 2 || pc != 2 || len(ge) == 0 || json.Unmarshal(goOut, &gd) != nil || json.Unmarshal(pyOut, &pd) != nil {
-				t.Fatalf("%v: go=(%d,%q,%s) py=(%d,%s)", args, gc, ge, goOut, pc, pyOut)
+			var gd map[string]any
+			if gc != 2 || len(ge) == 0 || json.Unmarshal(goOut, &gd) != nil {
+				t.Fatalf("%v: code=%d stderr=%q out=%s", args, gc, ge, goOut)
 			}
-			if gd["status"] != "blocked" || pd["status"] != "blocked" || gd["completeness"] != "incomplete" || !strings.Contains(string(goOut), `"invalid_input"`) || !strings.Contains(string(pyOut), `"invalid_input"`) {
-				t.Errorf("%v mismatch: go=%s py=%s", args, goOut, pyOut)
+			if gd["status"] != "blocked" || gd["completeness"] != "incomplete" || !strings.Contains(string(goOut), `"invalid_input"`) {
+				t.Errorf("%v unexpected envelope: %s", args, goOut)
 			}
 		}
 	})
 
-	goPub, pyPub := filepath.Join(tmp, "pub-go"), filepath.Join(tmp, "pub-py")
-	t.Run("public_package_parity", func(t *testing.T) {
+	goPub := filepath.Join(tmp, "pub-go")
+	t.Run("public_package_and_verify", func(t *testing.T) {
 		gc, goOut, ge := runCLI(t, root, env, goBin, "public", "package", "--run", fx["sealed_run"], "--out", goPub)
-		pc, pyOut, pe := runPyInferyard(t, root, env, "public", "package", "--run", fx["sealed_run"], "--out", pyPub)
-		if gc != 0 || pc != 0 || len(ge) != 0 || len(pe) != 0 {
-			t.Fatalf("codes: go=(%d,%q) py=(%d,%q)", gc, ge, pc, pe)
+		if gc != 0 || len(ge) != 0 {
+			t.Fatalf("public package: code=%d stderr=%q out=%s", gc, ge, goOut)
 		}
-		gCanon, pCanon := canonicalizeJSON(t, "go pkg", goOut), canonicalizeJSON(t, "py pkg", pyOut)
-		if gCanon != pCanon || !strings.Contains(gCanon, `"command":"public package"`) || !strings.Contains(gCanon, `"evidence_dir":null`) {
-			t.Fatalf("stdout mismatch:\nGO: %s\nPY: %s", gCanon, pCanon)
+		gCanon := canonicalizeJSON(t, "go pkg", goOut)
+		if !strings.Contains(gCanon, `"command":"public package"`) || !strings.Contains(gCanon, `"evidence_dir":null`) {
+			t.Fatalf("unexpected stdout: %s", gCanon)
 		}
 		for _, f := range []string{"candidate.json", "redactions.json", "REPRODUCE.md", "manifest.json"} {
-			gb, err1 := os.ReadFile(filepath.Join(goPub, f))
-			pb, err2 := os.ReadFile(filepath.Join(pyPub, f))
-			if err1 != nil || err2 != nil || !bytes.Equal(gb, pb) {
-				t.Errorf("%s mismatch (err1=%v err2=%v)", f, err1, err2)
+			if raw, err := os.ReadFile(filepath.Join(goPub, f)); err != nil || len(raw) == 0 {
+				t.Errorf("missing/empty %s: err=%v", f, err)
 			}
+		}
+		if vc, vOut, vErr := runCLI(t, root, env, goBin, "verify", "--path", goPub); vc != 0 {
+			t.Fatalf("verify public package failed (%d): %s\n%s", vc, vErr, vOut)
 		}
 	})
 
-	t.Run("public_plan_parity", func(t *testing.T) {
+	t.Run("public_plan_and_verify", func(t *testing.T) {
 		planOut := filepath.Join(tmp, "plan-out")
 		gc, goOut, ge := runCLI(t, root, env, goBin, "public", "plan", "--run", goPub, "--config", fx["matching_config"], "--out", planOut)
 		if gc != 0 || len(ge) != 0 {
-			t.Fatalf("go plan: %d %q %s", gc, ge, goOut)
+			t.Fatalf("public plan: %d %q %s", gc, ge, goOut)
 		}
-		saved := map[string][]byte{}
+		doc := decodeJSONMap(t, "public plan", goOut)
+		if doc["command"] != "public plan" || doc["status"] != "planned" {
+			t.Fatalf("unexpected public plan envelope: %s", goOut)
+		}
 		for _, rel := range []string{"reproduction.json", filepath.Join("frozen", "plan.json")} {
-			b, err := os.ReadFile(filepath.Join(planOut, rel))
-			if err != nil {
-				t.Fatal(err)
+			if raw, err := os.ReadFile(filepath.Join(planOut, rel)); err != nil || len(raw) == 0 {
+				t.Errorf("missing/empty plan %s: err=%v", rel, err)
 			}
-			saved[rel] = b
 		}
-		if err := os.RemoveAll(planOut); err != nil {
-			t.Fatal(err)
-		}
-		pc, pyOut, pe := runPyInferyard(t, root, env, "public", "plan", "--run", goPub, "--config", fx["matching_config"], "--out", planOut)
-		if pc != 0 || len(pe) != 0 {
-			t.Fatalf("py plan: %d %q %s", pc, pe, pyOut)
-		}
-		if g, p := canonicalizeJSON(t, "go plan", goOut), canonicalizeJSON(t, "py plan", pyOut); g != p {
-			t.Fatalf("plan stdout mismatch:\nGO: %s\nPY: %s", g, p)
-		}
-		for rel, gb := range saved {
-			pb, err := os.ReadFile(filepath.Join(planOut, rel))
-			if err != nil || !bytes.Equal(gb, pb) {
-				t.Errorf("plan %s byte mismatch (err=%v)", rel, err)
-			}
+		if vc, vOut, vErr := runCLI(t, root, env, goBin, "verify", "--path", filepath.Join(planOut, "frozen")); vc != 0 {
+			t.Fatalf("verify public frozen plan failed (%d): %s\n%s", vc, vErr, vOut)
 		}
 	})
 
-	t.Run("error_and_symlink_parity", func(t *testing.T) {
+	t.Run("error_and_symlink_traversal", func(t *testing.T) {
 		gc, goOut, _ := runCLI(t, root, env, goBin, "public", "plan", "--run", goPub, "--config", fx["mismatch_config"], "--out", filepath.Join(tmp, "mm-go"))
-		pc, pyOut, _ := runPyInferyard(t, root, env, "public", "plan", "--run", goPub, "--config", fx["mismatch_config"], "--out", filepath.Join(tmp, "mm-py"))
-		if gc != 4 || pc != 4 || canonicalizeJSON(t, "go mm", goOut) != canonicalizeJSON(t, "py mm", pyOut) {
-			t.Fatalf("mismatch: go=(%d,%s) py=(%d,%s)", gc, goOut, pc, pyOut)
+		if gc != 4 || !strings.Contains(string(goOut), `"public_local_configuration_mismatch"`) {
+			t.Fatalf("mismatch: code=%d out=%s, want 4/public_local_configuration_mismatch", gc, goOut)
 		}
 		existing := filepath.Join(tmp, "existing-empty")
 		if err := os.MkdirAll(existing, 0o700); err != nil {
 			t.Fatal(err)
 		}
 		gc, goOut, _ = runCLI(t, root, env, goBin, "public", "package", "--run", fx["sealed_run"], "--out", existing)
-		pc, pyOut, _ = runPyInferyard(t, root, env, "public", "package", "--run", fx["sealed_run"], "--out", existing)
-		if gc != 4 || pc != 4 || canonicalizeJSON(t, "go ex", goOut) != canonicalizeJSON(t, "py ex", pyOut) {
-			t.Fatalf("existing: go=(%d,%s) py=(%d,%s)", gc, goOut, pc, pyOut)
+		if gc != 4 || !strings.Contains(string(goOut), `"io_error"`) {
+			t.Fatalf("existing: code=%d out=%s, want 4/io_error", gc, goOut)
 		}
 		if runtime.GOOS == "windows" {
 			return
@@ -236,21 +255,13 @@ func TestW1b2bPublicCLICrossLanguageParity(t *testing.T) {
 		if err := os.Symlink(filepath.Join("group", "sub"), filepath.Join(work, "cur")); err != nil {
 			t.Fatal(err)
 		}
-		args := []string{"public", "plan", "--run", goPub, "--config", fx["matching_config"], "--out", "cur/../resolved-plan"}
-		gc, goOut, ge := runCLI(t, work, env, goBin, args...)
+		gc, goOut, ge := runCLI(t, work, env, goBin, "public", "plan", "--run", goPub, "--config", fx["matching_config"], "--out", "cur/../resolved-plan")
 		if gc != 0 {
-			t.Fatalf("go symlink plan (%d): %s", gc, ge)
+			t.Fatalf("symlink plan (%d): %s\n%s", gc, ge, goOut)
 		}
-		if err := os.RemoveAll(filepath.Join(group, "resolved-plan")); err != nil {
-			t.Fatal(err)
-		}
-		exe, pyArgs := pythonExec(root, append([]string{"-B", "-m", "inferyard"}, args...)...)
-		pc, pyOut, pe := runCLI(t, work, env, exe, pyArgs...)
-		if pc != 0 {
-			t.Fatalf("py symlink plan (%d): %s", pc, pe)
-		}
-		if g, p := canonicalizeJSON(t, "go sym", goOut), canonicalizeJSON(t, "py sym", pyOut); g != p {
-			t.Errorf("symlink plan mismatch:\nGO: %s\nPY: %s", g, p)
+		wantDir := filepath.Join(group, "resolved-plan")
+		if _, err := os.Stat(filepath.Join(wantDir, "reproduction.json")); err != nil {
+			t.Fatalf("expected symlink/.. plan under %q: %v", wantDir, err)
 		}
 	})
 }

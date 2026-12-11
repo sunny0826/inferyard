@@ -35,7 +35,7 @@ func RawBytes(name string) ([]byte, error) {
 	if !slices.Contains(ExportedSchemas, name) {
 		return nil, fmt.Errorf("unknown schema %q", name)
 	}
-	raw, err := rootassets.SchemasFS.ReadFile("cli/schemas/" + name + ".schema.json")
+	raw, err := rootassets.SchemasFS.ReadFile("schemas/" + name + ".schema.json")
 	if err != nil {
 		return nil, fmt.Errorf("read embedded schema %s: %w", name, err)
 	}

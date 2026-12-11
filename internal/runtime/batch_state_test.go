@@ -26,7 +26,33 @@ func writeTestFrozenPlan(t *testing.T, repeats int64, twoWorkloads bool, freshPr
 	srcDir := t.TempDir()
 	root := repoRootForTest(t)
 
-	bndRaw, err := os.ReadFile(filepath.Join(root, "cli", "tests", "fixtures", "contracts", "bundle.valid.json"))
+	smokeBytes, err := bundles.BundleBytes("zh-smoke")
+	if err != nil {
+		t.Fatal(err)
+	}
+	bdoc, err := bundles.ValidateBundleBytes(smokeBytes)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bdoc["bundle_id"] = "fixture-bundle-v1"
+	bdoc["version"] = "fixture-v1"
+	delete(bdoc, "review_records")
+	if cases, ok := bdoc["cases"].([]any); ok && len(cases) > 4 {
+		bdoc["cases"] = cases[:4]
+	}
+	contentHash, err := bundles.ContentHash(bdoc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	bdoc["review_records"] = []any{
+		map[string]any{
+			"reviewer":       "fixture",
+			"reviewed_at":    "2026-12-08",
+			"content_sha256": contentHash,
+			"conclusion":     "approved",
+		},
+	}
+	bndRaw, err := canonicaljson.MarshalCompact(bdoc)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,16 +60,12 @@ func writeTestFrozenPlan(t *testing.T, repeats int64, twoWorkloads bool, freshPr
 		t.Fatal(err)
 	}
 	bndSHA := evidence.SHA256Bytes(bndRaw)
-	bdoc, err := bundles.ValidateBundleBytes(bndRaw)
-	if err != nil {
-		t.Fatal(err)
-	}
 	var caseIDs []any
 	for _, rc := range asMapSlice(bdoc["cases"]) {
 		caseIDs = append(caseIDs, rc["case_id"])
 	}
 
-	cfgRaw, err := os.ReadFile(filepath.Join(root, "cli", "tests", "fixtures", "config", "valid.toml"))
+	cfgRaw, err := os.ReadFile(filepath.Join(root, "internal", "config", "testdata", "valid.toml"))
 	if err != nil {
 		t.Fatal(err)
 	}

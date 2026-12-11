@@ -1,15 +1,9 @@
 package platforms
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
-	"errors"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"reflect"
-	"runtime"
 	"testing"
 	"time"
 )
@@ -18,47 +12,7 @@ func mustPastTime() time.Time {
 	return time.Now().Add(-time.Second)
 }
 
-func runPythonAssetsScan(t *testing.T, cliDir string, args ...string) (int, map[string]any) {
-	t.Helper()
-	subArgs := append([]string{"assets", "scan"}, args...)
-	var cmd *exec.Cmd
-	venvExe := filepath.Join(cliDir, ".venv", "bin", "inferyard")
-	if runtime.GOOS == "windows" {
-		venvExe = filepath.Join(cliDir, ".venv", "Scripts", "inferyard.exe")
-	}
-	if isFileFollow(venvExe) {
-		cmd = exec.Command(venvExe, subArgs...)
-	} else {
-		uvPath, err := exec.LookPath("uv")
-		if err != nil {
-			t.Skip("neither cli/.venv/bin/inferyard nor uv found; skipping Python parity test")
-		}
-		uvArgs := append([]string{"run", "--frozen", "--project", cliDir, "inferyard"}, subArgs...)
-		cmd = exec.Command(uvPath, uvArgs...)
-	}
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	err := cmd.Run()
-	exitCode := 0
-	if err != nil {
-		var exitErr *exec.ExitError
-		if errors.As(err, &exitErr) {
-			exitCode = exitErr.ExitCode()
-		} else {
-			t.Skipf("python inferyard assets scan unavailable (%v); skipping parity test", err)
-		}
-	}
-	var doc map[string]any
-	dec := json.NewDecoder(bytes.NewReader(stdout.Bytes()))
-	dec.UseNumber()
-	if err := dec.Decode(&doc); err != nil {
-		t.Fatalf("decode python assets scan output (exit=%d): %v\nstdout=%s\nstderr=%s", exitCode, err, stdout.String(), stderr.String())
-	}
-	return exitCode, doc
-}
-
-func buildAssetScanParityFixture(t *testing.T) (modelsRoot, enginesRoot, missingRoot string) {
+func buildAssetScanFixture(t *testing.T) (modelsRoot, enginesRoot, missingRoot string) {
 	t.Helper()
 	tmp := t.TempDir()
 	modelsRoot = filepath.Join(tmp, "models")
@@ -141,36 +95,8 @@ func buildAssetScanParityFixture(t *testing.T) (modelsRoot, enginesRoot, missing
 	return modelsRoot, enginesRoot, missingRoot
 }
 
-func assertRootsParity(t *testing.T, goRoots, pyRoots []map[string]any) {
-	t.Helper()
-	if len(goRoots) != len(pyRoots) {
-		t.Fatalf("roots length mismatch: go=%d py=%d", len(goRoots), len(pyRoots))
-	}
-	for i := range goRoots {
-		for _, key := range []string{"path", "kind", "disk_usage_bytes"} {
-			if !reflect.DeepEqual(goRoots[i][key], pyRoots[i][key]) {
-				t.Errorf("roots[%d].%s mismatch:\n  go=%#v\n  py=%#v", i, key, goRoots[i][key], pyRoots[i][key])
-			}
-		}
-		goFree, pyFree := goRoots[i]["disk_free_bytes"], pyRoots[i]["disk_free_bytes"]
-		if (goFree == nil) != (pyFree == nil) {
-			t.Errorf("roots[%d].disk_free_bytes nullability mismatch: go=%#v py=%#v", i, goFree, pyFree)
-		} else if goFree != nil {
-			gv, gok := validBytes(goFree)
-			pv, pok := validBytes(pyFree)
-			if !gok || !pok || gv <= 0 || pv <= 0 {
-				t.Errorf("roots[%d].disk_free_bytes invalid: go=%#v py=%#v", i, goFree, pyFree)
-			}
-		}
-	}
-}
-
-func TestAssetScanParityWithPython(t *testing.T) {
-	cliDir := findRepoCLIDir(t)
-	if cliDir == "" {
-		t.Skip("cli/ directory not found")
-	}
-	modelsRoot, enginesRoot, missingRoot := buildAssetScanParityFixture(t)
+func TestAssetScanAllFixturesAndErrors(t *testing.T) {
+	modelsRoot, enginesRoot, missingRoot := buildAssetScanFixture(t)
 
 	for _, includeMeta := range []bool{false, true} {
 		name := "basic"
@@ -178,52 +104,57 @@ func TestAssetScanParityWithPython(t *testing.T) {
 			name = "include_engine_meta"
 		}
 		t.Run(name, func(t *testing.T) {
-			pyArgs := []string{
-				"--models-root", modelsRoot,
-				"--models-root", missingRoot,
-				"--engine-root", enginesRoot,
-				"--engine-root", missingRoot,
-			}
-			if includeMeta {
-				pyArgs = append(pyArgs, "--include-engine-meta")
-			}
-			pyCode, pyDoc := runPythonAssetsScan(t, cliDir, pyArgs...)
 			goExec, err := ScanAssets(context.Background(), ScanAssetsOptions{
 				ModelsRoots:       []string{modelsRoot, missingRoot},
 				EngineRoots:       []string{enginesRoot, missingRoot},
 				IncludeEngineMeta: includeMeta,
 			})
 			if err != nil {
-				t.Fatalf("Go ScanAssets failed: %v", err)
+				t.Fatalf("ScanAssets failed: %v", err)
 			}
-			if goExec.ExitCode != pyCode || goExec.Status != asString(pyDoc["status"]) || goExec.Completeness != asString(pyDoc["completeness"]) {
-				t.Fatalf("envelope mismatch: go=(%d,%s,%s) py=(%d,%v,%v)", goExec.ExitCode, goExec.Status, goExec.Completeness, pyCode, pyDoc["status"], pyDoc["completeness"])
+			if goExec.ExitCode != 0 || goExec.Status != "scanned" || goExec.Completeness != "complete" {
+				t.Fatalf("unexpected envelope: %+v", goExec)
 			}
-			goDetails := normalizeViaJSON(t, goExec.Details).(map[string]any)
-			pyDetails := pyDoc["details"].(map[string]any)
-			for _, key := range []string{"definition", "models", "engines", "total_model_bytes", "model_requests_sent"} {
-				if !reflect.DeepEqual(goDetails[key], pyDetails[key]) {
-					t.Errorf("details.%s mismatch:\n  go=%#v\n  py=%#v", key, goDetails[key], pyDetails[key])
+			details := normalizeViaJSON(t, goExec.Details).(map[string]any)
+			if details["model_requests_sent"].(interface{}) == nil {
+				t.Fatalf("missing model_requests_sent: %#v", details)
+			}
+			models := asMapSlice(details["models"])
+			engines := asMapSlice(details["engines"])
+			roots := asMapSlice(details["roots"])
+			if len(models) < 6 {
+				t.Fatalf("expected >= 6 scanned models (gguf/splits/ninfer/dirs), got %d", len(models))
+			}
+			if len(engines) < 6 {
+				t.Fatalf("expected >= 6 scanned engines, got %d", len(engines))
+			}
+			if len(roots) != 4 {
+				t.Fatalf("expected 4 roots (2 models + 2 engines), got %d", len(roots))
+			}
+			if includeMeta {
+				metaFound := false
+				for _, eng := range engines {
+					if eng["version"] != nil || eng["deletable"] == true {
+						metaFound = true
+						break
+					}
+				}
+				if !metaFound {
+					t.Errorf("expected engine metadata fields (version/deletable) when IncludeEngineMeta=true")
 				}
 			}
-			assertRootsParity(t, asMapSlice(goDetails["roots"]), asMapSlice(pyDetails["roots"]))
 		})
 	}
 
 	t.Run("non_directory_root_exit_4", func(t *testing.T) {
 		fileRoot := filepath.Join(t.TempDir(), "not-a-dir.txt")
 		_ = os.WriteFile(fileRoot, []byte("x"), 0o600)
-		pyCode, pyDoc := runPythonAssetsScan(t, cliDir, "--models-root", fileRoot)
 		goExec, err := ScanAssets(context.Background(), ScanAssetsOptions{ModelsRoots: []string{fileRoot}})
 		if err != nil {
-			t.Fatalf("Go ScanAssets returned unexpected err: %v", err)
+			t.Fatalf("ScanAssets returned unexpected err: %v", err)
 		}
-		if goExec.ExitCode != pyCode || goExec.ExitCode != 4 || goExec.Status != asString(pyDoc["status"]) ||
-			goExec.Completeness != asString(pyDoc["completeness"]) || goExec.ErrReason != "io_error" {
-			t.Fatalf("error envelope mismatch: go=%+v py=(code=%d, doc=%+v)", goExec, pyCode, pyDoc)
-		}
-		if !reflect.DeepEqual(goExec.Limitations, asStringSlice(pyDoc["limitations"])) {
-			t.Fatalf("limitations mismatch: go=%v py=%v", goExec.Limitations, pyDoc["limitations"])
+		if goExec.ExitCode != 4 || goExec.ErrReason != "io_error" {
+			t.Fatalf("expected exit 4 / io_error, got %+v", goExec)
 		}
 	})
 }

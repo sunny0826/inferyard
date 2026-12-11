@@ -13,7 +13,7 @@ import (
 )
 
 const (
-	dataPrefix       = "cli/src/inferyard/data"
+	dataPrefix       = "internal/embedded/data"
 	mlxDiagnosticRel = "engine_fit/mlx_server.py"
 	mlxFormalRel     = "local_engine/mlx_server.py"
 )

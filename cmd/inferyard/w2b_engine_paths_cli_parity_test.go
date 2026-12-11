@@ -8,7 +8,7 @@ import (
 	"testing"
 )
 
-func TestW2bEngineSymlinkDotDotCLIParity(t *testing.T) {
+func TestW2bEngineSymlinkDotDotCLI(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("symlink/.. fixture requires POSIX symlinks")
 	}
@@ -40,62 +40,38 @@ func TestW2bEngineSymlinkDotDotCLIParity(t *testing.T) {
 		"POLYSTRATA_ROOT":     "",
 	})
 
-	// 1. engine detect --extra-path active/../llama-server finds release/llama-server in both CLIs.
+	// 1. engine detect --extra-path active/../llama-server finds release/llama-server.
 	extraRaw := activeLink + "/../llama-server"
-	detectArgs := []string{"engine", "detect", "--extra-path", extraRaw}
-	goCode, goOut, goErr := runCLI(t, root, env, goBin, detectArgs...)
-	pyCode, pyOut, pyErr := runW2bPythonCLI(t, root, env, detectArgs...)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("detect symlink/.. codes: go=%d (%s) py=%d (%s)", goCode, goErr, pyCode, pyErr)
+	goCode, goOut, goErr := runCLI(t, root, env, goBin, "engine", "detect", "--extra-path", extraRaw)
+	if goCode != 0 {
+		t.Fatalf("detect symlink/.. exit=%d (%s)", goCode, goErr)
 	}
-	goCanon := canonicalizeJSON(t, "go detect symlink/..", goOut)
-	pyCanon := canonicalizeJSON(t, "py detect symlink/..", pyOut)
-	if goCanon != pyCanon {
-		t.Errorf("detect symlink/.. canonical mismatch:\nGO: %s\nPY: %s", goCanon, pyCanon)
-	}
+	goCanon := canonicalizeJSON(t, "detect symlink/..", goOut)
 	if !strings.Contains(goCanon, llamaPath) {
 		t.Errorf("expected %q in detect output: %s", llamaPath, goCanon)
 	}
 
-	// 2. engine init-installation --out active/../<name>.json writes under release/, NOT tmp/.
+	// 2. engine init-installation --out active/../go-inst.json writes under release/, NOT tmp/.
 	goOutRaw := activeLink + "/../go-inst.json"
-	pyOutRaw := activeLink + "/../py-inst.json"
 	gInitCode, gInitOut, gInitErr := runCLI(t, root, env, goBin,
 		"engine", "init-installation", "--family", "llama-cpp", "--executable", llamaPath, "--out", goOutRaw,
 	)
-	pInitCode, pInitOut, pInitErr := runW2bPythonCLI(t, root, env,
-		"engine", "init-installation", "--family", "llama-cpp", "--executable", llamaPath, "--out", pyOutRaw,
-	)
-	if gInitCode != 0 || pInitCode != 0 {
-		t.Fatalf("init-installation symlink/.. codes: go=%d (%s) py=%d (%s)", gInitCode, gInitErr, pInitCode, pInitErr)
-	}
-	if normalizeInitOut(t, "go init symlink/..", gInitOut) != normalizeInitOut(t, "py init symlink/..", pInitOut) {
-		t.Errorf("init-installation symlink/.. envelope mismatch:\nGO: %s\nPY: %s", gInitOut, pInitOut)
+	if gInitCode != 0 {
+		t.Fatalf("init-installation symlink/.. exit=%d (%s)", gInitCode, gInitErr)
 	}
 	wantGoFile := filepath.Join(releaseDir, "go-inst.json")
-	wantPyFile := filepath.Join(releaseDir, "py-inst.json")
-	goDisk, err := os.ReadFile(wantGoFile)
-	if err != nil {
+	if _, err := os.ReadFile(wantGoFile); err != nil {
 		t.Fatalf("expected Go output at %q: %v", wantGoFile, err)
 	}
-	pyDisk, err := os.ReadFile(wantPyFile)
-	if err != nil {
-		t.Fatalf("expected Python output at %q: %v", wantPyFile, err)
-	}
-	if canonicalizeJSON(t, "go symlink/.. inst", goDisk) != canonicalizeJSON(t, "py symlink/.. inst", pyDisk) {
-		t.Errorf("written JSON differs:\nGO: %s\nPY: %s", goDisk, pyDisk)
-	}
-	for _, forbidden := range []string{filepath.Join(tmp, "go-inst.json"), filepath.Join(tmp, "py-inst.json")} {
-		if _, statErr := os.Lstat(forbidden); !os.IsNotExist(statErr) {
-			t.Errorf("must not write to collapsed root path %q", forbidden)
-		}
+	if _, statErr := os.Lstat(filepath.Join(tmp, "go-inst.json")); !os.IsNotExist(statErr) {
+		t.Errorf("must not write to collapsed root path %q", filepath.Join(tmp, "go-inst.json"))
 	}
 	if !strings.Contains(string(gInitOut), wantGoFile) {
 		t.Errorf("expected details.out %q in Go output: %s", wantGoFile, gInitOut)
 	}
 }
 
-func TestW2bEngineSharedVenvAndBackslashOutCLIParity(t *testing.T) {
+func TestW2bEngineSharedVenvAndBackslashOutCLI(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("POSIX shared symlink venv and literal backslash filename test")
 	}
@@ -125,18 +101,11 @@ func TestW2bEngineSharedVenvAndBackslashOutCLIParity(t *testing.T) {
 	}
 	polyExe := filepath.Join(dist, ".venv", "bin", "python")
 	goPolyOut := filepath.Join(tmp, "go-poly.json")
-	pyPolyOut := filepath.Join(tmp, "py-poly.json")
 	gCode, gOut, gErr := runCLI(t, root, env, goBin,
 		"engine", "init-installation", "--family", "polystrata", "--executable", polyExe, "--out", goPolyOut,
 	)
-	pCode, pOut, pErr := runW2bPythonCLI(t, root, env,
-		"engine", "init-installation", "--family", "polystrata", "--executable", polyExe, "--out", pyPolyOut,
-	)
-	if gCode != 0 || pCode != 0 {
-		t.Fatalf("shared venv polystrata codes: go=%d (%s) py=%d (%s)", gCode, gErr, pCode, pErr)
-	}
-	if normalizeInitOut(t, "go shared poly", gOut) != normalizeInitOut(t, "py shared poly", pOut) {
-		t.Errorf("shared venv polystrata mismatch:\nGO: %s\nPY: %s", gOut, pOut)
+	if gCode != 0 {
+		t.Fatalf("shared venv polystrata exit=%d (%s)", gCode, gErr)
 	}
 	if !strings.Contains(string(gOut), `"working_directory":"`+dist+`"`) {
 		t.Errorf("expected working_directory=%q in output: %s", dist, gOut)
@@ -152,19 +121,15 @@ func TestW2bEngineSharedVenvAndBackslashOutCLIParity(t *testing.T) {
 		"POLYSTRATA_ROOT":     "",
 	})
 	gdCode, gdOut, gdErr := runCLI(t, root, detectEnv, goBin, "engine", "detect", "--extra-path", polyExe3)
-	pdCode, pdOut, pdErr := runW2bPythonCLI(t, root, detectEnv, "engine", "detect", "--extra-path", polyExe3)
-	if gdCode != 0 || pdCode != 0 {
-		t.Fatalf("detect shared python3 codes: go=%d (%s) py=%d (%s)", gdCode, gdErr, pdCode, pdErr)
-	}
-	if canonicalizeJSON(t, "go detect py3", gdOut) != canonicalizeJSON(t, "py detect py3", pdOut) {
-		t.Errorf("detect shared python3 mismatch:\nGO: %s\nPY: %s", gdOut, pdOut)
+	if gdCode != 0 {
+		t.Fatalf("detect shared python3 exit=%d (%s)", gdCode, gdErr)
 	}
 	if !strings.Contains(string(gdOut), `"executable":"`+polyExe3+`"`) {
 		t.Errorf("expected executable=%q in detect output: %s", polyExe3, gdOut)
 	}
 
 	// 1b2. When .venv symlinks to sibling venv and --extra-path points to venv/bin/python3,
-	// both Go and Python search .venv first without aliasing venv/bin as preferred for .venv.
+	// search .venv first without aliasing venv/bin as preferred for .venv.
 	sibDist := filepath.Join(tmp, "polystrata-sib")
 	_ = os.MkdirAll(filepath.Join(sibDist, "serve"), 0o755)
 	_ = os.MkdirAll(filepath.Join(sibDist, "engine-poly"), 0o755)
@@ -180,12 +145,8 @@ func TestW2bEngineSharedVenvAndBackslashOutCLIParity(t *testing.T) {
 	}
 	sibExe3 := filepath.Join(sibDist, "venv", "bin", "python3")
 	gsCode, gsOut, gsErr := runCLI(t, root, detectEnv, goBin, "engine", "detect", "--extra-path", sibExe3)
-	psCode, psOut, psErr := runW2bPythonCLI(t, root, detectEnv, "engine", "detect", "--extra-path", sibExe3)
-	if gsCode != 0 || psCode != 0 {
-		t.Fatalf("detect sibling .venv->venv codes: go=%d (%s) py=%d (%s)", gsCode, gsErr, psCode, psErr)
-	}
-	if canonicalizeJSON(t, "go detect sib", gsOut) != canonicalizeJSON(t, "py detect sib", psOut) {
-		t.Errorf("detect sibling .venv->venv mismatch:\nGO: %s\nPY: %s", gsOut, psOut)
+	if gsCode != 0 {
+		t.Fatalf("detect sibling .venv->venv exit=%d (%s)", gsCode, gsErr)
 	}
 	wantSibExe := filepath.Join(sibDist, ".venv", "bin", "python")
 	if !strings.Contains(string(gsOut), `"executable":"`+wantSibExe+`"`) {
@@ -204,39 +165,25 @@ func TestW2bEngineSharedVenvAndBackslashOutCLIParity(t *testing.T) {
 	_ = os.WriteFile(filepath.Join(plainDist, ".venv", "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	dotExe := filepath.Join(plainDist, ".venv", "bin") + "/./python"
 	goDotOut := filepath.Join(tmp, "go-dot-poly.json")
-	pyDotOut := filepath.Join(tmp, "py-dot-poly.json")
 	gDotCode, gDotOut, gDotErr := runCLI(t, root, env, goBin,
 		"engine", "init-installation", "--family", "polystrata", "--executable", dotExe, "--out", goDotOut,
 	)
-	pDotCode, pDotOut, pDotErr := runW2bPythonCLI(t, root, env,
-		"engine", "init-installation", "--family", "polystrata", "--executable", dotExe, "--out", pyDotOut,
-	)
-	if gDotCode != 0 || pDotCode != 0 {
-		t.Fatalf("dot-segment polystrata codes: go=%d (%s) py=%d (%s)", gDotCode, gDotErr, pDotCode, pDotErr)
-	}
-	if normalizeInitOut(t, "go dot poly", gDotOut) != normalizeInitOut(t, "py dot poly", pDotOut) {
-		t.Errorf("dot-segment polystrata mismatch:\nGO: %s\nPY: %s", gDotOut, pDotOut)
+	if gDotCode != 0 {
+		t.Fatalf("dot-segment polystrata exit=%d (%s)", gDotCode, gDotErr)
 	}
 	if !strings.Contains(string(gDotOut), `"working_directory":"`+plainDist+`"`) {
 		t.Errorf("expected working_directory=%q in dot-segment output: %s", plainDist, gDotOut)
 	}
 
-	// 2. POSIX literal backslash filename (lab\run.json) must not split into lab/run.json.
+	// 2. POSIX literal backslash filename (lab\go-run.json) must not split into lab/go-run.json.
 	llamaPath := filepath.Join(tmp, "llama-server")
 	_ = os.WriteFile(llamaPath, []byte("#!/bin/sh\nexit 0\n"), 0o755)
 	goBS := filepath.Join(tmp, `lab\go-run.json`)
-	pyBS := filepath.Join(tmp, `lab\py-run.json`)
-	gbCode, gbOut, gbErr := runCLI(t, root, env, goBin,
+	gbCode, _, gbErr := runCLI(t, root, env, goBin,
 		"engine", "init-installation", "--family", "llama-cpp", "--executable", llamaPath, "--out", goBS,
 	)
-	pbCode, pbOut, pbErr := runW2bPythonCLI(t, root, env,
-		"engine", "init-installation", "--family", "llama-cpp", "--executable", llamaPath, "--out", pyBS,
-	)
-	if gbCode != 0 || pbCode != 0 {
-		t.Fatalf("backslash out codes: go=%d (%s) py=%d (%s)", gbCode, gbErr, pbCode, pbErr)
-	}
-	if normalizeInitOut(t, "go backslash", gbOut) != normalizeInitOut(t, "py backslash", pbOut) {
-		t.Errorf("backslash out mismatch:\nGO: %s\nPY: %s", gbOut, pbOut)
+	if gbCode != 0 {
+		t.Fatalf("backslash out exit=%d (%s)", gbCode, gbErr)
 	}
 	if _, err := os.Lstat(goBS); err != nil {
 		t.Fatalf("expected literal backslash file %q: %v", goBS, err)

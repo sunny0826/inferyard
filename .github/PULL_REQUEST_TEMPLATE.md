@@ -4,7 +4,7 @@
 
 ## Verification
 
-<!-- List the commands you ran (e.g. `mise run test:unit`, `mise run lint`, `mise run test:studio:all`). -->
+<!-- List the commands you ran (e.g. `mise run regress:fast`, `mise run test:go-core`, `mise run test:studio:all`). -->
 
 - [ ] Relevant automated checks pass locally
 
@@ -17,5 +17,5 @@
 - [ ] **Documentation**: Checked whether user-facing docs need updates and updated all affected files (or confirmed N/A):
   - [ ] `README.md` & `README.zh-CN.md` (top-level features, quick start, platforms, links)
   - [ ] `studio/README.md`, `DESIGN.md` & `studio/tests/ui/README.md` (Studio pages, UI/navigation guidelines, settings, i18n, UI workflows)
-  - [ ] `cli/README.md` & `cli/README.zh-CN.md` (CLI commands, installation, `installation.json`)
+  - [ ] CLI install scripts & docs (`scripts/install.sh`, `scripts/install.ps1`, `benchmarks/README.md`, `AGENTS.md`, `CONTRIBUTING.md`)
   - [ ] No user-facing copy or documentation changes required for this PR

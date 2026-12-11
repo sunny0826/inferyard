@@ -1,14 +1,11 @@
 package main
 
 import (
-	"bytes"
 	"context"
-	"encoding/binary"
 	"encoding/json"
 	"fmt"
 	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
 	"strings"
@@ -18,91 +15,6 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 	"inferyard/internal/evidence"
 )
-
-func pythonConfigCLIArgs(t *testing.T, root string, args ...string) (string, []string) {
-	t.Helper()
-	cliDir := filepath.Join(root, "cli")
-	venvPy := filepath.Join(cliDir, ".venv", "bin", "python")
-	if runtime.GOOS == "windows" {
-		venvPy = filepath.Join(cliDir, ".venv", "Scripts", "python.exe")
-	}
-	if st, err := os.Stat(venvPy); err == nil && !st.IsDir() {
-		return venvPy, append([]string{"-m", "inferyard"}, args...)
-	}
-	uvPath, err := exec.LookPath("uv")
-	if err != nil {
-		t.Skip("neither cli/.venv nor uv available for Python parity check")
-	}
-	return uvPath, append([]string{"run", "--project", cliDir, "--frozen", "inferyard"}, args...)
-}
-
-func runPythonConfigCLI(t *testing.T, root string, env []string, args ...string) (int, []byte, []byte) {
-	t.Helper()
-	exe, fullArgs := pythonConfigCLIArgs(t, root, args...)
-	return runCLI(t, root, env, exe, fullArgs...)
-}
-
-func canonicalTempDir(t *testing.T) string {
-	t.Helper()
-	tmp := t.TempDir()
-	if resolved, err := filepath.EvalSymlinks(tmp); err == nil {
-		return resolved
-	}
-	return tmp
-}
-
-func writeConfigParityBundle(t *testing.T, root, dstDir string) string {
-	t.Helper()
-	src := filepath.Join(root, "cli", "tests", "fixtures", "contracts", "bundle.valid.json")
-	raw, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	dst := filepath.Join(dstDir, "bundle.json")
-	if err := os.WriteFile(dst, raw, 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return dst
-}
-
-func writeLegacyCandidateFixture(t *testing.T, root, dir string) string {
-	t.Helper()
-	if err := os.MkdirAll(dir, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	writeConfigParityBundle(t, root, dir)
-	src := filepath.Join(root, "cli", "tests", "fixtures", "config", "valid.toml")
-	raw, err := os.ReadFile(src)
-	if err != nil {
-		t.Fatal(err)
-	}
-	text := strings.Replace(string(raw), `path = "../contracts/bundle.valid.json"`, `path = "bundle.json"`, 1)
-	dst := filepath.Join(dir, "legacy.toml")
-	if err := os.WriteFile(dst, []byte(text), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	return dst
-}
-
-func minimalGGUFBytes() []byte {
-	var buf bytes.Buffer
-	buf.WriteString("GGUF")
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(3))
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(0))
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(1))
-	key, val := "general.architecture", "llama"
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(key)))
-	buf.WriteString(key)
-	_ = binary.Write(&buf, binary.LittleEndian, uint32(8))
-	_ = binary.Write(&buf, binary.LittleEndian, uint64(len(val)))
-	buf.WriteString(val)
-	return buf.Bytes()
-}
-
-func quoteConfigTOML(s string) string {
-	b, _ := json.Marshal(s)
-	return string(b)
-}
 
 func writeLocalLlamaCppCandidateFixture(t *testing.T, root, dir string) (string, string) {
 	t.Helper()
@@ -228,20 +140,27 @@ root = "results"
 	return candPath, tplPath
 }
 
-func assertConfigCLIEnvelopeParity(t *testing.T, root string, env []string, goBin string, wantCode int, args ...string) {
+func runConfigCLICheck(t *testing.T, root string, env []string, goBin string, wantCode int, wantStatus string, wantLim string, args ...string) map[string]any {
 	t.Helper()
-	goCode, goOut, goErr := runCLI(t, root, env, goBin, args...)
-	pyCode, pyOut, pyErr := runPythonConfigCLI(t, root, env, args...)
-	if goCode != wantCode || pyCode != wantCode {
-		t.Fatalf("%v exit codes: go=%d (stderr=%s) py=%d (stderr=%s) want=%d",
-			args, goCode, goErr, pyCode, pyErr, wantCode)
+	code, out, stderr := runCLI(t, root, env, goBin, args...)
+	if code != wantCode {
+		t.Fatalf("%v exit=%d want %d (stderr=%s out=%s)", args, code, wantCode, stderr, out)
 	}
-	if goCanon, pyCanon := canonicalizeJSON(t, "go", goOut), canonicalizeJSON(t, "py", pyOut); goCanon != pyCanon {
-		t.Errorf("%v canonical JSON mismatch:\nGO: %s\nPY: %s", args, goCanon, pyCanon)
+	_ = canonicalizeJSON(t, strings.Join(args, " "), out)
+	doc := decodeJSONMap(t, strings.Join(args, " "), out)
+	if doc["status"] != wantStatus {
+		t.Errorf("%v status=%v want %q (out=%s)", args, doc["status"], wantStatus, out)
 	}
+	if wantLim != "" {
+		lims, _ := doc["limitations"].([]any)
+		if len(lims) != 1 || lims[0] != wantLim {
+			t.Errorf("%v limitations=%v want [%q] (out=%s)", args, lims, wantLim, out)
+		}
+	}
+	return doc
 }
 
-func TestW1b2aConfigCLICrossLanguageParity(t *testing.T) {
+func TestW1b2aConfigCLIBehaviorAndContracts(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
 	env := os.Environ()
@@ -255,21 +174,7 @@ func TestW1b2aConfigCLICrossLanguageParity(t *testing.T) {
 			{"config", "describe"},
 			{"config", "describe", "--", "--help"},
 		} {
-			goCode, goOut, goErr := runCLI(t, root, env, goBin, badArgs...)
-			pyCode, _, pyErr := runPythonConfigCLI(t, root, env, badArgs...)
-			if goCode != 2 || pyCode != 2 {
-				t.Fatalf("%v codes: go=%d (%s) py=%d (%s), want 2", badArgs, goCode, goErr, pyCode, pyErr)
-			}
-			var doc struct {
-				Status      string   `json:"status"`
-				Limitations []string `json:"limitations"`
-			}
-			if err := json.Unmarshal(goOut, &doc); err != nil {
-				t.Fatalf("%v invalid go JSON: %v\n%s", badArgs, err, goOut)
-			}
-			if doc.Status != "blocked" || len(doc.Limitations) != 1 || doc.Limitations[0] != "invalid_input" {
-				t.Errorf("%v unexpected go envelope: %s", badArgs, goOut)
-			}
+			runConfigCLICheck(t, root, env, goBin, 2, "blocked", "invalid_input", badArgs...)
 		}
 		for _, helpArgs := range [][]string{
 			{"config", "--help"},
@@ -280,9 +185,8 @@ func TestW1b2aConfigCLICrossLanguageParity(t *testing.T) {
 			{"config", "describe", "--candidate", "x", "-h"},
 		} {
 			goCode, goOut, goErr := runCLI(t, root, env, goBin, helpArgs...)
-			pyCode, _, pyErr := runPythonConfigCLI(t, root, env, helpArgs...)
-			if goCode != 0 || pyCode != 0 {
-				t.Errorf("%v help codes: go=%d (%s) py=%d (%s), want 0", helpArgs, goCode, goErr, pyCode, pyErr)
+			if goCode != 0 {
+				t.Errorf("%v help exit=%d (%s), want 0", helpArgs, goCode, goErr)
 			}
 			if strings.TrimSpace(string(goOut)) == "" {
 				t.Errorf("%v expected usage text on stdout", helpArgs)
@@ -290,33 +194,43 @@ func TestW1b2aConfigCLICrossLanguageParity(t *testing.T) {
 		}
 	})
 
-	// 2. Valid legacy TOML (+ symlink preserving link path before loader resolve).
+	// 2. Valid legacy TOML (+ symlink produces identical canonical description).
 	t.Run("describe_valid_legacy_toml", func(t *testing.T) {
 		legacyPath := writeLegacyCandidateFixture(t, root, filepath.Join(tmp, "legacy"))
-		assertConfigCLIEnvelopeParity(t, root, env, goBin, 0, "config", "describe", "--candidate", legacyPath)
+		doc := runConfigCLICheck(t, root, env, goBin, 0, "prepared", "", "config", "describe", "--candidate", legacyPath)
+		det, _ := doc["details"].(map[string]any)
+		if det["definition"] != "engine-description.v1" || det["adapter"] != "prism_llama_server_v1" {
+			t.Errorf("unexpected legacy describe details: %+v", det)
+		}
 		linkPath := filepath.Join(tmp, "legacy-link.toml")
 		if err := os.Symlink(legacyPath, linkPath); err == nil {
-			assertConfigCLIEnvelopeParity(t, root, env, goBin, 0, "config", "describe", "--candidate", linkPath)
+			ldoc := runConfigCLICheck(t, root, env, goBin, 0, "prepared", "", "config", "describe", "--candidate", linkPath)
+			if string(mustCanonicalBytes(t, ldoc)) != string(mustCanonicalBytes(t, doc)) {
+				t.Errorf("symlink describe mismatch:\nLINK: %+v\nORIG: %+v", ldoc, doc)
+			}
 		}
 	})
 
-	// 3. Valid local llama-cpp TOML + tampered template PreflightError parity.
+	// 3. Valid local llama-cpp TOML + tampered template PreflightError.
 	t.Run("describe_valid_local_llama_cpp_and_preflight_error", func(t *testing.T) {
 		candPath, tplPath := writeLocalLlamaCppCandidateFixture(t, root, filepath.Join(tmp, "local-llama"))
-		assertConfigCLIEnvelopeParity(t, root, env, goBin, 0, "config", "describe", "--candidate", candPath)
+		doc := runConfigCLICheck(t, root, env, goBin, 0, "prepared", "", "config", "describe", "--candidate", candPath)
+		if det, _ := doc["details"].(map[string]any); det["family"] != "llama-cpp" || det["definition"] != "local-engine-description.v2" {
+			t.Errorf("expected details.family=llama-cpp local-engine-description.v2, got %+v", det)
+		}
 		if err := os.WriteFile(tplPath, []byte("tampered template"), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		assertConfigCLIEnvelopeParity(t, root, env, goBin, 2, "config", "describe", "--candidate", candPath)
+		runConfigCLICheck(t, root, env, goBin, 2, "blocked", "identity_hash_mismatch", "config", "describe", "--candidate", candPath)
 	})
 
-	// 4. Nonexistent path & directory path -> exit 4 io_error parity.
+	// 4. Nonexistent path & directory path -> exit 4 io_error.
 	t.Run("describe_nonexistent_and_directory", func(t *testing.T) {
-		assertConfigCLIEnvelopeParity(t, root, env, goBin, 4, "config", "describe", "--candidate", filepath.Join(tmp, "does-not-exist.toml"))
-		assertConfigCLIEnvelopeParity(t, root, env, goBin, 4, "config", "describe", "--candidate", tmp)
+		runConfigCLICheck(t, root, env, goBin, 4, "error", "io_error", "config", "describe", "--candidate", filepath.Join(tmp, "does-not-exist.toml"))
+		runConfigCLICheck(t, root, env, goBin, 4, "error", "io_error", "config", "describe", "--candidate", tmp)
 	})
 
-	// 5. Invalid endpoint (ContractError) & unsupported schema_version (UnsupportedFormatError) parity.
+	// 5. Invalid endpoint (ContractError) & unsupported schema_version (UnsupportedFormatError).
 	t.Run("describe_invalid_endpoint_and_unsupported_format", func(t *testing.T) {
 		baseDir := filepath.Join(tmp, "mutated")
 		validPath := writeLegacyCandidateFixture(t, root, baseDir)
@@ -325,16 +239,16 @@ func TestW1b2aConfigCLICrossLanguageParity(t *testing.T) {
 			t.Fatal(err)
 		}
 		for _, tc := range []struct {
-			file, oldStr, newStr string
+			file, oldStr, newStr, wantLim string
 		}{
-			{"bad-endpoint.toml", "http://127.0.0.1:8080", "https://example.com:8080"},
-			{"bad-version.toml", "schema_version = 3", "schema_version = 2"},
+			{"bad-endpoint.toml", "http://127.0.0.1:8080", "https://example.com:8080", "invalid_input"},
+			{"bad-version.toml", "schema_version = 3", "schema_version = 2", "unsupported_format"},
 		} {
 			p := filepath.Join(baseDir, tc.file)
 			if err := os.WriteFile(p, []byte(strings.Replace(string(raw), tc.oldStr, tc.newStr, 1)), 0o600); err != nil {
 				t.Fatal(err)
 			}
-			assertConfigCLIEnvelopeParity(t, root, env, goBin, 2, "config", "describe", "--candidate", p)
+			runConfigCLICheck(t, root, env, goBin, 2, "blocked", tc.wantLim, "config", "describe", "--candidate", p)
 		}
 	})
 }

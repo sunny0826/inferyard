@@ -2,7 +2,6 @@ package reporting
 
 import (
 	"context"
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"testing"
@@ -59,26 +58,6 @@ func TestEngineFitWriteComparisonAndVerify(t *testing.T) {
 	vRunA := ExecuteEngineFitVerify(context.Background(), dirA)
 	if vRunA.ExitCode != 0 || vRunA.Status != "verified" || vRunA.Details["kind"] != "engine_fit_run" {
 		t.Fatalf("ExecuteEngineFitVerify(runA) = %+v", vRunA)
-	}
-
-	// Cross-verify the Go-written comparison bundle with Python engine-fit verify oracle!
-	const pyVerifyEF = `
-import sys
-from pathlib import Path
-from inferyard.application.types import CommandRequest
-from inferyard.application.engine_fit import execute
-from inferyard.contracts.validation import json_bytes
-
-code, res = execute(CommandRequest("engine-fit verify", run=Path(sys.argv[1])))
-sys.stdout.buffer.write(json_bytes({"code": code, "status": res.status, "completeness": res.completeness, "details": res.details}))
-`
-	rawPy := runPython(t, pyVerifyEF, nil, compDir)
-	var pyOut map[string]any
-	if err := json.Unmarshal(rawPy, &pyOut); err != nil {
-		t.Fatalf("unmarshal python verify output: %v\n%s", err, rawPy)
-	}
-	if int(pyOut["code"].(float64)) != 0 || pyOut["status"] != "verified" {
-		t.Fatalf("Python engine-fit verify rejected Go comparison: %v", pyOut)
 	}
 }
 

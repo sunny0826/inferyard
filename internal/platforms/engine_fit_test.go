@@ -5,7 +5,6 @@ import (
 	"crypto/sha256"
 	"encoding/binary"
 	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"net"
 	"os"
@@ -59,27 +58,6 @@ func efWriteMinimalGGUF(t *testing.T, p string, splitCount, splitNo *uint32) {
 	}
 }
 
-func efFindPythonForTest(t *testing.T) (string, []string) {
-	t.Helper()
-	wd, err := os.Getwd()
-	if err != nil {
-		return "", nil
-	}
-	repoRoot := filepath.Clean(filepath.Join(wd, "..", ".."))
-	cliDir := filepath.Join(repoRoot, "cli")
-	venvPy := filepath.Join(cliDir, ".venv", "bin", "python")
-	if runtime.GOOS == "windows" {
-		venvPy = filepath.Join(cliDir, ".venv", "Scripts", "python.exe")
-	}
-	if _, err := os.Stat(venvPy); err == nil {
-		return venvPy, nil
-	}
-	if uv, err := exec.LookPath("uv"); err == nil {
-		return uv, []string{"run", "--frozen", "--project", cliDir, "python"}
-	}
-	return "", nil
-}
-
 func TestEngineFitHostIdentity(t *testing.T) {
 	id, err := EngineFitHostIdentity()
 	if err != nil {
@@ -92,22 +70,12 @@ func TestEngineFitHostIdentity(t *testing.T) {
 	if len(sha) != 64 {
 		t.Fatalf("invalid host sha256: %q", sha)
 	}
-	pyExe, prefix := efFindPythonForTest(t)
-	if pyExe == "" {
-		return
+	id2, err := EngineFitHostIdentity()
+	if err != nil {
+		t.Fatalf("EngineFitHostIdentity repeat: %v", err)
 	}
-	args := append(prefix, "-c", "import json; from inferyard.platforms.engine_fit import host_identity; print(json.dumps(host_identity()))")
-	out, pyErr := exec.Command(pyExe, args...).Output()
-	if pyErr != nil {
-		t.Logf("python host_identity parity skipped: %v", pyErr)
-		return
-	}
-	var pyID map[string]any
-	if err := json.Unmarshal(out, &pyID); err != nil {
-		t.Fatalf("unmarshal python host_identity: %v", err)
-	}
-	if pyID["sha256"] != id["sha256"] {
-		t.Fatalf("host_identity sha256 mismatch:\nGo: %v\nPy: %v", id, pyID)
+	if id2["sha256"] != id["sha256"] {
+		t.Fatalf("non-deterministic host_identity sha256: %v vs %v", id, id2)
 	}
 }
 

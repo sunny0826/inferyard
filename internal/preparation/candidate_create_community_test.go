@@ -153,7 +153,7 @@ func TestCandidateCreateCommunityWorkspaceAndModelSourceParity(t *testing.T) {
 		"retrieved_at": "2026-01-02T03:04:05Z",
 	})
 	llamaExe := candTestLlamaBin(t, filepath.Join(tmp, "engines", "ws-llama"))
-	candCompareCreateParity(t, "community-workspace-source", CreateCandidateOptions{
+	candVerifyCreateContract(t, "community-workspace-source", CreateCandidateOptions{
 		Workspace:         ws,
 		Bundle:            "zh-smoke",
 		Engine:            llamaExe,

@@ -3,80 +3,17 @@ package engines
 import (
 	"bytes"
 	"context"
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 
 	"inferyard/internal/contracts/canonicaljson"
+	"inferyard/internal/embedded"
 )
 
-func repoRoot(t *testing.T) string {
-	t.Helper()
-	_, file, _, ok := runtime.Caller(0)
-	if !ok {
-		t.Fatal("cannot resolve caller path")
-	}
-	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
-}
-
-func runPython(t *testing.T, script string, envOverrides map[string]string, args ...string) []byte {
-	t.Helper()
-	root := repoRoot(t)
-	cliDir := filepath.Join(root, "cli")
-	var pyExe string
-	for _, cand := range []string{
-		filepath.Join(cliDir, ".venv", "bin", "python"),
-		filepath.Join(cliDir, ".venv", "Scripts", "python.exe"),
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			pyExe = cand
-			break
-		}
-	}
-	var cmd *exec.Cmd
-	if pyExe != "" {
-		cmdArgs := append([]string{"-B", "-c", script}, args...)
-		cmd = exec.Command(pyExe, cmdArgs...)
-	} else if uvPath, err := exec.LookPath("uv"); err == nil {
-		cmdArgs := append([]string{"run", "--frozen", "--project", cliDir, "python", "-B", "-c", script}, args...)
-		cmd = exec.Command(uvPath, cmdArgs...)
-	} else {
-		t.Skip("neither cli/.venv nor uv available for Python parity check")
-	}
-	cmd.Dir = root
-	env := append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"))
-	for k, v := range envOverrides {
-		env = append(env, k+"="+v)
-	}
-	cmd.Env = env
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python helper failed: %v\nstdout:\n%s\nstderr:\n%s", err, stdout.String(), stderr.String())
-	}
-	return stdout.Bytes()
-}
-
-func assertJSONParity(t *testing.T, label string, goVal any, pyBytes []byte) {
-	t.Helper()
-	goBytes, err := canonicaljson.MarshalCompact(goVal)
-	if err != nil {
-		t.Fatalf("%s: marshal go value: %v", label, err)
-	}
-	if bytes.Equal(goBytes, pyBytes) {
-		return
-	}
-	var goPretty, pyPretty bytes.Buffer
-	_ = json.Indent(&goPretty, goBytes, "", "  ")
-	_ = json.Indent(&pyPretty, pyBytes, "", "  ")
-	t.Fatalf("%s: canonical JSON mismatch\n--- GO ---\n%s\n--- PY ---\n%s", label, goPretty.String(), pyPretty.String())
-}
-
-func TestParityEngineDetect(t *testing.T) {
+func TestEngineDetectAllFamiliesContract(t *testing.T) {
 	tmp := t.TempDir()
 	home := filepath.Join(tmp, "home")
 	cwd := filepath.Join(tmp, "cwd")
@@ -90,8 +27,7 @@ func TestParityEngineDetect(t *testing.T) {
 	makeTestVenv(t, vllmVenv, "vllm")
 	omlxVenv := filepath.Join(tmp, "omlx-env")
 	makeTestVenv(t, omlxVenv, "omlx")
-	homeOMLX := writeTestFile(t, filepath.Join(home, ".omlx", "bin", "omlx"), []byte("#!/bin/sh\n"), 0o755)
-	_ = homeOMLX
+	_ = writeTestFile(t, filepath.Join(home, ".omlx", "bin", "omlx"), []byte("#!/bin/sh\n"), 0o755)
 	polyRoot := filepath.Join(tmp, "polystrata-main")
 	makeTestPolystrataLayout(t, polyRoot)
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
@@ -109,30 +45,35 @@ func TestParityEngineDetect(t *testing.T) {
 	if err != nil {
 		t.Fatalf("detectLocalEngines: %v", err)
 	}
-
-	pyScript := `
-import json, os, sys
-from pathlib import Path
-import inferyard.platforms.local_engines.detect as detect
-from inferyard.contracts.validation import json_bytes
-
-home, cwd = Path(sys.argv[1]), Path(sys.argv[2])
-extras = sys.argv[3:]
-Path.home = classmethod(lambda cls: home)
-Path.cwd = classmethod(lambda cls: cwd)
-detect._STANDARD_LLAMA_PATHS = ()
-detect._STANDARD_OMLX_PATHS = ()
-detect.shutil.which = lambda _cmd: None
-for k in ("VIRTUAL_ENV", "CONDA_PREFIX", "POLYSTRATA_ROOT"):
-    os.environ.pop(k, None)
-sys.stdout.buffer.write(json_bytes(detect.detect_local_engines(extra_paths=extras)))
-`
-	args := append([]string{home, cwd}, extras...)
-	pyBytes := runPython(t, pyScript, nil, args...)
-	assertJSONParity(t, "engine detect", goRes, pyBytes)
+	raw, err := canonicaljson.MarshalCompact(goRes)
+	if err != nil {
+		t.Fatalf("marshal detect result: %v", err)
+	}
+	parsed, err := canonicaljson.ParseStrict(raw)
+	if err != nil {
+		t.Fatalf("parse detect result: %v", err)
+	}
+	doc := parsed.(map[string]any)
+	found := map[string]bool{}
+	for _, item := range doc["candidates"].([]any) {
+		m := item.(map[string]any)
+		found[m["family"].(string)] = true
+	}
+	for _, fam := range []string{"llama-cpp", "vllm", "polystrata", "strata"} {
+		if !found[fam] {
+			t.Errorf("expected family %q in detected candidates: %v", fam, found)
+		}
+	}
+	if runtime.GOOS == "darwin" && runtime.GOARCH == "arm64" {
+		for _, fam := range []string{"mlx-lm", "omlx"} {
+			if !found[fam] {
+				t.Errorf("expected Apple Silicon family %q in detected candidates: %v", fam, found)
+			}
+		}
+	}
 }
 
-func TestParityEngineInitInstallationAndCheckInstallation(t *testing.T) {
+func TestEngineInitInstallationAndCheckInstallationContract(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 
@@ -142,117 +83,60 @@ func TestParityEngineInitInstallationAndCheckInstallation(t *testing.T) {
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
 	strataPy, _ := makeTestStrataLayout(t, strataRoot)
 
-	pyInitScript := `
-import sys
-from pathlib import Path
-from inferyard.application.engine_detect import execute
-from inferyard.application.types import CommandRequest
-from inferyard.contracts.validation import json_bytes
-
-family, exe, out_path, data_dir = sys.argv[1], Path(sys.argv[2]), Path(sys.argv[3]), sys.argv[4]
-req = CommandRequest(
-    "engine init-installation",
-    family=family,
-    executable=exe,
-    out=out_path,
-    data_dir=Path(data_dir) if data_dir else None,
-)
-code, res = execute(req)
-out = {
-    "exit_code": code, "status": res.status, "completeness": res.completeness,
-    "limitations": list(res.limitations), "details": res.details,
-}
-sys.stdout.buffer.write(json_bytes(out))
-`
-	pyCheckScript := `
-import sys
-from pathlib import Path
-from inferyard.application.engine_check import execute
-from inferyard.application.types import CommandRequest
-from inferyard.contracts.redaction import redact_sensitive_text
-from inferyard.contracts.validation import json_bytes
-from inferyard.errors import ContractError
-
-req = CommandRequest("engine check", installation=Path(sys.argv[1]))
-try:
-    code, res = execute(req)
-    out = {
-        "exit_code": code, "status": res.status, "completeness": res.completeness,
-        "limitations": list(res.limitations), "details": res.details,
-    }
-except ContractError as exc:
-    out = {
-        "exit_code": 2, "status": "blocked", "completeness": "incomplete",
-        "limitations": ["invalid_input"],
-        "details": {"field": exc.path, "reason": redact_sensitive_text(exc.reason)},
-    }
-sys.stdout.buffer.write(json_bytes(out))
-`
-	type initCase struct {
-		name    string
-		family  string
-		exe     string
-		dataDir string
-	}
-	for _, tc := range []initCase{
-		{"llama-cpp", "llama-cpp", llamaExe, ""},
-		{"mlx-lm", "mlx-lm", mlxPy, ""},
-		{"strata", "strata", strataPy, filepath.Join(strataRoot, "Strata-data")},
-		{"bad-family", "lmstudio", llamaExe, ""},
-		{"non-strata-data-dir", "llama-cpp", llamaExe, tmp},
+	for _, tc := range []struct {
+		name     string
+		family   string
+		exe      string
+		dataDir  string
+		wantExit int
+	}{
+		{"llama-cpp", "llama-cpp", llamaExe, "", 0},
+		{"mlx-lm", "mlx-lm", mlxPy, "", 0},
+		{"strata", "strata", strataPy, filepath.Join(strataRoot, "Strata-data"), 0},
+		{"bad-family", "lmstudio", llamaExe, "", 2},
+		{"non-strata-data-dir", "llama-cpp", llamaExe, tmp, 2},
 	} {
 		t.Run("init_"+tc.name, func(t *testing.T) {
+			if tc.family == "mlx-lm" && (runtime.GOOS != "darwin" || runtime.GOARCH != "arm64") {
+				return
+			}
 			goOut := filepath.Join(tmp, "go-"+tc.name+".json")
-			pyOut := filepath.Join(tmp, "py-"+tc.name+".json")
 			goRes, err := InitInstallation(ctx, InitInstallationOptions{
 				Family: tc.family, Executable: tc.exe, OutPath: goOut, DataDir: tc.dataDir,
 			})
 			if err != nil {
 				t.Fatalf("InitInstallation err: %v", err)
 			}
-			pyBytes := runPython(t, pyInitScript, nil, tc.family, tc.exe, pyOut, tc.dataDir)
-			// Normalize the "out" path in details before comparing since Go and Python wrote to separate files.
-			goEnvelope := map[string]any{
-				"exit_code": goRes.ExitCode, "status": goRes.Status, "completeness": goRes.Completeness,
-				"limitations": goRes.Limitations, "details": cloneDetailsWithOut(goRes.Details, "<OUT>"),
+			if goRes.ExitCode != tc.wantExit {
+				t.Fatalf("InitInstallation(%s) exit=%d want=%d res=%+v", tc.name, goRes.ExitCode, tc.wantExit, goRes)
 			}
-			parsedPy, err := canonicaljson.ParseStrict(pyBytes)
-			if err != nil {
-				t.Fatalf("parse py: %v", err)
-			}
-			pyObj := parsedPy.(map[string]any)
-			if d, ok := pyObj["details"].(map[string]any); ok {
-				d["out"] = "<OUT>"
-			}
-			pyNorm, _ := canonicaljson.MarshalCompact(pyObj)
-			assertJSONParity(t, "init "+tc.name, goEnvelope, pyNorm)
-
-			// For successful inits, verify Check --installation parity (including exact declaration_sha256!).
 			if goRes.ExitCode == 0 {
 				goChk, err := Check(ctx, CheckOptions{InstallationPath: goOut})
 				if err != nil {
 					t.Fatalf("Check err: %v", err)
 				}
 				validateEngineCheckSchema(t, goChk)
-				pyChkBytes := runPython(t, pyCheckScript, nil, pyOut)
-				assertJSONParity(t, "check "+tc.name, map[string]any{
-					"exit_code": goChk.ExitCode, "status": goChk.Status, "completeness": goChk.Completeness,
-					"limitations": goChk.Limitations, "details": goChk.Details,
-				}, pyChkBytes)
+				if goChk.ExitCode != 0 || goChk.Status != "checked" || goChk.Details["eligible"] != true {
+					t.Fatalf("Check(%s) unexpected: %+v", tc.name, goChk)
+				}
 			}
 		})
 	}
 
-	// Negative Check --installation parity: missing file, secret env ContractError.
+	// Negative Check --installation: missing file and secret env redaction.
 	secretInst := writeTestFile(t, filepath.Join(tmp, "secret-inst.json"), mustMarshal(t, map[string]any{
 		"schema_version": 3, "definition": installationDef, "family": "llama-cpp",
 		"executable": llamaExe, "working_directory": filepath.Dir(llamaExe),
 		"runtime_roots": []string{filepath.Dir(llamaExe)},
 		"environment":   map[string]any{"OPENAI_API_KEY": "sk-secret99999999"},
 	}), 0o600)
-	for _, neg := range []struct{ name, path string }{
-		{"missing_file", filepath.Join(tmp, "absent.json")},
-		{"secret_env", secretInst},
+	for _, neg := range []struct {
+		name, path   string
+		wantExit     int
+		wantEligible any
+	}{
+		{"missing_file", filepath.Join(tmp, "absent.json"), 0, false},
+		{"secret_env", secretInst, 2, nil},
 	} {
 		t.Run("check_"+neg.name, func(t *testing.T) {
 			goChk, err := Check(ctx, CheckOptions{InstallationPath: neg.path})
@@ -260,67 +144,44 @@ sys.stdout.buffer.write(json_bytes(out))
 				t.Fatalf("Check err: %v", err)
 			}
 			validateEngineCheckSchema(t, goChk)
-			pyChkBytes := runPython(t, pyCheckScript, nil, neg.path)
-			assertJSONParity(t, "check "+neg.name, map[string]any{
-				"exit_code": goChk.ExitCode, "status": goChk.Status, "completeness": goChk.Completeness,
-				"limitations": goChk.Limitations, "details": goChk.Details,
-			}, pyChkBytes)
+			if goChk.ExitCode != neg.wantExit {
+				t.Fatalf("Check(%s) exit=%d want=%d res=%+v", neg.name, goChk.ExitCode, neg.wantExit, goChk)
+			}
+			if neg.wantEligible != nil && goChk.Details["eligible"] != neg.wantEligible {
+				t.Fatalf("Check(%s) eligible=%v want=%v res=%+v", neg.name, goChk.Details["eligible"], neg.wantEligible, goChk)
+			}
+			raw, _ := canonicaljson.MarshalCompact(goChk.Details)
+			if strings.Contains(string(raw), "sk-secret99999999") {
+				t.Fatalf("secret leaked in Check details: %s", raw)
+			}
 		})
 	}
 }
 
-func TestParityEngineCheckLegacyDarwinAndEngineFit(t *testing.T) {
+func TestEngineCheckLegacyDarwinAndEngineFit(t *testing.T) {
 	ctx := context.Background()
 	tmp := t.TempDir()
 
-	// 1. Engine-Fit Engines parity (normalize server_script path, verify identical script bytes).
+	// 1. Engine-Fit Engines materializes embedded mlx_server.py byte-for-byte.
 	stateDir := filepath.Join(tmp, "state")
 	goFit, err := EngineFitEngines(ctx, stateDir)
 	if err != nil || goFit.ExitCode != 0 {
 		t.Fatalf("EngineFitEngines failed: err=%v res=%+v", err, goFit)
 	}
-	pyFitScript := `
-import sys
-from inferyard.application.engine_fit import execute
-from inferyard.application.types import CommandRequest
-from inferyard.contracts.validation import json_bytes
-
-code, res = execute(CommandRequest("engine-fit engines"))
-out = {
-    "exit_code": code, "status": res.status, "completeness": res.completeness,
-    "limitations": list(res.limitations), "details": res.details,
-}
-sys.stdout.buffer.write(json_bytes(out))
-`
-	pyFitBytes := runPython(t, pyFitScript, nil)
-	parsedFit, err := canonicaljson.ParseStrict(pyFitBytes)
-	if err != nil {
-		t.Fatalf("parse py fit: %v", err)
-	}
-	pyFit := parsedFit.(map[string]any)
-	pyScriptPath := pyFit["details"].(map[string]any)["engines"].([]any)[2].(map[string]any)["server_script"].(string)
 	goScriptPath := goFit.Details["engines"].([]any)[2].(map[string]any)["server_script"].(string)
-	pyScriptRaw, err := os.ReadFile(pyScriptPath)
-	if err != nil {
-		t.Fatalf("read py mlx_server.py: %v", err)
-	}
 	goScriptRaw, err := os.ReadFile(goScriptPath)
 	if err != nil {
-		t.Fatalf("read go mlx_server.py: %v", err)
+		t.Fatalf("read materialized mlx_server.py: %v", err)
 	}
-	if !bytes.Equal(goScriptRaw, pyScriptRaw) {
-		t.Fatalf("materialized mlx_server.py bytes differ from Python package asset")
+	diagWant, _, err := embedded.MLXScriptBytes()
+	if err != nil {
+		t.Fatalf("embedded.MLXScriptBytes: %v", err)
 	}
-	// Normalize server_script for JSON parity check.
-	pyFit["details"].(map[string]any)["engines"].([]any)[2].(map[string]any)["server_script"] = "<SCRIPT>"
-	goFitCopy := map[string]any{
-		"exit_code": goFit.ExitCode, "status": goFit.Status, "completeness": goFit.Completeness,
-		"limitations": goFit.Limitations, "details": cloneEngineFitWithScript(goFit.Details, "<SCRIPT>"),
+	if !bytes.Equal(goScriptRaw, diagWant) {
+		t.Fatalf("materialized mlx_server.py differs from embedded asset")
 	}
-	pyFitNorm, _ := canonicaljson.MarshalCompact(pyFit)
-	assertJSONParity(t, "engine-fit engines", goFitCopy, pyFitNorm)
 
-	// 2. Darwin arm64 legacy `engine check --engine` parity (when running on Darwin arm64).
+	// 2. Darwin arm64 legacy `engine check --engine` cases.
 	if runtime.GOOS != "darwin" || runtime.GOARCH != "arm64" {
 		return
 	}
@@ -335,24 +196,14 @@ sys.stdout.buffer.write(json_bytes(out))
 	engFail := writeTestFile(t, filepath.Join(failDir, "llama-server"), []byte("#!/bin/sh\necho 'err --token=sk-secret12345678' >&2\nexit 42\n"), 0o755)
 	writeTestFile(t, filepath.Join(failDir, "libllama.dylib"), []byte("dylib"), 0o644)
 
-	pyEngineCheck := `
-import sys
-from pathlib import Path
-from inferyard.application.engine_check import execute
-from inferyard.application.types import CommandRequest
-from inferyard.contracts.validation import json_bytes
-
-code, res = execute(CommandRequest("engine check", engine_path=Path(sys.argv[1])))
-out = {
-    "exit_code": code, "status": res.status, "completeness": res.completeness,
-    "limitations": list(res.limitations), "details": res.details,
-}
-sys.stdout.buffer.write(json_bytes(out))
-`
-	for _, tc := range []struct{ name, path string }{
-		{"darwin_metal_eligible", eng},
-		{"darwin_missing_dylib", engNoLib},
-		{"darwin_nonzero_exit", engFail},
+	for _, tc := range []struct {
+		name, path   string
+		wantExit     int
+		wantEligible any
+	}{
+		{"darwin_metal_eligible", eng, 0, true},
+		{"darwin_missing_dylib", engNoLib, 0, false},
+		{"darwin_nonzero_exit", engFail, 4, nil},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			goChk, err := Check(ctx, CheckOptions{EnginePath: tc.path})
@@ -360,33 +211,16 @@ sys.stdout.buffer.write(json_bytes(out))
 				t.Fatalf("Check err: %v", err)
 			}
 			validateEngineCheckSchema(t, goChk)
-			pyBytes := runPython(t, pyEngineCheck, nil, tc.path)
-			assertJSONParity(t, tc.name, map[string]any{
-				"exit_code": goChk.ExitCode, "status": goChk.Status, "completeness": goChk.Completeness,
-				"limitations": goChk.Limitations, "details": goChk.Details,
-			}, pyBytes)
+			if goChk.ExitCode != tc.wantExit {
+				t.Fatalf("%s exit=%d want=%d res=%+v", tc.name, goChk.ExitCode, tc.wantExit, goChk)
+			}
+			if tc.wantEligible != nil && goChk.Details["eligible"] != tc.wantEligible {
+				t.Fatalf("%s eligible=%v want=%v res=%+v", tc.name, goChk.Details["eligible"], tc.wantEligible, goChk)
+			}
+			raw, _ := canonicaljson.MarshalCompact(goChk.Details)
+			if strings.Contains(string(raw), "sk-secret12345678") {
+				t.Fatalf("secret leaked in engine check output: %s", raw)
+			}
 		})
 	}
-}
-
-func cloneDetailsWithOut(details map[string]any, outVal string) map[string]any {
-	if details == nil {
-		return nil
-	}
-	cp := make(map[string]any, len(details))
-	for k, v := range details {
-		cp[k] = v
-	}
-	if _, ok := cp["out"]; ok {
-		cp["out"] = outVal
-	}
-	return cp
-}
-
-func cloneEngineFitWithScript(details map[string]any, scriptVal string) map[string]any {
-	raw, _ := canonicaljson.MarshalCompact(details)
-	parsed, _ := canonicaljson.ParseStrict(raw)
-	cp := parsed.(map[string]any)
-	cp["engines"].([]any)[2].(map[string]any)["server_script"] = scriptVal
-	return cp
 }

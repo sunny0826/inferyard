@@ -1,8 +1,8 @@
 {
   "version": 2,
   "include": [
-    "cli/src/*",
-    "cli/tests/*",
+    "cmd/*",
+    "internal/*",
     "studio/*.go",
     "studio/internal/*",
     "studio/scripts/*",
@@ -39,31 +39,22 @@
     "architecture.import": {
       "boundaries": [
         {
-          "name": "CLI business modules do not depend on the CLI layer",
-          "sources": [
-            "cli/src/inferyard/__init__.py",
-            "cli/src/inferyard/_io.py",
-            "cli/src/inferyard/errors.py",
-            "cli/src/inferyard/provenance.py",
-            "cli/src/inferyard/registry.py",
-            "cli/src/inferyard/adapters/*",
-            "cli/src/inferyard/analysis/*",
-            "cli/src/inferyard/application/*",
-            "cli/src/inferyard/bundles/*",
-            "cli/src/inferyard/config/*",
-            "cli/src/inferyard/contracts/*",
-            "cli/src/inferyard/data/*",
-            "cli/src/inferyard/evidence/*",
-            "cli/src/inferyard/extensions/*",
-            "cli/src/inferyard/matrix/*",
-            "cli/src/inferyard/mcp/*",
-            "cli/src/inferyard/node/*",
-            "cli/src/inferyard/platforms/*",
-            "cli/src/inferyard/provisioning/*",
-            "cli/src/inferyard/reporting/*",
-            "cli/src/inferyard/runtime/*"
-          ],
-          "forbidden_imports": ["inferyard.cli", "inferyard.cli.*"]
+          "name": "Core internal packages do not depend on cmd or Studio",
+          "sources": ["internal/*"],
+          "forbidden_imports": [
+            "inferyard/cmd",
+            "inferyard/cmd/*",
+            "inferyard/studio",
+            "inferyard/studio/*"
+          ]
+        },
+        {
+          "name": "CLI entrypoints do not depend on Studio",
+          "sources": ["cmd/*"],
+          "forbidden_imports": [
+            "inferyard/studio",
+            "inferyard/studio/*"
+          ]
         },
         {
           "name": "Studio core does not depend on UI, desktop, or MCP shells",

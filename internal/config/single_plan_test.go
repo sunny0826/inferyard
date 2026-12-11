@@ -2,7 +2,6 @@ package config
 
 import (
 	"bytes"
-	"encoding/json"
 	"errors"
 	"io/fs"
 	"os"
@@ -17,51 +16,6 @@ import (
 	"inferyard/internal/evidence"
 )
 
-const (
-	pySinglePlanScript = `
-import json, sys
-from inferyard.config.single_plan import compile_single_plan
-from inferyard.contracts.validation import json_bytes
-p = json.loads(sys.stdin.read())
-sys.stdout.buffer.write(json_bytes(compile_single_plan(p["config"], p["bundle"], experiment_id=p.get("experiment_id"))))
-`
-	pyContractErrScript = `
-import json, sys
-from inferyard.config.context_speed_plan import experiment_for
-from inferyard.config.single_plan import compile_single_plan
-from inferyard.contracts.validation import json_bytes
-from inferyard.errors import ContractError
-p = json.loads(sys.stdin.read())
-try:
-    if sys.argv[1] == "single":
-        compile_single_plan(p["config"], p["bundle"], experiment_id=p.get("experiment_id"))
-    else:
-        experiment_for(p["config"], p["bundle"])
-except ContractError as exc:
-    sys.stdout.buffer.write(json_bytes({"field": exc.path, "reason": exc.reason}))
-    raise SystemExit(0)
-raise SystemExit("expected ContractError")
-`
-	pyCSFreezeScript = `
-import sys, uuid
-from pathlib import Path
-from types import SimpleNamespace
-from inferyard.config.context_speed_plan import freeze
-from inferyard.config.loader import load_config
-from inferyard.contracts.validation import json_bytes
-uuid.uuid4 = lambda: SimpleNamespace(hex=sys.argv[3])
-sys.stdout.buffer.write(json_bytes(freeze(load_config(Path(sys.argv[1])), Path(sys.argv[2]) if sys.argv[2] else None)))
-`
-	pyReadPlanScript = `
-import sys
-from pathlib import Path
-from inferyard.config.plan_inputs import read_frozen_plan
-from inferyard.contracts.validation import json_bytes
-plan, loaded = read_frozen_plan(Path(sys.argv[1]))
-sys.stdout.buffer.write(json_bytes({"plan": plan, "configs": {k: v.config.to_dict() for k, v in loaded.items()}}))
-`
-)
-
 var singleUUIDRe = regexp.MustCompile(`^single-[0-9a-f]{32}$`)
 
 func mustOK(t *testing.T, err error) {
@@ -73,7 +27,7 @@ func mustOK(t *testing.T, err error) {
 
 func loadFixtureConfig(t *testing.T) *LoadedConfig {
 	t.Helper()
-	loaded, err := LoadConfigWithBundle(filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml"))
+	loaded, err := LoadConfigWithBundle(validFixturePath(t))
 	mustOK(t, err)
 	return loaded
 }
@@ -131,7 +85,7 @@ func collectDirFiles(t *testing.T, root string) map[string][]byte {
 	return files
 }
 
-func TestSinglePlanCompileAndParity(t *testing.T) {
+func TestSinglePlanCompileContract(t *testing.T) {
 	legacy := loadFixtureConfig(t)
 	local, err := LoadConfigWithBundle(buildLlamaCppCandidateFixture(t, t.TempDir()).candidatePath)
 	mustOK(t, err)
@@ -151,21 +105,29 @@ func TestSinglePlanCompileAndParity(t *testing.T) {
 	for _, tc := range []struct {
 		name, expID string
 		cfg, bundle map[string]any
+		wantPurpose string
 	}{
-		{"legacy-quality", "single-parity-legacy-01", legacy.Config, legacy.Bundle},
-		{"local-safety", "single-parity-local-01", local.Config, local.Bundle},
-		{"environment-admission", "single-parity-env-01", envCfg, legacy.Bundle},
-		{"perf-float-budgets", "single-parity-perf-01", floatPerf, csBundle},
+		{"legacy-quality", "single-contract-legacy-01", legacy.Config, legacy.Bundle, "quality"},
+		{"local-safety", "single-contract-local-01", local.Config, local.Bundle, "quality"},
+		{"environment-admission", "single-contract-env-01", envCfg, legacy.Bundle, "quality"},
+		{"perf-float-budgets", "single-contract-perf-01", floatPerf, csBundle, "performance"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			cfgBefore, _ := canonicaljson.MarshalCompact(tc.cfg)
 			bndBefore, _ := canonicaljson.MarshalCompact(tc.bundle)
 			goPlan, err := CompileSinglePlan(tc.cfg, tc.bundle, tc.expID)
 			mustOK(t, err)
-			inBytes, _ := canonicaljson.MarshalCompact(map[string]any{
-				"config": tc.cfg, "bundle": tc.bundle, "experiment_id": tc.expID,
-			})
-			assertJSONParity(t, "single("+tc.name+")", goPlan, runPython(t, pySinglePlanScript, inBytes))
+			exp := goPlan["experiment"].(map[string]any)
+			if exp["experiment_id"] != tc.expID {
+				t.Fatalf("experiment_id = %v, want %s", exp["experiment_id"], tc.expID)
+			}
+			wl := exp["workloads"].([]any)[0].(map[string]any)
+			if wl["purpose"] != tc.wantPurpose {
+				t.Fatalf("purpose = %v, want %s", wl["purpose"], tc.wantPurpose)
+			}
+			if hash, err := PlanHash(goPlan); err != nil || hash != goPlan["plan_sha256"] {
+				t.Fatalf("PlanHash mismatch: %s vs %v (err=%v)", hash, goPlan["plan_sha256"], err)
+			}
 			cfgAfter, _ := canonicaljson.MarshalCompact(tc.cfg)
 			bndAfter, _ := canonicaljson.MarshalCompact(tc.bundle)
 			if !bytes.Equal(cfgBefore, cfgAfter) || !bytes.Equal(bndBefore, bndAfter) {
@@ -196,31 +158,26 @@ func TestSinglePlanErrorsAndPlanFromExperiment(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		cfg, bundle map[string]any
+		wantField   string
 	}{
-		{"bad-config-version", badCfg, loaded.Bundle},
-		{"bad-bundle-version", loaded.Config, badBnd},
-		{"nil-config", nil, loaded.Bundle},
-		{"nil-bundle", loaded.Config, nil},
+		{"bad-config-version", badCfg, loaded.Bundle, "config"},
+		{"bad-bundle-version", loaded.Config, badBnd, "bundle"},
+		{"nil-config", nil, loaded.Bundle, "config"},
+		{"nil-bundle", loaded.Config, nil, "bundle"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, goErr := CompileSinglePlan(tc.cfg, tc.bundle, "single-err-test")
 			var ce *evidence.ContractError
-			if !errors.As(goErr, &ce) {
-				t.Fatalf("got %v, want *ContractError", goErr)
+			if !errors.As(goErr, &ce) || !strings.HasPrefix(ce.Field, tc.wantField) {
+				t.Fatalf("got %v, want *ContractError(%s*)", goErr, tc.wantField)
 			}
-			inBytes, _ := canonicaljson.MarshalCompact(map[string]any{
-				"config": tc.cfg, "bundle": tc.bundle, "experiment_id": "single-err-test",
-			})
-			assertJSONParity(t, "single_err("+tc.name+")",
-				map[string]any{"field": ce.Field, "reason": ce.Reason},
-				runPython(t, pyContractErrScript, inBytes, "single"))
 		})
 	}
 
 	srcDir := filepath.Join(t.TempDir(), " exp dir ")
 	mustOK(t, os.MkdirAll(srcDir, 0o755))
 	_, bndRaw := writeTestBundle(t, srcDir)
-	rawTOML, err := os.ReadFile(filepath.Join(repoRoot(t), "cli", "tests", "fixtures", "config", "valid.toml"))
+	rawTOML, err := os.ReadFile(validFixturePath(t))
 	mustOK(t, err)
 	cfgText := strings.Replace(string(rawTOML), `path = "../contracts/bundle.valid.json"`, `path = "bundle.json"`, 1)
 	mustOK(t, os.WriteFile(filepath.Join(srcDir, "config.toml"), []byte(cfgText), 0o644))
@@ -246,7 +203,7 @@ func TestSinglePlanErrorsAndPlanFromExperiment(t *testing.T) {
 	}
 }
 
-func TestContextSpeedPlanPrepareWriteAndParity(t *testing.T) {
+func TestContextSpeedPlanPrepareAndWrite(t *testing.T) {
 	const fixedHex = "0123456789abcdef0123456789abcdef"
 	fixedExpID := "single-" + fixedHex
 
@@ -282,30 +239,21 @@ func TestContextSpeedPlanPrepareWriteAndParity(t *testing.T) {
 			if _, statErr := os.Stat(unusedOut); !errors.Is(statErr, os.ErrNotExist) {
 				t.Fatalf("PrepareContextSpeedPlan created OutDir")
 			}
-			assertJSONParity(t, "cs_prepare("+tc.name+")", goPreview,
-				runPython(t, pyCSFreezeScript, nil, usePath, "", fixedHex))
 
-			goOut, pyOut := filepath.Join(baseTmp, " go-out "), filepath.Join(baseTmp, "py-out")
+			goOut := filepath.Join(baseTmp, " go-out ")
 			goFrozen, err := WriteContextSpeedPlan(ContextSpeedPlanOptions{
 				ConfigPath: usePath, OutDir: goOut, ExperimentID: fixedExpID,
 			})
 			mustOK(t, err)
-			assertJSONParity(t, "cs_write("+tc.name+")", goFrozen,
-				runPython(t, pyCSFreezeScript, nil, usePath, pyOut, fixedHex))
-
-			goFiles, pyFiles := collectDirFiles(t, goOut), collectDirFiles(t, pyOut)
-			if len(goFiles) != len(pyFiles) {
-				t.Fatalf("file count: go=%d py=%d", len(goFiles), len(pyFiles))
+			if goPreview["plan_sha256"] != goFrozen["plan_sha256"] {
+				t.Fatalf("preview sha=%v != frozen sha=%v", goPreview["plan_sha256"], goFrozen["plan_sha256"])
 			}
-			for rel, pyRaw := range pyFiles {
-				if !bytes.Equal(goFiles[rel], pyRaw) {
-					t.Fatalf("file %s differs byte-for-byte", rel)
-				}
+			goFiles := collectDirFiles(t, goOut)
+			if _, ok := goFiles["plan.json"]; !ok {
+				t.Fatalf("missing plan.json in %v", goFiles)
 			}
-			var pyRead map[string]any
-			mustOK(t, json.Unmarshal(runPython(t, pyReadPlanScript, nil, filepath.Join(goOut, "plan.json")), &pyRead))
-			if goRead, err := ReadFrozenPlan(filepath.Join(pyOut, "plan.json")); err != nil || goRead.Plan["plan_sha256"] != goFrozen["plan_sha256"] {
-				t.Fatalf("cross-read err=%v", err)
+			if goRead, err := ReadFrozenPlan(filepath.Join(goOut, "plan.json")); err != nil || goRead.Plan["plan_sha256"] != goFrozen["plan_sha256"] {
+				t.Fatalf("ReadFrozenPlan err=%v", err)
 			}
 		})
 	}
@@ -327,7 +275,7 @@ func TestContextSpeedPlanPrepareWriteAndParity(t *testing.T) {
 	}
 }
 
-func TestContextSpeedPlanErrorsParity(t *testing.T) {
+func TestContextSpeedPlanErrors(t *testing.T) {
 	_, csLoaded := writeCSFixture(t, t.TempDir(), 65536, nil)
 	quality := loadFixtureConfig(t)
 	local, err := LoadConfigWithBundle(buildLlamaCppCandidateFixture(t, t.TempDir()).candidatePath)
@@ -341,37 +289,35 @@ func TestContextSpeedPlanErrorsParity(t *testing.T) {
 	for _, tc := range []struct {
 		name        string
 		cfg, bundle map[string]any
+		wantField   string
+		wantReason  string
 	}{
 		{"unsupported-context", mod(csLoaded.Config, func(c map[string]any) {
 			c["conditions"].(map[string]any)["context_size"] = int64(4096)
-		}), csLoaded.Bundle},
+		}), csLoaded.Bundle, "context_speed.profile", "context_unsupported"},
 		{"quality-bundle", mod(quality.Config, func(c map[string]any) {
 			c["conditions"].(map[string]any)["context_size"] = int64(65536)
-		}), quality.Bundle},
+		}), quality.Bundle, "context_speed.profile", "five_performance_repeats_required"},
 		{"local-engine-adapter", mod(local.Config, func(c map[string]any) {
 			c["conditions"].(map[string]any)["context_size"] = int64(65536)
 			c["bundle"].(map[string]any)["version"] = ContextSpeedBundleVersion
-		}), csLoaded.Bundle},
+		}), csLoaded.Bundle, "context_speed.profile", "engine_unsupported"},
 		{"wrong-max-tokens", mod(csLoaded.Config, func(c map[string]any) {
 			c["generation"].(map[string]any)["max_tokens"] = int64(512)
-		}), csLoaded.Bundle},
+		}), csLoaded.Bundle, "context_speed.profile", "fixed_output_required"},
 		{"cache-not-disabled", mod(csLoaded.Config, func(c map[string]any) {
 			c["conditions"].(map[string]any)["cache_policy"] = "unknown"
-		}), csLoaded.Bundle},
+		}), csLoaded.Bundle, "context_speed.profile", "cold_serial_required"},
 		{"bad-startup-args", mod(csLoaded.Config, func(c map[string]any) {
 			c["engine"].(map[string]any)["startup_args"] = []any{"-m", "/m.gguf", "-c", "65536"}
-		}), csLoaded.Bundle},
+		}), csLoaded.Bundle, "context_speed.profile", "cold_cache_startup_required"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			_, goErr := ContextSpeedExperiment(tc.cfg, tc.bundle, "single-cs-err")
 			var ce *evidence.ContractError
-			if !errors.As(goErr, &ce) {
-				t.Fatalf("got %v, want *ContractError", goErr)
+			if !errors.As(goErr, &ce) || ce.Field != tc.wantField || ce.Reason != tc.wantReason {
+				t.Fatalf("got %v, want *ContractError(%s: %s)", goErr, tc.wantField, tc.wantReason)
 			}
-			inBytes, _ := canonicaljson.MarshalCompact(map[string]any{"config": tc.cfg, "bundle": tc.bundle})
-			assertJSONParity(t, "cs_err("+tc.name+")",
-				map[string]any{"field": ce.Field, "reason": ce.Reason},
-				runPython(t, pyContractErrScript, inBytes, "cs"))
 		})
 	}
 

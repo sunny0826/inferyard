@@ -28,7 +28,7 @@ func TestW4bOverheadAndPrepareLengthLiveCLI(t *testing.T) {
 	cfgPath, cfgSHA := w4aWriteLivePrismConfig(t, tmp, "live.toml", modelPath, tmplPath, bundlePath, filepath.Join(tmp, "runs"), srv)
 	bundleRaw, _ := os.ReadFile(bundlePath)
 
-	// 1. Freeze a 1-workload plan and run `overhead` via built Go CLI binary -> cross-verify with Go & Python `verify`.
+	// 1. Freeze a 1-workload plan and run `overhead` via built Go CLI binary -> verify with `verify`.
 	expDoc := map[string]any{
 		"schema_version": int64(3), "experiment_id": "w4b-oh-exp", "name": "W4b overhead test",
 		"definition_versions": map[string]any{"comparison": "phase2.v1", "measurement": "phase2.v1", "scoring": "phase2.v3"},
@@ -76,15 +76,11 @@ func TestW4bOverheadAndPrepareLengthLiveCLI(t *testing.T) {
 			t.Fatalf("overhead missing %s: %v", f, err)
 		}
 	}
-	// Cross-verify overhead directory with BOTH Go & Python `verify`.
 	goVCode, goVOut, goVErr := runCLI(t, root, env, goBin, "verify", "--path", ohOutDir)
-	pyVCode, pyVOut, pyVErr := runW2bPythonCLI(t, root, env, "verify", "--path", ohOutDir)
-	if goVCode != pyVCode || (goVCode != 0 && goVCode != 3) {
-		t.Fatalf("overhead verify parity mismatch: go=%d (%s) py=%d (%s)", goVCode, goVErr, pyVCode, pyVErr)
+	if goVCode != 0 && goVCode != 3 {
+		t.Fatalf("overhead verify failed: code=%d (%s) out=%s", goVCode, goVErr, goVOut)
 	}
-	if canonicalizeJSON(t, "go oh verify", goVOut) != canonicalizeJSON(t, "py oh verify", pyVOut) {
-		t.Fatalf("overhead verify JSON mismatch:\nGO: %s\nPY: %s", goVOut, pyVOut)
-	}
+	_ = canonicalizeJSON(t, "overhead verify", goVOut)
 
 	// 2. `prepare-length` via built Go CLI binary -> matched status + all sealed artifacts.
 	lenSpec := map[string]any{

@@ -20,17 +20,17 @@ func repoRoot(t *testing.T) string {
 	return filepath.Clean(filepath.Join(filepath.Dir(file), "..", ".."))
 }
 
-func TestEmbeddedAssetsMatchCLISourceByteForByte(t *testing.T) {
+func TestEmbeddedAssetsMatchSourceDataByteForByte(t *testing.T) {
 	root := repoRoot(t)
 	pairs := [][2]string{
-		{"engine_fit/mlx_server.py", "cli/src/inferyard/data/engine_fit/mlx_server.py"},
-		{"local_engine/mlx_server.py", "cli/src/inferyard/data/local_engine/mlx_server.py"},
-		{"methods.json", "cli/src/inferyard/data/methods.json"},
-		{"metrics.json", "cli/src/inferyard/data/metrics.json"},
-		{"community/README.md", "cli/src/inferyard/data/community/README.md"},
-		{"community/configs/linux.example.toml", "cli/src/inferyard/data/community/configs/linux.example.toml"},
-		{"community/configs/macos.example.toml", "cli/src/inferyard/data/community/configs/macos.example.toml"},
-		{"community/configs/windows.example.toml", "cli/src/inferyard/data/community/configs/windows.example.toml"},
+		{"engine_fit/mlx_server.py", "internal/embedded/data/engine_fit/mlx_server.py"},
+		{"local_engine/mlx_server.py", "internal/embedded/data/local_engine/mlx_server.py"},
+		{"methods.json", "internal/embedded/data/methods.json"},
+		{"metrics.json", "internal/embedded/data/metrics.json"},
+		{"community/README.md", "internal/embedded/data/community/README.md"},
+		{"community/configs/linux.example.toml", "internal/embedded/data/community/configs/linux.example.toml"},
+		{"community/configs/macos.example.toml", "internal/embedded/data/community/configs/macos.example.toml"},
+		{"community/configs/windows.example.toml", "internal/embedded/data/community/configs/windows.example.toml"},
 	}
 	for _, pair := range pairs {
 		got, err := fs.ReadFile(DataFS(), pair[0])

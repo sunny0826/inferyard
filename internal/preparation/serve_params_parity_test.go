@@ -1,7 +1,6 @@
 package preparation
 
 import (
-	"encoding/json"
 	"os"
 	"path/filepath"
 	"slices"
@@ -10,41 +9,19 @@ import (
 	"inferyard/internal/contracts/canonicaljson"
 )
 
-func TestParityApplyServiceParams(t *testing.T) {
+func TestApplyServiceParams(t *testing.T) {
 	tmp := t.TempDir()
 	psCfg := writeJSONFixture(t, filepath.Join(tmp, "strata-serve.json"), map[string]any{
 		"exe": "/bin/strata-poly", "model_name": "ParityPoly", "host": "127.0.0.1", "port": 48857,
 	})
 
-	pyScript := `
-import json, sys
-from pathlib import Path
-from inferyard.node.service_probe import apply_service_params, sanitize_extra_args
-from inferyard.contracts.validation import json_bytes
-
-case = json.loads(sys.argv[1])
-extra = sanitize_extra_args(case["extra_args"], lan_access=case["lan_access"])
-argv, ep = apply_service_params(
-    case["argv"],
-    family=case["family"],
-    lan_access=case["lan_access"],
-    gpu_layers=case["gpu_layers"],
-    threads=case["threads"],
-    extra_args=extra,
-    port=case["port"],
-    service_dir=Path(case["out_dir"]),
-)
-out = {"argv": argv, "endpoint": ep}
-lan_cfg = Path(case["out_dir"]) / "polystrata-lan-config.json"
-if lan_cfg.is_file():
-    out["lan_config"] = json.loads(lan_cfg.read_text(encoding="utf-8"))
-sys.stdout.buffer.write(json_bytes(out))
-`
-
 	cases := []struct {
-		name   string
-		plan   map[string]any
-		params ServiceApplyParams
+		name         string
+		plan         map[string]any
+		params       ServiceApplyParams
+		wantEndpoint string
+		wantArgv     []string
+		wantLANHost  string
 	}{
 		{
 			name: "llama-cpp-lan-and-flags",
@@ -57,6 +34,11 @@ sys.stdout.buffer.write(json_bytes(out))
 				LANAccess: true, GPULayers: IntPtr(-1), Threads: IntPtr(8),
 				ExtraArgs: []string{"--flash-attn", "-ctk", "q8_0"},
 			},
+			wantEndpoint: "http://0.0.0.0:48857",
+			wantArgv: []string{
+				"llama-server", "-m", "/m.gguf", "--n-gpu-layers", "-1", "--threads", "8",
+				"--host", "0.0.0.0", "--port", "48857", "-ctk", "q8_0", "--flash-attn",
+			},
 		},
 		{
 			name: "polystrata-lan-config-rewrite",
@@ -65,7 +47,9 @@ sys.stdout.buffer.write(json_bytes(out))
 				"endpoint": "http://127.0.0.1:48858",
 				"argv":     []string{"/venv/bin/python", "/poly/serve/server.py", "--engine", "strata", "--config", psCfg, "--host", "127.0.0.1", "--port", "48858"},
 			},
-			params: ServiceApplyParams{LANAccess: true},
+			params:       ServiceApplyParams{LANAccess: true},
+			wantEndpoint: "http://0.0.0.0:48858",
+			wantLANHost:  "0.0.0.0",
 		},
 		{
 			name: "omlx-extra-args-merge",
@@ -76,6 +60,11 @@ sys.stdout.buffer.write(json_bytes(out))
 			},
 			params: ServiceApplyParams{
 				ExtraArgs: []string{"--no-cache", "--memory-guard-gb", "32", "--base-path=/new"},
+			},
+			wantEndpoint: "http://127.0.0.1:48859",
+			wantArgv: []string{
+				"omlx", "serve", "--model-dir", "/m", "--host", "127.0.0.1", "--port", "48859",
+				"--base-path", "/new", "--memory-guard-gb", "32", "--no-cache",
 			},
 		},
 	}
@@ -88,32 +77,35 @@ sys.stdout.buffer.write(json_bytes(out))
 			if err != nil {
 				t.Fatalf("Go ApplyServiceParams: %v", err)
 			}
-			goOut := map[string]any{"argv": goApplied["argv"], "endpoint": goApplied["endpoint"]}
+			if gotEp, _ := goApplied["endpoint"].(string); gotEp != tc.wantEndpoint {
+				t.Fatalf("endpoint = %q, want %q", gotEp, tc.wantEndpoint)
+			}
+			gotArgv, _ := goApplied["argv"].([]string)
+			if tc.wantArgv != nil && !slices.Equal(gotArgv, tc.wantArgv) {
+				t.Fatalf("argv = %#v\nwant   %#v", gotArgv, tc.wantArgv)
+			}
 			lanFile := filepath.Join(outDir, "polystrata-lan-config.json")
-			if raw, err := os.ReadFile(lanFile); err == nil {
+			if tc.wantLANHost != "" {
+				raw, err := os.ReadFile(lanFile)
+				if err != nil {
+					t.Fatalf("expected polystrata-lan-config.json: %v", err)
+				}
 				doc, pErr := canonicaljson.ParseStrict(raw)
 				if pErr != nil {
 					t.Fatalf("parse lan_config: %v", pErr)
 				}
-				goOut["lan_config"] = doc
-				_ = os.Remove(lanFile)
-			}
-
-			port, _ := resolvePlanPort(tc.plan, tc.params.Port)
-			pyIn, _ := json.Marshal(map[string]any{
-				"argv":       tc.plan["argv"],
-				"family":     tc.plan["family"],
-				"lan_access": tc.params.LANAccess,
-				"gpu_layers": tc.params.GPULayers,
-				"threads":    tc.params.Threads,
-				"extra_args": tc.params.ExtraArgs,
-				"port":       port,
-				"out_dir":    outDir,
-			})
-			pyOut := runPythonParity(t, pyScript, nil, string(pyIn))
-			assertCanonicalParity(t, tc.name, goOut, pyOut)
-			if !slices.Equal(goOut["argv"].([]string), goApplied["argv"].([]string)) {
-				t.Fatal("argv changed")
+				lanMap := doc.(map[string]any)
+				if lanMap["host"] != tc.wantLANHost {
+					t.Fatalf("lan_config host = %v, want %q", lanMap["host"], tc.wantLANHost)
+				}
+				if !slices.Contains(gotArgv, lanFile) {
+					t.Fatalf("expected rewritten config %q in argv %#v", lanFile, gotArgv)
+				}
+				if !slices.Contains(gotArgv, "0.0.0.0") {
+					t.Fatalf("expected --host 0.0.0.0 in argv %#v", gotArgv)
+				}
+			} else if _, err := os.Stat(lanFile); err == nil {
+				t.Fatalf("unexpected polystrata-lan-config.json for %s", tc.name)
 			}
 		})
 	}

@@ -44,43 +44,47 @@ func copyDirTree(t *testing.T, src, dst string) {
 	}
 }
 
-func TestW1b2bReviewTrailingSpacePathPreservationParity(t *testing.T) {
+func TestW1b2bReviewTrailingSpacePathPreservation(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Skip("Windows disallows trailing spaces in directory names")
 	}
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)
-	env := append(os.Environ(), "PYTHONPATH="+filepath.Join(root, "cli", "src"), "INFERYARD_NO_DAEMON=1")
+	env := append(os.Environ(), "INFERYARD_NO_DAEMON=1")
 
 	fixtures := filepath.Join(root, "internal", "reporting", "testdata")
-	tmp := t.TempDir()
+	tmp := canonicalTempDir(t)
 	trialPlain := filepath.Join(tmp, "trial")
 	trialSpace := filepath.Join(tmp, "trial ")
 	copyDirTree(t, filepath.Join(fixtures, "sealed_run"), trialPlain)
 	copyDirTree(t, filepath.Join(fixtures, "sealed_run_b"), trialSpace)
 
-	goOutDir := filepath.Join(tmp, "go comparison ")
-	pyOutDir := filepath.Join(tmp, "py comparison ")
-
-	goCode, goStdout, goStderr := runCLI(t, root, env, goBin,
-		"compare", "--left", trialSpace, "--right", filepath.Join(fixtures, "sealed_run"), "--out", goOutDir)
-	pyCode, pyStdout, pyStderr := runPyInferyard(t, root, env,
-		"compare", "--left", trialSpace, "--right", filepath.Join(fixtures, "sealed_run"), "--out", pyOutDir)
-	if goCode != 0 || pyCode != 0 {
-		t.Fatalf("codes: go=%d (%q) py=%d (%q)", goCode, goStderr, pyCode, pyStderr)
+	// Read expected run_id from sealed_run_b manifest.json so we confirm trialSpace (not trialPlain) was loaded.
+	manRaw, err := os.ReadFile(filepath.Join(trialSpace, "manifest.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manDoc struct {
+		RunID string `json:"run_id"`
+	}
+	if err := json.Unmarshal(manRaw, &manDoc); err != nil || manDoc.RunID == "" {
+		t.Fatalf("parse sealed_run_b manifest: %v", err)
 	}
 
-	var goDoc, pyDoc map[string]any
+	goOutDir := filepath.Join(tmp, "go comparison ")
+	goCode, goStdout, goStderr := runCLI(t, root, env, goBin,
+		"compare", "--left", trialSpace, "--right", filepath.Join(fixtures, "sealed_run"), "--out", goOutDir)
+	if goCode != 0 {
+		t.Fatalf("compare exit=%d stderr=%q stdout=%s", goCode, goStderr, goStdout)
+	}
+
+	var goDoc map[string]any
 	if err := json.Unmarshal(goStdout, &goDoc); err != nil {
 		t.Fatalf("decode go stdout: %v", err)
 	}
-	if err := json.Unmarshal(pyStdout, &pyDoc); err != nil {
-		t.Fatalf("decode py stdout: %v", err)
-	}
 	goRuns := goDoc["details"].(map[string]any)["source_runs"].([]any)
-	pyRuns := pyDoc["details"].(map[string]any)["source_runs"].([]any)
-	if goRuns[0].(map[string]any)["run_id"] != pyRuns[0].(map[string]any)["run_id"] {
-		t.Fatalf("source_runs[0].run_id mismatch: go=%v py=%v", goRuns[0], pyRuns[0])
+	if gotID := goRuns[0].(map[string]any)["run_id"]; gotID != manDoc.RunID {
+		t.Fatalf("source_runs[0].run_id=%v want %q (trimmed trailing space?)", gotID, manDoc.RunID)
 	}
 	if goDoc["evidence_dir"] != goOutDir && filepath.Base(goDoc["evidence_dir"].(string)) != "go comparison " {
 		t.Fatalf("go evidence_dir trimmed trailing space: %v", goDoc["evidence_dir"])
@@ -91,15 +95,9 @@ func TestW1b2bReviewTrailingSpacePathPreservationParity(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(tmp, "go comparison")); !os.IsNotExist(err) {
 		t.Fatalf("unexpected trimmed output dir created: %v", err)
 	}
-	goDisk, err := os.ReadFile(filepath.Join(goOutDir, "comparison.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	pyDisk, err := os.ReadFile(filepath.Join(pyOutDir, "comparison.json"))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if canonicalizeJSON(t, "go disk", goDisk) != canonicalizeJSON(t, "py disk", pyDisk) {
-		t.Fatalf("on-disk comparison.json mismatch")
+	// Verify round-trip on trailing-space comparison directory.
+	vCode, vOut, vErr := runCLI(t, root, env, goBin, "verify", "--path", goOutDir)
+	if vCode != 0 {
+		t.Fatalf("verify trailing-space comparison failed (%d): %s\n%s", vCode, vErr, vOut)
 	}
 }

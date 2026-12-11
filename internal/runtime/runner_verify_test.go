@@ -1,11 +1,8 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
-	"encoding/json"
 	"os"
-	"os/exec"
 	"path/filepath"
 	"testing"
 
@@ -79,63 +76,27 @@ func writeTestBatchPlanFromEnv(t *testing.T, env *prismTestEnv, repeatsA int64, 
 	return planDir
 }
 
-func runPythonVerifyCLI(t *testing.T, targetPath string) map[string]any {
-	t.Helper()
-	root := repoRootForTest(t)
-	cliDir := filepath.Join(root, "cli")
-	var pyBin string
-	for _, cand := range []string{
-		filepath.Join(cliDir, ".venv", "bin", "python"),
-		filepath.Join(cliDir, ".venv", "Scripts", "python.exe"),
-	} {
-		if st, err := os.Stat(cand); err == nil && !st.IsDir() {
-			pyBin = cand
-			break
-		}
-	}
-	var cmd *exec.Cmd
-	if pyBin != "" {
-		cmd = exec.Command(pyBin, "-B", "-m", "inferyard", "verify", "--path", targetPath)
-	} else {
-		cmd = exec.Command("uv", "run", "--frozen", "--project", cliDir, "python", "-B", "-m", "inferyard", "verify", "--path", targetPath)
-	}
-	cmd.Dir = root
-	cmd.Env = append(os.Environ(), "PYTHONPATH="+filepath.Join(cliDir, "src"))
-	var stdout, stderr bytes.Buffer
-	cmd.Stdout = &stdout
-	cmd.Stderr = &stderr
-	if err := cmd.Run(); err != nil {
-		t.Fatalf("python inferyard verify --path %s failed: %v\nstdout:\n%s\nstderr:\n%s", targetPath, err, stdout.String(), stderr.String())
-	}
-	var payload map[string]any
-	if err := json.Unmarshal(stdout.Bytes(), &payload); err != nil {
-		t.Fatalf("parse python verify output: %v\nraw:\n%s", err, stdout.String())
-	}
-	return payload
-}
-
-func verifyRunDirGoAndPython(t *testing.T, runDir string, checkStudioReport bool) *analysis.TrialData {
+func verifyRunDir(t *testing.T, runDir string, checkStudioReport bool) *analysis.TrialData {
 	t.Helper()
 	reasons, err := evidence.VerifyManifest(runDir)
 	if err != nil || len(reasons) != 0 {
-		t.Fatalf("Go VerifyManifest(%s) err=%v reasons=%v", runDir, err, reasons)
+		t.Fatalf("VerifyManifest(%s) err=%v reasons=%v", runDir, err, reasons)
 	}
 	td, err := analysis.ReadTrial(runDir, analysis.ReadTrialOptions{AllowUnsealed: false})
 	if err != nil {
-		t.Fatalf("Go ReadTrial(%s): %v", runDir, err)
+		t.Fatalf("ReadTrial(%s): %v", runDir, err)
 	}
 	if checkStudioReport {
 		repDir := filepath.Join(t.TempDir(), "studio-report")
 		if _, err := reporting.WriteStudioReportContext(context.Background(), []string{runDir}, repDir); err != nil {
-			t.Fatalf("Go WriteStudioReportContext(%s): %v", runDir, err)
+			t.Fatalf("WriteStudioReportContext(%s): %v", runDir, err)
 		}
 		if _, err := os.Stat(filepath.Join(repDir, "studio.json")); err != nil {
 			t.Fatalf("studio.json missing: %v", err)
 		}
 	}
-	py := runPythonVerifyCLI(t, runDir)
-	if asString(py["status"]) != "verified" {
-		t.Fatalf("Python verify(%s) status=%v payload=%#v", runDir, py["status"], py)
+	if ver, err := analysis.VerifyRun(runDir); err != nil || ver.ExitCode != 0 || ver.Status != "verified" {
+		t.Fatalf("VerifyRun(%s) err=%v res=%#v", runDir, err, ver)
 	}
 	return td
 }

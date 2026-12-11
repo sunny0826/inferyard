@@ -98,9 +98,6 @@ func TestRunExtensionClosedConcurrencyLive(t *testing.T) {
 	if verified["hardware_qualified"] != true || verified["complete"] != true {
 		t.Fatalf("expected qualified closed summary, got %+v", verified)
 	}
-	if pyCode, pyPayload := runPyExtCLI(t, "verify", "--path", *res.EvidenceDir); pyCode != 0 {
-		t.Fatalf("Python verify rejected Go closed packet: code=%d payload=%+v", pyCode, pyPayload)
-	}
 }
 
 func TestRunExtensionNativeToolsLive(t *testing.T) {
@@ -164,9 +161,6 @@ func TestRunExtensionNativeToolsLive(t *testing.T) {
 	rates := asMap(verified["rates"])
 	if verified["hardware_qualified"] != true || rates["all_pass"] != 1.0 {
 		t.Fatalf("expected all_pass=1.0 qualified tools summary, got %+v", verified)
-	}
-	if pyCode, pyPayload := runPyExtCLI(t, "verify", "--path", *res.EvidenceDir); pyCode != 0 {
-		t.Fatalf("Python verify rejected Go native_tools packet: code=%d payload=%+v", pyCode, pyPayload)
 	}
 }
 
