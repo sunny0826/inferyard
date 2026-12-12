@@ -122,7 +122,9 @@ The table describes implementation scope. Automated native desktop UI verificati
 ## Design principles and boundaries
 
 - **Local first, opt-in sharing.** Models, runs, and reports stay on your
-  machine by default. Sign in with GitHub and click **Share Results** on a
+  machine by default. In a report, [export a benchmark image](studio/README.md#export-a-benchmark-image)
+  to preview, hide hardware details, and copy or save a PNG locally.
+  Sign in with GitHub and click **Share Results** on a
   completed benchmark, in **Run History**, or in a report to submit one sealed
   run to the community leaderboard. Choose **Named** (default) or **Anonymous**
   before sharing. Batch reports share only the selected run. The CLI also

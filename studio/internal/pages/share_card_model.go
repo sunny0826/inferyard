@@ -56,16 +56,16 @@ type shareCardSpec struct {
 	DefaultTemplate                                                              shareCardTemplate
 	AllowedTemplates                                                             []shareCardTemplate
 	IsSpeedCard                                                                  bool
-	SelectedIndex                                                                int
+	SelectedRun                                                                  *shareCardEntry
 	Entries                                                                      []shareCardEntry
 }
 
 type shareCardOptions struct {
-	Template                 shareCardTemplate
-	Ratio                    shareCardRatio
-	ThemeMode, Accent        string
-	StudioDark, HideHardware bool
-	Locale                   string
+	Template                              shareCardTemplate
+	Ratio                                 shareCardRatio
+	ThemeMode, Accent                     string
+	StudioDark, HideHardware, RankByScore bool
+	Locale                                string
 }
 
 func (e shareCardEntry) primarySpeed() (val *float64, metric string) {
@@ -95,24 +95,24 @@ func (e shareCardEntry) speedForMetric(metric string) *float64 {
 	}
 }
 
+// Choose a single speed measurement that covers the most runs. Prefer decode on ties.
 func shareCardBatchSpeedMetric(entries []shareCardEntry) string {
-	hasAnySpeed, allDecode, hasOutput := false, true, false
-	for _, e := range entries {
-		if e.DecodeTPS == nil && e.OutputTPS == nil {
-			continue
+	decode, output := 0, 0
+	for _, entry := range entries {
+		if entry.DecodeTPS != nil {
+			decode++
 		}
-		hasAnySpeed = true
-		if e.DecodeTPS == nil {
-			allDecode = false
-		}
-		if e.OutputTPS != nil {
-			hasOutput = true
+		if entry.OutputTPS != nil {
+			output++
 		}
 	}
-	if !hasAnySpeed {
-		return ""
+	if output > decode {
+		return core.CompareSpeedOutput
 	}
-	return pick(allDecode || !hasOutput, "decode", "output")
+	if decode > 0 {
+		return core.CompareSpeedDecode
+	}
+	return ""
 }
 
 func shareCardCleanModelLabel(raw string) string {
@@ -304,32 +304,44 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 		selectedIndex = 0
 	}
 	facets := analyzeReportBatch(runs)
+	var selected shareCardEntry
 	entries := make([]shareCardEntry, 0, len(runs))
 	for i, run := range runs {
 		e := shareCardEntryFromRun(loc, run, facets.allDecodeSpeed)
-		if !facets.multiModel {
-			if detail := strings.Join(reportRunSubtitleParts(run, facets), " · "); detail != "" {
-				e.Name, e.Subtitle = detail, reportModel(run)
+		e.Hero = i == selectedIndex
+		if e.Hero {
+			selected = e
+			if selected.DecodeTPS != nil {
+				selected.SpeedMetric = "decode"
 			}
 		}
-		e.Hero = i == selectedIndex
+		if !facets.multiModel {
+			if detail := strings.Join(reportRunSubtitleParts(run, facets), " · "); detail != "" {
+				e.Name, e.Subtitle = detail, e.Name
+			}
+		}
 		entries = append(entries, e)
 	}
 	shareCardDisambiguateNames(entries)
 	if selectedIndex > 0 {
 		sel := entries[selectedIndex]
-		entries = append([]shareCardEntry{sel}, append(entries[:selectedIndex], entries[selectedIndex+1:]...)...)
+		copy(entries[1:selectedIndex+1], entries[:selectedIndex])
+		entries[0] = sel
 	}
 	first := runs[selectedIndex]
-	allowed := []shareCardTemplate{shareTemplateQwenGrid, shareTemplateLeaderboard, shareTemplateSingle}
+	allowed := []shareCardTemplate{shareTemplateQwenGrid}
 	if shareCardCountParetoPoints(entries) >= 2 {
-		allowed = []shareCardTemplate{shareTemplateQwenGrid, shareTemplatePareto, shareTemplateLeaderboard, shareTemplateSingle}
+		allowed = append(allowed, shareTemplatePareto)
 	}
+	if len(shareCardRankMetrics(entries)) > 0 {
+		allowed = append(allowed, shareTemplateLeaderboard)
+	}
+	allowed = append(allowed, shareTemplateSingle)
 	return shareCardSpec{
-		Kicker: l10n.T(loc, "share_card.footer.brand"), Title: l10n.T(loc, "share_card.title.batch"),
+		SelectedRun: &selected, Title: l10n.T(loc, "share_card.title.batch"),
 		Subtitle: l10n.Tf(loc, "share_card.subtitle.batch", "count", len(runs)), BundleLabel: strings.TrimSpace(first.Facets.BundleLabel),
 		Hardware: shareCardHardwareFromMachine(first.Profile.Machine, fallbackHW), DateLabel: shareCardDateFromRunID(first.Source.RunID),
 		DefaultTemplate: shareTemplateQwenGrid, AllowedTemplates: allowed, Entries: entries,
-		SuggestedFilename: shareCardFilename("inferyard-batch", first.Model),
+		SuggestedFilename: shareCardFilename("inferyard-batch", selected.Name),
 	}
 }

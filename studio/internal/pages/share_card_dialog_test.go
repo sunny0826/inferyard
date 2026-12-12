@@ -141,7 +141,7 @@ func TestShareCardPreservesCategoryDenominatorsAndUnscoredDash(t *testing.T) {
 	renderCard := func(sp shareCardSpec, opts shareCardOptions) *ui.Tester {
 		return ui.NewTesterWith(func(c *ui.Context) { renderShareCardView(c, sp, opts, nil) }, 1120, 900, ui.TesterOptions{})
 	}
-	requireNoTexts(t, renderCard(spec, shareCardOptions{Template: shareTemplateSingle, Accent: core.AccentCobalt, Locale: l10n.LanguageZhHans}), "每类满分 20")
+	requireTexts(t, renderCard(spec, shareCardOptions{Template: shareTemplateSingle, Accent: core.AccentCobalt, Locale: l10n.LanguageZhHans}), "3 / 8", "4 / 5")
 
 	unscored := sampleBatchRuns()[0]
 	unscored.Dashboard.Quality = core.ReportQuality{StudioCounts: core.ReportCounts{Numerator: ptr(int64(0)), Denominator: ptr(int64(0))}}

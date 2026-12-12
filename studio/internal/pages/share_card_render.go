@@ -13,7 +13,6 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/theme"
 	"inferyard/studio/internal/core"
-	"inferyard/studio/internal/l10n"
 )
 
 func shareCardThemeFor(accent string, dark bool) *ui.Theme {
@@ -26,36 +25,25 @@ func shareCardThemeFor(accent string, dark bool) *ui.Theme {
 }
 
 type shareCardPalette struct {
-	dark                                            bool
-	bg, ink, muted, faint, rule, grid, soft, logoBg ui.Color
-	accent                                          ui.Color
-	bars                                            [4][2]ui.Color
-	swatches                                        [4]ui.Color
-	singleGrad                                      [2]ui.Color
+	bg, ink, muted, faint, rule, grid, soft, logoBg, accent ui.Color
+	bars                                                    [4]ui.Color
 }
 
 func deriveShareCardPalette(accent string, dark bool) shareCardPalette {
 	norm := core.NormalizeAccent(accent)
 	p := paletteForAccent(norm, dark)
-	bg, hero, grid, logoBg := p.Surface, p.Accent, ui.RGBA(17, 24, 39, 0.06), ui.Hex("#ffffff")
-	bars := [4][2]ui.Color{
-		{hero, hero.Mix(bg, 0.56)}, {hero.Mix(bg, 0.44), hero.Mix(bg, 0.82)},
-		{hero.Mix(bg, 0.68), hero.Mix(bg, 0.91)}, {p.Tertiary.Mix(p.Muted, 0.28), p.Tertiary.Mix(bg, 0.76)},
+	bg := pick(dark, p.Background, p.Surface)
+	hero := pick(dark && norm != core.AccentMono, p.Chart[0], p.Accent)
+	bars := [4]ui.Color{hero}
+	for i := 1; i < len(bars); i++ {
+		bars[i] = p.Chart[i].Mix(p.Muted, .3).Mix(bg, .14)
 	}
-	if dark {
-		bg, grid, logoBg = p.Background, ui.RGBA(255, 255, 255, 0.07), ui.Hex("#f8fafc")
-		if norm != core.AccentMono {
-			hero = p.Chart[0]
-		}
-		bars = [4][2]ui.Color{
-			{hero, hero.Mix(bg, 0.72)}, {hero.Mix(bg, 0.34), hero.Mix(bg, 0.82)},
-			{p.Muted.Mix(bg, 0.25), p.Muted.Mix(bg, 0.80)}, {p.Tertiary.Mix(bg, 0.10), p.Tertiary.Mix(bg, 0.78)},
-		}
+	if norm == core.AccentMono {
+		bars = [4]ui.Color{hero, hero.Mix(bg, .25), hero.Mix(bg, .46), hero.Mix(bg, .66)}
 	}
 	return shareCardPalette{
-		dark: dark, bg: bg, ink: p.Text, muted: p.Muted, faint: p.Tertiary,
-		rule: p.BorderSubtle, grid: grid, soft: p.Sunken, logoBg: logoBg, accent: hero,
-		bars: bars, swatches: [4]ui.Color{bars[0][0], bars[1][0], bars[2][0], bars[3][0]}, singleGrad: bars[0],
+		bg: bg, ink: p.Text, muted: p.Muted, faint: p.Tertiary.Mix(p.Muted, .45), rule: p.Border,
+		grid: p.BorderSubtle, soft: p.Sunken, logoBg: ui.Hex("#f8fafc"), accent: hero, bars: bars,
 	}
 }
 
@@ -74,21 +62,9 @@ func shareCardCanvasWidth(ratio shareCardRatio) int {
 	return pick(ratio == shareRatioPortrait, 580, 1120)
 }
 
-func shareCardShownCount(spec shareCardSpec, opts shareCardOptions) (shown, total int) {
-	total = len(spec.Entries)
-	switch opts.Template {
-	case shareTemplateQwenGrid:
-		return min(4, total), total
-	case shareTemplateLeaderboard:
-		return min(8, total), total
-	default:
-		return total, total
-	}
-}
-
-func shareCardHardwareText(spec shareCardSpec, opts shareCardOptions, loc string) string {
+func shareCardHardwareText(spec shareCardSpec, opts shareCardOptions) string {
 	if opts.HideHardware {
-		return l10n.T(loc, "share_card.hardware.hidden")
+		return ""
 	}
 	return strings.TrimSpace(spec.Hardware)
 }

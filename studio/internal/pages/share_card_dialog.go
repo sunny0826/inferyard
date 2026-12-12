@@ -1,13 +1,8 @@
 package pages
 
 import (
-	"cmp"
-	"errors"
-	"os"
-	"path/filepath"
 	"strings"
 
-	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
@@ -18,84 +13,18 @@ import (
 )
 
 type shareCardDialogState struct {
-	open, rendering, exporting bool
-	spec                       shareCardSpec
-	opts                       shareCardOptions
-	renderSeq                  uint64
-	renderErr                  string
-	pngBytes                   []byte
-	preview                    *ui.Bitmap
-	imgW, imgH                 int
+	open, rendering, exporting, zoomed bool
+	spec                               shareCardSpec
+	opts                               shareCardOptions
+	renderSeq                          uint64
+	renderErr                          string
+	pngBytes                           []byte
+	preview                            *ui.Bitmap
+	imgW, imgH                         int
 }
 
-type shareCardSink interface {
-	CopyPNG(pngBytes []byte) error
-	SavePNG(win *mygo.Window, title, defaultName string, pngBytes []byte) (savedPath string, cancelled bool, err error)
-}
-
-type osShareCardSink struct{}
-
-func (osShareCardSink) CopyPNG(pngBytes []byte) error {
-	if len(pngBytes) == 0 {
-		return errors.New("empty image")
-	}
-	return mygo.Clipboard.WriteImage(pngBytes)
-}
-
-func (osShareCardSink) SavePNG(win *mygo.Window, title, defaultName string, pngBytes []byte) (string, bool, error) {
-	if len(pngBytes) == 0 {
-		return "", false, errors.New("empty image")
-	}
-	dest, err := mygo.Dialog.Save(mygo.SaveDialogOptions{
-		Parent: win, Title: title, DefaultPath: defaultName,
-		Filters: []mygo.FileFilter{{Name: "PNG", Extensions: []string{"png"}}},
-	})
-	if err != nil || dest == "" {
-		return "", err == nil, err
-	}
-	if filepath.Ext(dest) == "" {
-		dest += ".png"
-	}
-	if err := writeFileAtomic(dest, pngBytes, 0o644); err != nil {
-		return "", false, err
-	}
-	return dest, false, nil
-}
-
-func writeFileAtomic(dest string, data []byte, perm os.FileMode) error {
-	tmp, err := os.CreateTemp(filepath.Dir(dest), ".inferyard-card-*.tmp")
-	if err != nil {
-		return err
-	}
-	tmpPath, cleanup := tmp.Name(), true
-	defer func() {
-		if cleanup {
-			_ = os.Remove(tmpPath)
-		}
-	}()
-	if _, err := tmp.Write(data); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Chmod(perm); err != nil {
-		_ = tmp.Close()
-		return err
-	}
-	if err := tmp.Close(); err != nil {
-		return err
-	}
-	if err := os.Rename(tmpPath, dest); err != nil {
-		return err
-	}
-	cleanup = false
-	return nil
-}
-
-func (s *viewState) activeShareCardSink() shareCardSink {
-	if s.shareCardSink != nil {
-		return s.shareCardSink
-	}
-	return osShareCardSink{}
+func (st *shareCardDialogState) canExport() bool {
+	return st != nil && st.open && !st.rendering && !st.exporting && len(st.pngBytes) > 0
 }
 
 func (s *viewState) shareCardHardwareForNode(nodeID string) string {
@@ -128,8 +57,9 @@ func (s *viewState) openShareCard(c *ui.Context, spec shareCardSpec) {
 }
 
 func (s *viewState) closeShareCard() {
-	if s.shareCard != nil {
-		s.shareCard.open, s.shareCard.pngBytes, s.shareCard.preview, s.shareCard.rendering, s.shareCard.exporting = false, nil, nil, false, false
+	if st := s.shareCard; st != nil {
+		st.open, st.rendering, st.exporting, st.zoomed = false, false, false, false
+		st.pngBytes, st.preview = nil, nil
 	}
 }
 
@@ -154,7 +84,8 @@ func (s *viewState) triggerShareCardRender() {
 	}
 	st.renderSeq++
 	seq, spec, opts := st.renderSeq, st.spec, st.opts
-	st.rendering, st.renderErr = true, ""
+	st.rendering, st.renderErr, st.pngBytes = true, "", nil
+
 	s.runShareCardAsync(func() func() {
 		pngBytes, img, err := renderShareCardPNG(spec, opts)
 		var bmp *ui.Bitmap
@@ -168,62 +99,11 @@ func (s *viewState) triggerShareCardRender() {
 			}
 			st.rendering = false
 			if err != nil {
-				st.renderErr, st.pngBytes, st.preview = err.Error(), nil, nil
+				st.renderErr, st.preview, st.zoomed = err.Error(), nil, false
 				return
 			}
 			st.pngBytes, st.preview, st.imgW, st.imgH = pngBytes, bmp, w, h
 		}
-	})
-}
-
-func (s *viewState) runShareCardExport(c *ui.Context, work func(sink shareCardSink, data []byte, loc string) (statusToast, errToast string)) {
-	st := s.shareCard
-	if st == nil || st.exporting || len(st.pngBytes) == 0 {
-		return
-	}
-	sink, data, loc := s.activeShareCardSink(), st.pngBytes, contextLocale(c)
-	if s.win != nil || s.updateWindow != nil {
-		st.exporting = true
-	}
-	s.runShareCardAsync(func() func() {
-		statusMsg, errMsg := work(sink, data, loc)
-		return func() {
-			if s.shareCard == st {
-				st.exporting = false
-			}
-			if errMsg != "" {
-				s.enqueueErrorToast(errMsg)
-			} else if statusMsg != "" {
-				s.enqueueStatusToast(statusMsg)
-			}
-		}
-	})
-}
-
-func (s *viewState) copyShareCardImage(c *ui.Context) {
-	s.runShareCardExport(c, func(sink shareCardSink, data []byte, loc string) (string, string) {
-		if err := sink.CopyPNG(data); err != nil {
-			return "", l10n.T(loc, "share_card.toast.copy_failed")
-		}
-		return l10n.T(loc, "share_card.toast.copied"), ""
-	})
-}
-
-func (s *viewState) saveShareCardImage(c *ui.Context) {
-	st := s.shareCard
-	if st == nil {
-		return
-	}
-	defaultName, win := cmp.Or(st.spec.SuggestedFilename, "inferyard-benchmark.png"), s.win
-	s.runShareCardExport(c, func(sink shareCardSink, data []byte, loc string) (string, string) {
-		saved, cancelled, err := sink.SavePNG(win, l10n.T(loc, "share_card.dialog.save_title"), defaultName, data)
-		if err != nil {
-			return "", l10n.T(loc, "share_card.toast.save_failed")
-		}
-		if cancelled {
-			return "", ""
-		}
-		return l10n.Tf(loc, "share_card.toast.saved", "name", filepath.Base(saved)), ""
 	})
 }
 
@@ -258,97 +138,133 @@ func (s *viewState) shareCardDialog(c *ui.Context) {
 
 	winW, winH := c.Size()
 	metrics := shareCardDialogMetrics{
-		modalW:   min(float32(980), max(float32(320), winW-64)),
-		previewH: min(float32(520), max(float32(260), winH-250)),
+		modalW:   min(float32(1040), max(float32(320), winW-64)),
+		previewH: min(float32(504), max(float32(240), winH-244)),
 	}
 	studioDialog(c.Key("share-card-dialog"), &open, components.DialogOptions{Label: title}, func(panel ui.Element) {
 		panel.Width(metrics.modalW).MaxWidthPercent(94).Children(func() {
-			s.shareCardDialogScaffold(c, st, &open, title, metrics)
+			s.shareCardDialogScaffold(c, st, title, metrics)
 		})
 	})
-	if !open {
+	if !open && st.zoomed {
+		st.zoomed = false
+	} else if !open {
 		s.closeShareCard()
 	}
 }
 
-func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogState, open *bool, title string, metrics shareCardDialogMetrics) {
+func (s *viewState) shareCardDialogScaffold(c *ui.Context, st *shareCardDialogState, title string, metrics shareCardDialogMetrics) {
 	t := tokens(c)
-	ready := len(st.pngBytes) > 0 && !st.rendering && !st.exporting
-	design.DialogScrollScaffold(c, "share-card-dialog-scroll",
+	scrollKey := pick(st.zoomed, "share-card-zoom-scroll", "share-card-dialog-scroll")
+	design.DialogScrollScaffold(c, scrollKey,
 		func() {
 			hCenter(c, t.Density.Row, func() {
 				truncText(c, title, t.Type.CardTitle, 650, t.Color.FgPrimary, false)
-				if st.imgW > 0 && st.imgH > 0 {
-					smBadge(c, trf(c, "share_card.dialog.size_badge", "width", st.imgW, "height", st.imgH), stateNeutral, badgeSoft)
+				if st.rendering || st.exporting {
+					dotLoader(c, dots.PatternOrbit, 14, t.Color.Accent, "")
+					ui.Text(c, tr(c, pick(st.rendering, "share_card.dialog.rendering", "share_card.dialog.exporting"))).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
+				} else if st.preview != nil && metrics.modalW >= 570 {
+					ui.Text(c, trf(c, "share_card.dialog.size_badge", "width", st.imgW, "height", st.imgH)).FontFeatures("tnum").FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary).SingleLine()
 				}
 				ui.Spacer(c)
-				if outlineIconButton(c, remixicon.X, tr(c, "common.close")).Clicked() {
-					*open = false
+				if st.preview != nil {
+					leadingIconButton(c, components.ButtonGhost, pick(st.zoomed, remixicon.ArrowLeft, remixicon.Search),
+						tr(c, pick(st.zoomed, "share_card.dialog.edit", "share_card.dialog.zoom"))).OnClick(func() { st.zoomed = !st.zoomed })
 				}
+				outlineIconButton(c, remixicon.X, tr(c, "common.close")).OnClick(s.closeShareCard)
 			}).FillWidth().MinWidth(0)
 		},
 		func() {
-			buildStage := func() { renderShareCardStage(c, st, metrics.previewH) }
-			buildControls := func() { s.renderShareCardControls(c, st) }
-			if metrics.modalW < 740 {
-				vStack(c, t.Density.Stack, func() {
-					buildStage()
-					buildControls()
-				})
+			if st.zoomed {
+				if st.preview != nil {
+					renderShareCardPreview(c, st, true)
+				} else {
+					s.renderShareCardStage(c, st, metrics.previewH)
+				}
+				return
+			}
+			if metrics.modalW < 600 {
+				s.renderShareCardStage(c, st, min(metrics.previewH, 300))
+				s.renderShareCardControls(c, st)
 				return
 			}
 			ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Section).Children(func() {
-				ui.Box(c).Grow(1).MinWidth(0).Children(buildStage)
-				ui.Box(c).Width(230).Shrink(0).Children(buildControls)
+				ui.Box(c).Grow(1).MinWidth(0).Children(func() { s.renderShareCardStage(c, st, metrics.previewH) })
+				ui.Box(c).Width(224).Shrink(0).Children(func() { s.renderShareCardControls(c, st) })
 			})
 		},
 		func() {
-			if button(c, tr(c, "common.cancel")).Clicked() {
-				*open = false
+			if strings.TrimSpace(st.spec.Hardware) != "" {
+				if components.Checkbox(c, &st.opts.HideHardware, tr(c, "share_card.field.hide_hardware")).Changed() {
+					if st.opts.HideHardware {
+						st.preview = nil
+					}
+					s.triggerShareCardRender()
+				}
 			}
 			ui.Spacer(c)
-			button(c, tr(c, "share_card.dialog.save")).Disabled(!ready).OnClick(func() { s.saveShareCardImage(c) })
-			primaryButton(c, tr(c, "share_card.dialog.copy")).Disabled(!ready).OnClick(func() { s.copyShareCardImage(c) })
+			button(c, tr(c, "common.cancel")).OnClick(s.closeShareCard)
+			leadingIconButton(c, components.ButtonSecondary, remixicon.Download, tr(c, "share_card.dialog.save")).Disabled(!st.canExport()).OnClick(func() { s.saveShareCardImage(c) })
+			leadingIconButton(c, components.ButtonPrimary, remixicon.Copy, tr(c, "share_card.dialog.copy")).Disabled(!st.canExport()).OnClick(func() { s.copyShareCardImage(c) })
 		},
 	)
 }
 
-func renderShareCardStage(c *ui.Context, st *shareCardDialogState, previewH float32) {
+func (s *viewState) renderShareCardStage(c *ui.Context, st *shareCardDialogState, previewH float32) {
 	t := tokens(c)
 	applyMaterial(c, ui.Box(c).FillWidth().Height(previewH).Radius(t.Radius.Control).
-		AlignItems(ui.Center).Justify(ui.Center).Padding(18), materialSunken).Children(func() {
+		AlignItems(ui.Center).Justify(ui.Center).Padding(t.Density.CardGap).Gap(t.Density.Row), materialSunken).Children(func() {
 		switch {
 		case st.preview != nil:
-			bmp := st.preview
-			ui.Box(c).Fill().Draw(func(p *ui.Painter, r ui.Rect) {
-				bw, bh := ui.ImageSize(bmp)
-				if bw <= 0 || bh <= 0 || r.W <= 0 || r.H <= 0 {
-					return
-				}
-				scale := min(r.W/bw, r.H/bh)
-				dw, dh := bw*scale, bh*scale
-				dst := ui.Rect{X: r.X + (r.W-dw)/2, Y: r.Y + (r.H-dh)/2, W: dw, H: dh}
-				p.Shadow(dst, 10, 0, 8, 22, 0, ui.RGBA(0, 0, 0, 0.16))
-				p.Clip(dst, 10, func() { p.Image(bmp, dst, ui.Contain) })
-			})
+			renderShareCardPreview(c, st, false)
 		case st.rendering:
-			hCenter(c, t.Density.Row, func() {
-				dotLoader(c, dots.PatternOrbit, 16, t.Color.Accent, "")
-				prettyText(c, tr(c, "share_card.dialog.rendering")).FontSize(t.Type.Caption).TextColor(t.Color.FgSecondary)
-			})
+			dotLoader(c, dots.PatternOrbit, 20, t.Color.Accent, "")
 		case st.renderErr != "":
 			prettyText(c, tr(c, "share_card.dialog.render_failed")).FontSize(t.Type.Caption).TextColor(t.Color.Danger.Fg)
+			button(c, tr(c, "common.retry")).OnClick(s.triggerShareCardRender)
 		}
 	})
 }
 
-func (s *viewState) renderShareCardControls(c *ui.Context, st *shareCardDialogState) {
-	t, changed := tokens(c), false
-	vStack(c, t.Density.Section, func() {
-		if len(st.spec.AllowedTemplates) > 1 && renderShareCardTemplatePicker(c, st) {
-			changed = true
+func renderShareCardPreview(c *ui.Context, st *shareCardDialogState, zoomed bool) {
+	bmp := st.preview
+	preview := ui.ButtonBase(c.Key("share-card-preview")).FillWidth().FocusRingOffset(-2).
+		Cursor(pick(zoomed, ui.CursorZoomOut, ui.CursorZoomIn)).
+		Label(tr(c, pick(zoomed, "share_card.dialog.collapse", "share_card.dialog.expand")))
+	if zoomed {
+		preview.AspectRatio(float32(st.imgW) / float32(st.imgH)).Shrink(0)
+	} else {
+		preview.Fill()
+	}
+	preview.OnClick(func() { st.zoomed = !zoomed }).Draw(func(p *ui.Painter, r ui.Rect) {
+		bw, bh := ui.ImageSize(bmp)
+		if bw <= 0 || bh <= 0 || r.W <= 0 || r.H <= 0 {
+			return
 		}
-		prevRatio, prevTheme := st.opts.Ratio, st.opts.ThemeMode
+		scale := min(r.W/bw, r.H/bh)
+		dw, dh := bw*scale, bh*scale
+		dst := ui.Rect{X: r.X + (r.W-dw)/2, Y: r.Y + (r.H-dh)/2, W: dw, H: dh}
+		if !zoomed {
+			p.Shadow(dst, 5, 0, 3, 10, 0, ui.RGBA(0, 0, 0, 0.12))
+		}
+		p.Image(bmp, dst, ui.Contain)
+	})
+}
+
+func (s *viewState) renderShareCardControls(c *ui.Context, st *shareCardDialogState) {
+	t, prev := tokens(c), st.opts
+	vStack(c, t.Density.CardGap, func() {
+		if len(st.spec.AllowedTemplates) > 1 {
+			renderShareCardTemplatePicker(c, st)
+		}
+		if st.opts.Template == shareTemplateLeaderboard {
+			if metrics := shareCardRankMetrics(st.spec.Entries); len(metrics) > 1 {
+				shareCardSegmented(c, tr(c, "share_card.field.rank_by"), &st.opts.RankByScore, []shareCardSegOpt[bool]{
+					{Label: tr(c, shareCardMetricKey(metrics[0])), Value: false},
+					{Label: tr(c, "common.metric.score"), Value: true},
+				})
+			}
+		}
 		shareCardSegmented(c, tr(c, "share_card.field.ratio"), &st.opts.Ratio, []shareCardSegOpt[shareCardRatio]{
 			{Label: tr(c, "share_card.ratio.landscape"), Value: shareRatioLandscape},
 			{Label: tr(c, "share_card.ratio.portrait"), Value: shareRatioPortrait},
@@ -358,32 +274,25 @@ func (s *viewState) renderShareCardControls(c *ui.Context, st *shareCardDialogSt
 			{Label: tr(c, "common.theme.light"), Value: core.ThemeLight},
 			{Label: tr(c, "common.theme.dark"), Value: core.ThemeDark},
 		})
-		if st.opts.Ratio != prevRatio || st.opts.ThemeMode != prevTheme {
-			changed = true
-		}
-		if strings.TrimSpace(st.spec.Hardware) != "" {
-			vStack(c, t.Density.Tight+2, func() {
-				balancedText(c, tr(c, "share_card.field.privacy")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
-				if components.Checkbox(c, &st.opts.HideHardware, tr(c, "share_card.field.hide_hardware")).Changed() {
-					changed = true
-				}
-			})
-		}
 	})
-	if changed {
+	if prev != st.opts {
 		s.triggerShareCardRender()
 	}
 }
 
-func renderShareCardTemplatePicker(c *ui.Context, st *shareCardDialogState) bool {
-	t, prevTpl := tokens(c), st.opts.Template
+func renderShareCardTemplatePicker(c *ui.Context, st *shareCardDialogState) {
+	t := tokens(c)
+	icons := [...]func() *ui.SVG{
+		shareTemplateQwenGrid: remixicon.Layers, shareTemplatePareto: remixicon.Activity,
+		shareTemplateSingle: remixicon.FileText, shareTemplateLeaderboard: remixicon.List,
+	}
 	vStack(c, t.Density.Tight+2, func() {
 		balancedText(c, tr(c, "share_card.field.template")).FontSize(t.Type.Caption).FontWeight(600).TextColor(t.Color.FgSecondary)
 		ui.RadioGroup(c.Key("share-card-template"), func() {
 			for _, tpl := range st.spec.AllowedTemplates {
 				active, label := st.opts.Template == tpl, tr(c, shareCardTemplateLabelKey(tpl))
 				item := ui.RadioBase(c, &st.opts.Template, tpl).FillWidth().MinWidth(0).Height(t.Control.SM).Radius(t.Radius.Control).
-					Padding(0, 10).AlignItems(ui.Center).Justify(ui.Start).Label(label)
+					Padding(0, 10).Gap(t.Density.Row).AlignItems(ui.Center).Justify(ui.Start).Label(label)
 				switch {
 				case active:
 					item.Background(t.Color.AccentSelection).Border(1, pick(c.Preferences().HighContrast, t.Color.Accent, t.Color.Accent.Alpha(0.45)))
@@ -392,20 +301,22 @@ func renderShareCardTemplatePicker(c *ui.Context, st *shareCardDialogState) bool
 				case item.Hovered():
 					item.Background(t.Color.SurfaceHover).Border(1, t.Color.BorderDefault)
 				default:
-					item.Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle)
+					item.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
 				}
 				var txt ui.Element
 				item.Children(func() {
-					txt = ui.Text(c, label).FontSize(t.Type.Caption).Grow(1).MinWidth(0).SingleLine().TextColor(pick(active, t.Color.Accent, t.Color.FgPrimary))
+					fg := pick(active, t.Color.Chart[0], t.Color.FgSecondary)
+					components.Icon(c, icons[tpl]).Size(14, 14).Shrink(0).TextColor(fg).Role(ui.RoleNone)
+					txt = ui.Text(c, label).FontSize(t.Type.Caption).Grow(1).MinWidth(0).SingleLine().TextColor(pick(active, fg, t.Color.FgPrimary))
 					if active {
 						txt.FontWeight(650)
+						components.Icon(c, remixicon.Check).Size(14, 14).Shrink(0).TextColor(fg).Role(ui.RoleNone)
 					}
 				})
 				tooltipOnParentIfTruncated(c, item, txt, label, t.Type.Caption, pick(active, 650, 400))
 			}
 		}).FillWidth().Gap(t.Density.Tight).Label(tr(c, "share_card.field.template"))
 	})
-	return st.opts.Template != prevTpl
 }
 
 type shareCardSegOpt[T comparable] struct {
@@ -429,15 +340,13 @@ func shareCardSegmented[T comparable](c *ui.Context, title string, selected *T, 
 			Background(t.Color.Sunken).Border(1, t.Color.BorderSubtle).Label(title).Children(func() {
 			for i, opt := range options {
 				active := i == idx
-				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(0).AlignItems(ui.Center).Justify(ui.Center).Padding(5, 6).Radius(itemR).Label(opt.Label)
+				item := seg.Segment(i).Grow(1).Basis(0).MinWidth(boldStableWidth(c, opt.Label, t.Type.Caption)+12).AlignItems(ui.Center).Justify(ui.Center).Padding(5, 6).Radius(itemR).Label(opt.Label)
 				applySegmentedItemBg(c, item, active, false)
 				item.Children(func() {
-					ui.Box(c).MinWidth(boldStableWidth(c, opt.Label, t.Type.Caption)).AlignItems(ui.Center).Children(func() {
-						lbl := ui.Text(c, opt.Label).FontSize(t.Type.Caption).SingleLine().TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
-						if active {
-							lbl.FontWeight(600)
-						}
-					})
+					lbl := ui.Text(c, opt.Label).FontSize(t.Type.Caption).SingleLine().TextColor(pick(active, t.Color.FgPrimary, t.Color.FgSecondary))
+					if active {
+						lbl.FontWeight(600)
+					}
 				})
 			}
 		})
