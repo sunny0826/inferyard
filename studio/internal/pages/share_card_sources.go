@@ -32,10 +32,14 @@ func buildCompareShareCard(loc string, cmp *core.ReportComparison) shareCardSpec
 	}
 	entries := []shareCardEntry{left, right}
 	shareCardDisambiguateNames(entries)
+	allowed := []shareCardTemplate{shareTemplateQwenGrid}
+	if len(shareCardRankMetrics(entries)) > 0 {
+		allowed = append(allowed, shareTemplateLeaderboard)
+	}
 	return shareCardSpec{
 		Kicker: l10n.T(loc, "share_card.kicker.compare"), Title: fmt.Sprintf("%s vs %s", entries[0].Name, entries[1].Name),
 		Subtitle: l10n.T(loc, "share_card.subtitle.compare"), DateLabel: time.Now().Format("2006-01-02"),
-		DefaultTemplate: shareTemplateQwenGrid, AllowedTemplates: []shareCardTemplate{shareTemplateQwenGrid, shareTemplateLeaderboard},
+		DefaultTemplate: shareTemplateQwenGrid, AllowedTemplates: allowed,
 		Entries: entries, SuggestedFilename: shareCardFilename("inferyard-compare", entries[0].Name+"-vs-"+entries[1].Name),
 	}
 }
@@ -48,7 +52,7 @@ func shareCardEntryFromCompare(name string, m core.ReportCompareMetrics, backend
 		DecodeTPS:       shareCardCloneFloat(m.DecodeTokensPerSecond), OutputTPS: shareCardCloneFloat(m.OutputTokensPerSecond),
 		PeakMemGiB: shareCardBytesToGiB(m.PeakMemoryBytes), LatencyP50Sec: shareCardMSToSec(m.LatencyP50Ms), LatencyP95Sec: shareCardMSToSec(m.LatencyP95Ms),
 	}
-	if m.Rate != nil {
+	if e.QualityComplete && m.Rate != nil {
 		e.ScorePct = shareCardFloatPtr(*m.Rate * 100)
 	} else if e.QualityComplete && e.Passed != nil && e.Total != nil && *e.Total > 0 {
 		e.ScorePct = shareCardFloatPtr(float64(*e.Passed) * 100 / float64(*e.Total))
@@ -117,7 +121,7 @@ func shareCardCompareCategories(loc string, cases []core.ReportCompareCase) ([]s
 	return left, right
 }
 
-func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
+func shareCardSweepEntries(rec core.SweepRecord) []shareCardEntry {
 	metric := core.SweepDisplayMetric(rec)
 	var entries []shareCardEntry
 	for _, it := range rec.Items {
@@ -144,24 +148,27 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 		if d := cmpDescFloatPtr(a.ScorePct, b.ScorePct); d != 0 {
 			return d
 		}
-		as, _ := a.primarySpeed()
-		bs, _ := b.primarySpeed()
-		return cmpDescFloatPtr(as, bs)
+		return cmpDescFloatPtr(a.speedForMetric(metric), b.speedForMetric(metric))
 	})
-	if len(entries) > 0 && !entries[0].Hero {
+	if len(entries) > 0 {
 		entries[0].Hero = true
 	}
-	allowed := []shareCardTemplate{shareTemplateLeaderboard}
-	if len(entries) >= 2 {
-		allowed = append(allowed, shareTemplateQwenGrid)
+	return entries
+}
+
+func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
+	entries := shareCardSweepEntries(rec)
+	allowed := []shareCardTemplate{shareTemplateQwenGrid}
+	if len(shareCardRankMetrics(entries)) > 0 {
+		allowed = []shareCardTemplate{shareTemplateLeaderboard, shareTemplateQwenGrid}
 	}
-	if shareCardCountParetoPoints(entries) >= 2 {
+	if points, _ := shareCardParetoEntries(entries); len(points) >= 2 {
 		allowed = append(allowed, shareTemplatePareto)
 	}
 	if len(entries) == 1 {
 		allowed = []shareCardTemplate{shareTemplateSingle}
 	}
-	title := pick(rec.IsCombo(), l10n.T(loc, "share_card.title.sweep_combo"), firstNonEmpty(rec.Base.Model, l10n.T(loc, "sweep.tab")))
+	title := pick(rec.IsCombo(), l10n.T(loc, "share_card.title.sweep_combo"), firstNonEmpty(shareCardCleanModelLabel(rec.Base.Model), l10n.T(loc, "sweep.tab")))
 	return shareCardSpec{
 		Kicker: l10n.T(loc, "share_card.kicker.sweep"), Title: title, Subtitle: l10n.Tf(loc, "share_card.subtitle.sweep", "count", len(entries)),
 		BundleLabel: strings.TrimSpace(rec.Bundle), Hardware: strings.Join(sweepMachineHardwareParts(loc, rec.Hardware), " · "),
@@ -210,20 +217,6 @@ func shareCardDateFromISO(primary, fallback string) string {
 		}
 	}
 	return time.Now().Format("2006-01-02")
-}
-
-func shareCardCountParetoPoints(entries []shareCardEntry) int {
-	metric := shareCardBatchSpeedMetric(entries)
-	if metric == "" {
-		return 0
-	}
-	n := 0
-	for _, e := range entries {
-		if sp := e.speedForMetric(metric); e.ScorePct != nil && sp != nil && *sp > 0 {
-			n++
-		}
-	}
-	return n
 }
 
 func shareCardFilename(prefix, raw string) string {

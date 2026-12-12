@@ -99,7 +99,7 @@ func TestShareCardRedactsPathsAndHandlesMissingMetrics(t *testing.T) {
 		t.Fatalf("missing metrics must remain nil instead of zero: %+v", spec.Entries[0])
 	}
 	opts := shareCardOptions{Template: shareTemplateSingle, Ratio: shareRatioLandscape, ThemeMode: core.ThemeLight, Accent: core.AccentCobalt, HideHardware: true, Locale: l10n.LanguageZhHans}
-	if got := shareCardHardwareText(spec, opts, l10n.LanguageZhHans); strings.Contains(got, "M5 Pro") {
+	if got := shareCardHardwareText(spec, opts); strings.Contains(got, "M5 Pro") {
 		t.Fatalf("HideHardware must suppress hardware model, got %q", got)
 	}
 	pngBytes, img, err := renderShareCardPNG(spec, opts)
@@ -156,7 +156,7 @@ func TestShareCardRenderAllFourTemplatesAndRatios(t *testing.T) {
 func TestComputeParetoPointsFrontier(t *testing.T) {
 	spec := buildBatchReportShareCard(l10n.LanguageEn, sampleBatchRuns(), 0, "")
 	pareto := map[string]bool{}
-	for _, pt := range computeParetoPoints(spec.Entries) {
+	for _, pt := range computeParetoPoints(shareCardParetoEntries(spec.Entries)) {
 		if pt.pareto {
 			pareto[pt.entry.Name] = true
 		}

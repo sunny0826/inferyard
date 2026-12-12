@@ -28,16 +28,10 @@ type paretoPlotFrame struct {
 	placed       []ui.Rect
 }
 
-func computeParetoPoints(entries []shareCardEntry) []paretoPoint {
-	metric := shareCardBatchSpeedMetric(entries)
-	if metric == "" {
-		return nil
-	}
+func computeParetoPoints(entries []shareCardEntry, metric string) []paretoPoint {
 	pts := make([]paretoPoint, 0, len(entries))
 	for _, e := range entries {
-		if sp := e.speedForMetric(metric); e.ScorePct != nil && sp != nil && *sp > 0 {
-			pts = append(pts, paretoPoint{entry: e, speed: *sp, score: *e.ScorePct})
-		}
+		pts = append(pts, paretoPoint{entry: e, speed: *e.speedForMetric(metric), score: *e.ScorePct})
 	}
 	for i := range pts {
 		pts[i].pareto = !slices.ContainsFunc(pts, func(other paretoPoint) bool {
@@ -60,18 +54,17 @@ func computeParetoBounds(pts []paretoPoint) paretoPlotBounds {
 	return paretoPlotBounds{xMax: xMax, yMin: yMin, yMax: yMax}
 }
 
-func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []shareCardEntry, loc string, portrait bool) {
-	pts := computeParetoPoints(entries)
-	if len(pts) < 2 {
+func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []shareCardEntry, loc, metric string, portrait bool) {
+	if len(entries) < 2 {
 		return
 	}
-	bounds := computeParetoBounds(pts)
+	pts := computeParetoPoints(entries, metric)
 	ui.Box(c).FillWidth().Height(pick(portrait, float32(380), float32(430))).Draw(func(p *ui.Painter, r ui.Rect) {
-		paintParetoScatterChart(p, r, pal, pts, bounds, loc)
+		paintParetoScatterChart(p, r, pal, pts, loc, metric)
 	})
 }
 
-func paintParetoScatterChart(p *ui.Painter, r ui.Rect, pal shareCardPalette, pts []paretoPoint, bounds paretoPlotBounds, loc string) {
+func paintParetoScatterChart(p *ui.Painter, r ui.Rect, pal shareCardPalette, pts []paretoPoint, loc, metric string) {
 	const padL, padR, padT, padB float32 = 52, 34, 30, 46
 	plotW, plotH := r.W-padL-padR, r.H-padT-padB
 	if plotW <= 80 || plotH <= 80 {
@@ -79,9 +72,9 @@ func paintParetoScatterChart(p *ui.Painter, r ui.Rect, pal shareCardPalette, pts
 	}
 	frame := &paretoPlotFrame{
 		r: r, plotX: r.X + padL, plotY: r.Y + padT,
-		plotW: plotW, plotH: plotH, bounds: bounds,
+		plotW: plotW, plotH: plotH, bounds: computeParetoBounds(pts),
 	}
-	frame.drawGridAndAxes(p, pal, loc)
+	frame.drawGridAndAxes(p, pal, loc, metric)
 	frame.reservePointCircles(pts)
 	frame.drawFrontier(p, pal, pts, loc)
 	frame.drawPointNodes(p, pal, pts)
@@ -120,7 +113,7 @@ func (f *paretoPlotFrame) reservePointCircles(pts []paretoPoint) {
 	}
 }
 
-func (f *paretoPlotFrame) drawGridAndAxes(p *ui.Painter, pal shareCardPalette, loc string) {
+func (f *paretoPlotFrame) drawGridAndAxes(p *ui.Painter, pal shareCardPalette, loc, metric string) {
 	for i := range 6 {
 		v := f.bounds.yMin + (f.bounds.yMax-f.bounds.yMin)*float64(i)/5
 		xv := f.bounds.xMax * float64(i) / 5
@@ -135,7 +128,7 @@ func (f *paretoPlotFrame) drawGridAndAxes(p *ui.Painter, pal shareCardPalette, l
 		p.RichText(x-xlw/2, f.plotY+f.plotH+10, 0, xlbl)
 	}
 	p.RichText(f.plotX+4, f.r.Y+4, 0, ui.Span{Text: l10n.T(loc, "share_card.axis.score"), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc})
-	xAxisCap := ui.Span{Text: l10n.T(loc, "share_card.axis.speed"), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc}
+	xAxisCap := ui.Span{Text: l10n.Tf(loc, "share_card.axis.speed", "metric", l10n.T(loc, shareCardMetricKey(metric))), Size: 11.5, Weight: 600, Color: pal.muted, Lang: loc}
 	xw, _ := p.MeasureText(0, xAxisCap)
 	p.RichText(f.plotX+(f.plotW-xw)/2, f.r.Y+f.r.H-16, 0, xAxisCap)
 }
@@ -172,7 +165,7 @@ func (f *paretoPlotFrame) drawFrontier(p *ui.Painter, pal shareCardPalette, pts 
 
 func (f *paretoPlotFrame) drawFrontierTag(p *ui.Painter, pal shareCardPalette, frontier []paretoPoint, loc string) {
 	midA, midB := frontier[len(frontier)/2-1], frontier[len(frontier)/2]
-	tag := ui.Span{Text: l10n.T(loc, "share_card.template.pareto"), Size: 11, Weight: 700, Color: pal.accent, Lang: loc}
+	tag := ui.Span{Text: l10n.T(loc, "share_card.frontier"), Size: 11, Weight: 700, Color: pal.accent, Lang: loc}
 	tw, th := p.MeasureText(0, tag)
 	baseTX := max(f.plotX+4, min(f.plotX+f.plotW-tw-4, (f.sx(midA.speed)+f.sx(midB.speed))/2-tw/2))
 	baseTY := max(f.plotY+4, min(f.sy(midA.score), f.sy(midB.score))-22)

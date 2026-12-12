@@ -31,6 +31,14 @@ xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 | **Reports** *(Benchmark)* | **Benchmark Reports**, **Long-Context Speed**, and **Best Config** tabs: local & auto-synced remote v3 `studio.json` reports, **Batch Overview**, **Cross-Machine Report Comparison**, 2× Retina PNG **Export Benchmark Image**, sandboxed animated SVG showcase, searchable **Per-Case Results**, and **Run with Config** bridge |
 | **Settings** *(sidebar footer)* | **General** (**Appearance**, 5 accent themes, 5 font size presets, **Language**, **System Tray**, **Workspace Directory**, **Default Download Source**, HTTP(S) proxy, **Software Update**) and **About** (app/core version, build info, diagnostics copy) |
 
+## Export a benchmark image
+
+In a report, select **Export Benchmark Image**. Choose a layout and appearance, then click the preview to enlarge it. Scroll to inspect a tall image. Press **Esc** to return to the options and **Esc** again to close. Use **Hide hardware details** to omit the device description. **Copy Image** and **Save PNG…** use the same 2× PNG and keep it local.
+
+In a batch, **Selected Run** shows the run you opened. **Metric Comparison** shows up to four runs, starting with the selected one. **Ranking** shows up to eight runs with the chosen metric. When both score and speed are available, switch between them with **Rank by**. The image identifies whether speed means decode speed or output throughput.
+
+If the visible runs share a task set, its name and version appear in the footer. If they use different task sets, each result shows its own task set.
+
 ## Share results with the community
 
 On the completion screen, in **Run History** details, or in a report, select **Sign In with GitHub**. Signing in leaves your results on this machine. **Named** is the default. Studio shows the GitHub handle that will appear publicly. Choose **Anonymous** to hide it. Optionally select **Add Note**, then click **Share Results**. In a batch report, select the run you want to share first.

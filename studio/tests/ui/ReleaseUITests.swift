@@ -87,7 +87,13 @@ final class ReleaseUITests: StudioUITestCase {
             let copyImg = app.buttons["复制图片"].firstMatch
             expectExists(copyImg, timeout: 10)
             expectExists(app.buttons["保存 PNG…"], timeout: 10)
+            wait("Preview is ready for export", timeout: 10) { copyImg.isEnabled }
             keepScreenshot("Production share card modal")
+            click("放大预览")
+            expectExists(app.buttons["返回设置"], timeout: 10)
+            keepScreenshot("Production enlarged share card")
+            app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
+            expectExists(app.buttons["放大预览"], timeout: 10)
             app.typeKey(XCUIKeyboardKey.escape, modifierFlags: [])
             wait("Share card modal closes on Escape", timeout: 10) { !copyImg.exists }
         }
