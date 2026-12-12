@@ -74,16 +74,16 @@ func engineOriginLabel(origin string) string {
 	}
 }
 
-func (s *viewState) checkedStandaloneEngines(engines []core.EngineAsset) (ready, blocked []core.EngineAsset) {
+func (s *viewState) checkedStandaloneEngines(engines []core.EngineAsset) (ready, pending []core.EngineAsset) {
 	for _, eng := range engines {
 		eng = s.engineAssetForCompat(eng)
 		if eng.Name != "" && s.isStandaloneEngineUsable(eng) {
 			ready = append(ready, eng)
-		} else {
-			blocked = append(blocked, eng)
+		} else if s.eligibility(eng.Name).State != core.EngineCheckIneligible {
+			pending = append(pending, eng)
 		}
 	}
-	return ready, blocked
+	return ready, pending
 }
 
 func (s *viewState) modelEngineEvidence(model core.ModelAsset) core.ModelEvidenceSummary {

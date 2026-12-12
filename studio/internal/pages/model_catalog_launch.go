@@ -19,6 +19,7 @@ type catalogLaunch struct {
 	engine           core.EngineAsset
 	opt              starterOption
 	installed, ready bool
+	missingSource    bool
 	fit              inferyard.ModelCatalogFit
 	evidence         *inferyard.ModelCatalogEvidence
 }
@@ -36,10 +37,8 @@ func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferya
 	}
 	engines := s.catalogFilterEngines(&filter)
 	if installed && !s.catalogEngineFilterActive() {
-		if name := s.defaultServiceEngineForModel(m.Name); name != "" {
-			if candidate, found := s.findEngineAsset(name); found {
-				engines = []core.EngineAsset{s.engineAssetForCompat(candidate)}
-			}
+		if candidate, found := s.findEngineAsset(s.defaultServiceEngineForModel(m.Name)); found {
+			engines = []core.EngineAsset{s.engineAssetForCompat(candidate)}
 		}
 	}
 	eng, ok := catalogVariantEngine(m, opt.Engine, v.Fit.Backend, engines)
@@ -53,16 +52,32 @@ func (s *viewState) catalogLaunchFor(fam inferyard.ModelCatalogFamily, v inferya
 	}
 	opt.RecommendedContext = s.starterContext(opt, m)
 	plan := catalogLaunch{model: m, engine: eng, opt: opt, installed: installed, ready: ready, fit: v.Fit, evidence: v.Evidence}
+	if !installed && s.remoteView() {
+		plan.missingSource = remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL == ""
+	}
 	plan.fit = s.catalogLaunchFit(plan, v, entry)
 	return plan
 }
 
+func (plan catalogLaunch) canRecommend() bool {
+	return !plan.missingSource && plan.fit.Level != "incompatible"
+}
+
+func (plan catalogLaunch) canLaunch() bool {
+	return plan.installed && plan.ready && plan.fit.Level != "incompatible"
+}
+
 func (s *viewState) catalogLaunchFit(plan catalogLaunch, v inferyard.ModelCatalogVariant, entry core.CatalogEntry) inferyard.ModelCatalogFit {
 	m, eng, opt, installed := plan.model, plan.engine, plan.opt, plan.installed
-	// Hybrid and managed packs have a dedicated profile. Their archive size is
-	// not a GPU weight estimate. Use a scanned memory size when available.
+	// The pack profile already estimates resident host memory, including overhead.
 	if !installed && (v.Fit.Level == "hybrid" || isPolystrataCatalogEntry(entry)) {
-		return v.Fit
+		budget := s.memorySummaryForPool(s.localHardwareMemoryBudget(true))
+		if !budget.Known {
+			return v.Fit
+		}
+		budget.EstimatedGB = float64(v.Fit.MemUsedBytes) / uiBytesPerGiB
+		budget.Enough = budget.EstimatedGB <= budget.RemainingGB
+		return budgetedCatalogFit(v.Fit, budget)
 	}
 	mem := m.EffectiveMemoryBytes()
 	if mem == nil || *mem <= 0 {

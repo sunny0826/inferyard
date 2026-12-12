@@ -219,6 +219,7 @@
   "models.card.catalog_engine": "Matches catalog settings",
   "models.card.only_engine": "Only compatible engine on this machine",
   "models.card.supports_format": "Supports {format}",
+  "models.catalog.download_on_target": "Download on the target machine",
   "models.catalog.spot.engine_badge": "Recommended for this engine",
   "models.catalog.spot.engine_ready": "Compatible engine installed.",
   "models.catalog.spot.test_device": "Tested on {hardware}.",

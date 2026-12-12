@@ -42,6 +42,58 @@ func TestSpotlightUsesLaunchBudgetAndKeepsCatalogIntact(t *testing.T) {
 	}
 }
 
+func testHybridFamily() inferyard.ModelCatalogFamily {
+	return engineTestFamily("Qwen", "Qwen", inferyard.ModelCatalogVariant{
+		ID: "qwen-pack", Engine: "polystrata", Format: "strata_pack", Quantization: "IQ3_S",
+		PolystrataFamily: "qwen", PolystrataModel: "IQ3_S", DownloadBytes: 84 << 30,
+		Fit: inferyard.ModelCatalogFit{Level: "hybrid", Backend: "metal", MemCapBytes: 128 << 30, MemUsedBytes: 58 << 30},
+	})
+}
+
+func TestFilteredSpotlightHybridUsesAvailableHostMemory(t *testing.T) {
+	eng := core.EngineAsset{Name: "polystrata", Family: "polystrata", Backend: "metal"}
+	s := newRegistryState("models", []core.EngineAsset{eng}, nil)
+	s.browseModels(eng.Family, "")
+	fam := testHybridFamily()
+	s.modelCatalog.snapshots["local"] = inferyard.ModelCatalogSnapshot{Families: []inferyard.ModelCatalogFamily{fam}}
+	s.device.Snapshot = json.RawMessage(`{"hardware":{"apple_silicon":true,"memory_total_bytes":137438953472,"memory_available_bytes":17179869184}}`)
+	tt := renderThemed(s.view, 1200, 1100)
+	badge := l10n.TR("models.catalog.spot.engine_badge")
+	requireNoTexts(t, tt, badge)
+	fit := s.catalogLaunchFor(fam, fam.BestVariant).fit
+	if fit.ReasonCode != "launch_memory" || fit.MemCapBytes != 16<<30 || fit.MemUsedBytes != 58<<30 {
+		t.Fatalf("wrong hybrid budget: %+v", fit)
+	}
+	// The pack fits in host RAM even though neither its archive nor its resident estimate fits in VRAM.
+	s.device.Snapshot = json.RawMessage(`{"hardware":{"memory_total_bytes":137438953472,"memory_available_bytes":68719476736,"gpu":{"devices":[{"memory_total_bytes":17179869184}]}}}`)
+	tt.Frame()
+	requireTexts(t, tt, badge)
+}
+
+func TestFilteredSpotlightRemotePackRequiresInstalledWeights(t *testing.T) {
+	s := remoteFormTestState("models", true)
+	node := &s.nodes.snapshots[0]
+	node.Record.Platform = "darwin/arm64"
+	node.AssetsSnapshot.Parsed = &inferyard.AssetScan{Engines: []inferyard.ScannedEngine{{Family: "polystrata", Path: "/engine/polystrata", Backend: "metal"}}}
+	s.browseModels("polystrata", "")
+	fam := testHybridFamily()
+	v := fam.BestVariant
+	s.modelCatalog.snapshots["node-a"] = inferyard.ModelCatalogSnapshot{Families: []inferyard.ModelCatalogFamily{fam}}
+	tt := renderThemed(s.view, 1200, 1100)
+	badge := l10n.TR("models.catalog.spot.engine_badge")
+	requireTexts(t, tt, fam.Title)
+	requireNoTexts(t, tt, badge)
+	requireNoRole(t, tt, ui.RoleButton, l10n.TRf("downloads.model_drawer.download_this_label", "id", v.ID))
+	entry := core.CatalogEntryFromVariant(fam, v, "en")
+	if req := remoteCatalogModelRequest(entry, core.DownloadSourceModelScope); req.SourceURL != "" {
+		t.Fatalf("sent project homepage as a download: %q", req.SourceURL)
+	}
+	node.AssetsSnapshot.Parsed.Models = []inferyard.ScannedModel{{Name: "qwen IQ3_S", Format: "strata_pack", Path: "/models/qwen", Available: true}}
+	tt.Frame()
+	requireTexts(t, tt, badge)
+	requireRole(t, tt, ui.RoleButton, l10n.TRf("models.card.launch", "engine", "PolyStrata"))
+}
+
 func TestSpotlightDownloadInstallThenConfirm(t *testing.T) {
 	s := newRegistryState("models", nil, nil)
 	s.ensureDownloadsUI().hostPlatform = "darwin/arm64"

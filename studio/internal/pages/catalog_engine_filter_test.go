@@ -276,6 +276,39 @@ func TestSupportedModelsRemoteEngineUsesRemoteBackend(t *testing.T) {
 	}
 }
 
+func TestSupportedModelsRemoteDrawerUsesDownloadedModel(t *testing.T) {
+	s := remoteFormTestState("models", true)
+	s.nodes.snapshots[0].AssetsSnapshot.Parsed = &inferyard.AssetScan{
+		Models:  []inferyard.ScannedModel{{Name: "weights", Path: "/models/small.gguf", Format: "gguf", Available: true}},
+		Engines: []inferyard.ScannedEngine{{Family: "llama-cpp", Backend: "cuda", Path: "/engine/llama-server"}},
+	}
+	st := s.ensureModelCatalogUI()
+	snap := engineTestCatalog()
+	snap.Families = snap.Families[:1]
+	st.snapshots["node-a"] = snap
+	s.browseModels("llama-cpp", "")
+	tt := renderThemed(s.view, 1200, 1100)
+	requireTexts(t, tt, l10n.TR("models.catalog.spot.engine_badge"))
+	open := l10n.TRf("models.catalog.variants_aria", "model", "Mixed Formats", "count", 1)
+	click(t, tt, open)
+	tt.Frame()
+	download := l10n.TRf("downloads.model_drawer.download_this_label", "id", "small-gguf")
+	requireNoRole(t, tt, ui.RoleButton, download)
+	// A scanned file alone does not make a platform-specific preset usable.
+	v := &snap.Families[0].Variants[0]
+	v.Fit.Level = "incompatible"
+	tt.Frame()
+	requireNoRole(t, tt, ui.RoleButton, download)
+	requireNoRole(t, tt, ui.RoleButton, l10n.TR("overview.rec.action.run_now"))
+	v.Fit.Level = "optimal"
+	tt.Frame()
+	click(t, tt, l10n.TR("overview.rec.action.configure_run"))
+	tt.Frame()
+	if st.drawerOpen || !s.serviceParams.open || s.serviceParams.model != "weights" || s.serviceParams.engine != "llama-cpp" || s.activeNodeID() != "node-a" {
+		t.Fatalf("wrong remote preset: %q / %q on %q", s.serviceParams.model, s.serviceParams.engine, s.activeNodeID())
+	}
+}
+
 func TestSupportedModelsConfigureUsesSelectedVersionAndScannedWeights(t *testing.T) {
 	engines := []core.EngineAsset{
 		{Name: "older server", Family: "omlx", Version: "0.8.4", Backend: "metal"},

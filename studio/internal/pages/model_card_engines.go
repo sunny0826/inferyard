@@ -9,7 +9,7 @@ import (
 )
 
 type modelEngineInventory struct {
-	ready, blocked []core.EngineAsset
+	ready, pending []core.EngineAsset
 	builds         []core.EngineAsset
 	releases       map[string]string
 }
@@ -47,7 +47,7 @@ func (s *viewState) modelNinferBuildID() string {
 // Resolve builds once per grid, using the target machine's catalog and GPU.
 func (s *viewState) modelEngineInventory(engines []core.EngineAsset) modelEngineInventory {
 	inv := modelEngineInventory{releases: map[string]string{}}
-	inv.ready, inv.blocked = s.checkedStandaloneEngines(engines)
+	inv.ready, inv.pending = s.checkedStandaloneEngines(engines)
 	remote, node := s.remoteView(), s.activeNode()
 	var platform string
 	var families []core.EngineFamilyCatalog
@@ -76,6 +76,9 @@ func (s *viewState) modelEngineInventory(engines []core.EngineAsset) modelEngine
 				continue
 			}
 			build := pickEngineBuildForIDPref(wantID, builds, cuda)
+			if !remote && s.isCatalogEngineBuildInstalled(fam.ID, rel, build, platform) {
+				continue
+			}
 			inv.builds = append(inv.builds, engineForBuild(fam.ID, rel, build))
 			inv.releases[build.ID] = rel.ID
 		}
@@ -132,7 +135,7 @@ func (s *viewState) modelEngineChoices(model core.ModelAsset, inv modelEngineInv
 		}
 	}
 	// Do not offer a duplicate installation while an engine is unverified.
-	for _, eng := range inv.blocked {
+	for _, eng := range inv.pending {
 		if core.CompatibleStandaloneEngine(model, eng) {
 			seen[cmp.Or(eng.Family, "llama-cpp")] = true
 			state := s.eligibility(eng.Name).State

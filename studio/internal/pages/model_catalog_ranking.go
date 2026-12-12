@@ -40,10 +40,10 @@ func (s *viewState) filteredRecommendation(families []inferyard.ModelCatalogFami
 	for i, fam := range families {
 		v := fam.BestVariant
 		plan := s.catalogLaunchFor(fam, v)
-		if plan.fit.Level == "incompatible" || (st.engineName != "" && !plan.ready) {
+		if !plan.canRecommend() || (st.engineName != "" && !plan.ready) {
 			continue
 		}
-		r := catalogRank{ready: plan.installed && plan.ready, comfortable: plan.fit.Level != "tight" && plan.fit.Level != "hybrid"}
+		r := catalogRank{ready: plan.canLaunch(), comfortable: plan.fit.Level != "tight" && plan.fit.Level != "hybrid"}
 		if ev := v.Evidence; ev != nil {
 			r.sameHardware = hw.GPULabel != "" && strings.EqualFold(ev.HardwareLabel, hw.GPULabel)
 			r.speed = variantSpeedTPS(v)
@@ -75,7 +75,7 @@ func (s *viewState) launchableSpotlight(snap inferyard.ModelCatalogSnapshot) inf
 		}
 		seen[pick.FamilyID] = true
 		fam, ok := findCatalogFamily(snap.Families, pick.FamilyID)
-		if !ok || s.catalogLaunchFor(fam, fam.BestVariant).fit.Level == "incompatible" {
+		if !ok || !s.catalogLaunchFor(fam, fam.BestVariant).canRecommend() {
 			return
 		}
 		if snap.Spotlight.Primary == nil {
@@ -108,6 +108,9 @@ func (s *viewState) checkLaunchBudgets(candidates, excluded []inferyard.ModelCat
 	keep := candidates[:0]
 	for _, fam := range candidates {
 		plan := s.catalogLaunchFor(fam, fam.BestVariant)
+		if plan.missingSource {
+			continue
+		}
 		if plan.fit.Level == "incompatible" {
 			fam.BestVariant.Fit = plan.fit
 			excluded = append(excluded, fam)

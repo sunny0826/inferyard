@@ -245,7 +245,10 @@ func (s *viewState) currentMemorySummary() core.ServiceMemoryBudget {
 	if !s.remoteView() && s.memorySummary.Known {
 		return s.memorySummary
 	}
-	hw := s.localHardwareMemoryBudget(false)
+	return s.memorySummaryForPool(s.localHardwareMemoryBudget(false))
+}
+
+func (s *viewState) memorySummaryForPool(hw uiHardwareMemoryInfo) core.ServiceMemoryBudget {
 	used, reflectedUsed, _ := s.activeLocalServicesMemoryForPool(hw, "")
 	if !hw.Known {
 		return core.ServiceMemoryBudget{UsedGB: used, Enough: true, Known: false}

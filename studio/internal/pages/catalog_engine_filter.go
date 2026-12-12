@@ -207,20 +207,3 @@ func (s *viewState) matchFilteredCatalogModel(entry core.CatalogEntry, opt start
 	}
 	return matchSingleFileStarterByBase(reg, u)
 }
-
-// Recheck the scanned model before enabling a launch. The family default may
-// differ from the version that the user opened the catalog for.
-func (s *viewState) renderFilteredCatalogActions(c *ui.Context, model core.ModelAsset, opt starterOption) bool {
-	engines := s.catalogFilterEngines(&s.modelCatalog)
-	matches := core.RankedModelEngines(model, engines, core.ModelEvidenceSummary{})
-	if len(matches) == 0 || !s.isStandaloneEngineUsable(matches[0]) {
-		return false
-	}
-	eng := matches[0]
-	svc, running := s.findRunningServiceByModelEngine(model.Name, eng.Name)
-	s.renderInstalledServiceActions(c, svc, running, func(configure bool) {
-		s.modelCatalog.drawerOpen = false
-		s.launchStarterPair(opt, model, eng, configure)
-	})
-	return true
-}

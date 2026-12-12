@@ -90,14 +90,22 @@ func catalogDownloadButton(c *ui.Context, key string, compact, downloading bool,
 	return morphingLabelButton(c, key, variant, size, lbl).AlignSelf(ui.Center)
 }
 
-func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, entry core.CatalogEntry, sourcePref string, opts unifiedCatalogOpts, compact bool) {
+func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool) {
 	t := tokens(c)
-	req := remoteCatalogModelRequest(entry, sourcePref)
+	entry := core.CatalogEntryFromVariant(fam, v, contextLocale(c))
+	req := remoteCatalogModelRequest(entry, catalogSourcePref(opts))
 	downloading := remoteDownloadInFlight(opts.remoteNode, req.Title, req.SourceURL)
 	ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+		if !downloading && s.renderInstalledCatalogVariant(c, fam, v, entry, compact) {
+			return
+		}
+		if req.SourceURL == "" {
+			secondaryCaption(c, tr(c, "models.catalog.download_on_target"))
+			return
+		}
 		btn := catalogDownloadButton(c, "cat-dl-remote-"+opts.nodeKey+"-"+entry.ID, compact, downloading, entry.Bytes)
 		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
-		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
+		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy)
 		if !downloading && btn.Clicked() {
 			s.modelCatalog.drawerOpen = false
 			s.requestNodeDownload(opts.remoteNode, req, nil)
@@ -149,12 +157,17 @@ func catalogPreferredURL(entry core.CatalogEntry, sourcePref string) string {
 	return entry.URL
 }
 
-func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.CatalogEntry, v inferyard.ModelCatalogVariant, sourcePref string, compact bool) {
+func (s *viewState) renderCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool) {
+	if opts.isRemote {
+		s.renderRemoteCatalogVariantCTA(c, fam, v, opts, compact)
+		return
+	}
 	t := tokens(c)
+	entry := core.CatalogEntryFromVariant(fam, v, contextLocale(c))
+	sourcePref := catalogSourcePref(opts)
 	downloading := s.isModelEntryDownloading(entry)
-	opt := starterOptionFromVariant(v, contextLocale(c))
 	ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		if !downloading && s.renderInstalledCatalogVariant(c, entry, opt, compact) {
+		if !downloading && s.renderInstalledCatalogVariant(c, fam, v, entry, compact) {
 			return
 		}
 		activeURL := catalogPreferredURL(entry, sourcePref)
@@ -167,16 +180,21 @@ func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.Catal
 	})
 }
 
-func (s *viewState) renderInstalledCatalogVariant(c *ui.Context, entry core.CatalogEntry, opt starterOption, compact bool) bool {
-	if s.catalogEngineFilterActive() {
-		model, found := s.matchFilteredCatalogModel(entry, opt)
-		if !found && !s.isModelEntryDownloaded(entry) {
+func (s *viewState) renderInstalledCatalogVariant(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, entry core.CatalogEntry, compact bool) bool {
+	if s.remoteView() || s.catalogEngineFilterActive() {
+		plan := s.catalogLaunchFor(fam, v)
+		if !plan.installed && (s.remoteView() || !s.isModelEntryDownloaded(entry)) {
 			return false
 		}
-		if found && !compact && s.renderFilteredCatalogActions(c, model, opt) {
+		if !compact && plan.canLaunch() {
+			svc, running := s.findRunningServiceByModelEngine(plan.model.Name, plan.engine.Name)
+			s.renderInstalledServiceActions(c, svc, running, func(configure bool) {
+				s.modelCatalog.drawerOpen = false
+				s.launchStarterPair(plan.opt, plan.model, plan.engine, configure)
+			})
 			return true
 		}
-	} else if s.isStarterOptionInstalled(opt) {
+	} else if opt := starterOptionFromVariant(v, contextLocale(c)); s.isStarterOptionInstalled(opt) {
 		if !compact {
 			s.renderStarterInstalledCTAs(c, opt)
 			return true
@@ -186,16 +204,6 @@ func (s *viewState) renderInstalledCatalogVariant(c *ui.Context, entry core.Cata
 	}
 	smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
 	return true
-}
-
-func (s *viewState) renderCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool) {
-	entry := core.CatalogEntryFromVariant(fam, v, contextLocale(c))
-	sourcePref := catalogSourcePref(opts)
-	if opts.isRemote {
-		s.renderRemoteCatalogVariantCTA(c, entry, sourcePref, opts, compact)
-		return
-	}
-	s.renderLocalCatalogVariantCTA(c, entry, v, sourcePref, compact)
 }
 
 func (s *viewState) isCatalogModelInstalled(entry core.CatalogEntry) bool {
@@ -246,11 +254,13 @@ func selectDrawerVariant(fam inferyard.ModelCatalogFamily, variantID string) inf
 	return fam.BestVariant
 }
 
-func renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCatalogUIState, fam inferyard.ModelCatalogFamily, v, sel inferyard.ModelCatalogVariant) {
+func (s *viewState) renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCatalogUIState, fam inferyard.ModelCatalogFamily, v, sel inferyard.ModelCatalogVariant) {
 	t := tokens(c)
 	detailSize := c.Theme().Rem(.86)
 	isSel := v.ID == sel.ID
-	isBest := v.ID == fam.BestVariant.ID && v.Fit.Level != "incompatible"
+	plan := s.catalogLaunchFor(fam, v)
+	v.Fit = plan.fit
+	isBest := v.ID == fam.BestVariant.ID && plan.canRecommend()
 	row := ui.Column(c.Key("fam-dw-var-"+v.ID)).FillWidth().Gap(4).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Control).
 		Role(ui.RoleButton).Focusable().Label(v.Quantization + " " + v.Engine)
@@ -325,7 +335,7 @@ func (s *viewState) renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogU
 			heading(c, tr(c, "models.catalog.drawer.variants_heading"), 3)
 			vStack(c, t.Density.Tight, func() {
 				for _, v := range fam.Variants {
-					renderModelFamilyDrawerVariantRow(c, st, fam, v, sel)
+					s.renderModelFamilyDrawerVariantRow(c, st, fam, v, sel)
 				}
 			})
 		}).Transition(siblingPositionTransition(c))

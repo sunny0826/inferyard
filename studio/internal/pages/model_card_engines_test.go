@@ -165,15 +165,20 @@ func TestInstalledEngineWithCatalogBuildNameIsSelectable(t *testing.T) {
 func TestModelCardEngineInstallOpensCompatibleRelease(t *testing.T) {
 	for _, tc := range []struct {
 		model, engine, distribution string
+		failed                      bool
 	}{
-		{"Qwen4-MoE.gguf", "llama.cpp", "ggml-org"},
-		{"Bonsai-PTQ1_0.gguf", "llama.cpp PrismML", "PrismML"},
+		{"Qwen4-MoE.gguf", "llama.cpp", "ggml-org", false},
+		{"Bonsai-PTQ1_0.gguf", "llama.cpp PrismML", "PrismML", false},
+		{"Qwen3-8B-Q4_K_M.gguf", "llama.cpp", "ggml-org", true},
 	} {
 		t.Run(tc.model, func(t *testing.T) {
 			eng := core.EngineAsset{Name: "old", Family: "llama-cpp", Version: "b11000", Distribution: "ggml-org"}
 			m := core.ModelAsset{Name: tc.model, Format: "gguf", Available: true}
 			s := newRegistryState("models", []core.EngineAsset{eng}, []core.ModelAsset{m})
 			s.modelsTab = modelsTabInstalled
+			if tc.failed {
+				s.checks.Engines[eng.Name] = core.EngineEligibility{State: core.EngineCheckIneligible}
+			}
 			dl := s.ensureDownloadsUI()
 			dl.hostPlatform, dl.drawerStableOnly = "darwin/arm64", true
 			tt := renderThemed(s.view, 1200, 1260)
@@ -187,7 +192,7 @@ func TestModelCardEngineInstallOpensCompatibleRelease(t *testing.T) {
 			fam, _ := s.engineCatalogRegistry().FamilyByID(dl.engineDrawerFamilyID)
 			rel := resolveEngineRelease(dl.selectedRelease[fam.ID], fam.ReleasesForPlatform(dl.hostPlatform, dl.drawerStableOnly))
 			build := pickEngineBuildForPlatform(dl, fam.ID, rel, dl.hostPlatform)
-			if rel.Distribution != tc.distribution || !core.CompatibleStandaloneEngine(m, engineForBuild(fam.ID, rel, build)) ||
+			if rel.Version == eng.Version || rel.Distribution != tc.distribution || !core.CompatibleStandaloneEngine(m, engineForBuild(fam.ID, rel, build)) ||
 				dl.selectedBuild[fam.ID] != build.ID || dl.selectedPlatform[fam.ID] != dl.hostPlatform {
 				t.Fatalf("wrong release/build selected: %s / %s", rel.ID, build.ID)
 			}

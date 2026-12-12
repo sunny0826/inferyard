@@ -186,7 +186,8 @@ func (s *viewState) deleteRemoteAsset(node core.NodeSnapshot, target, kind, name
 }
 
 func remoteCatalogModelRequest(entry core.CatalogEntry, source string) core.NodeDownloadStartRequest {
-	sourceURL, _ := modelCatalogSource(entry, source)
+	// A managed pack's homepage is for display only. Nodes need a direct model source.
+	sourceURL := catalogPreferredURL(entry, source)
 	expectedSHA := ""
 	if sourceURL != "" && sourceURL == entry.URL {
 		expectedSHA = entry.SHA256
