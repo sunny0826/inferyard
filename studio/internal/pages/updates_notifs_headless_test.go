@@ -13,6 +13,8 @@ import (
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 	"inferyard/studio/internal/l10n"
+
+	"github.com/egoist/mygo/ui"
 )
 
 func TestUpdatesHeadlessDialogLifecycleAndEnvSetupStrip(t *testing.T) {
@@ -261,5 +263,52 @@ func TestNotificationsHeadlessCenterBellActionsAndClear(t *testing.T) {
 	tt.Frame()
 	if nc.unreadCount() != 0 || !tt.HasText(l10n.TR("notif.empty")) {
 		t.Fatal("expected 0 unread and empty inbox")
+	}
+}
+
+func TestNotificationsHeadlessExpandedStackPassesThroughTransparentAreas(t *testing.T) {
+	s := readyState("engines")
+	nc := s.notifications()
+	nc.items, nc.nextID = nil, 0
+	hold := 10 * time.Minute
+	for _, title := range []string{"llama-cpp updated", "llama-cpp ready"} {
+		s.pushNotification(studioNotification{Key: title, Title: title, Body: title, Kind: stateSuccess, CreatedAt: time.Now(), AutoDismissAfter: hold})
+	}
+	var underlyingClicks atomic.Int32
+	tt := renderThemed(func(c *ui.Context) {
+		ui.Box(c.Key("underlying-engine-update")).Absolute().Left(0).Top(0).Right(0).Bottom(0).
+			Role(ui.RoleButton).Label("update mlx-lm").OnClick(func() { underlyingClicks.Add(1) })
+		s.studioNotifications(c)
+	}, 1240, 900)
+	tt.Frame()
+	nc.tappedExpanded = true
+	tt.Frame()
+	settleMotion(tt)
+
+	clearAll, ok := tt.Find(l10n.TR("notif.clear_all"))
+	if !ok {
+		t.Fatal("expected expanded stack to show clear_all")
+	}
+	back, ok := tt.Access("llama-cpp updated")
+	if !ok {
+		t.Fatal("expected second notification card")
+	}
+	if clearAll.Y < back.Bounds.Y+back.Bounds.H {
+		t.Fatalf("expected clear_all row below cards: clear=%v card=%v", clearAll, back.Bounds)
+	}
+
+	tt.ClickAt(back.Bounds.X+back.Bounds.W/2, back.Bounds.Y+back.Bounds.H/2)
+	tt.Frame()
+	if got := underlyingClicks.Load(); got != 0 {
+		t.Fatalf("expected notification card to keep the click, underlying fired %d times", got)
+	}
+
+	tt.ClickAt(back.Bounds.X+8, clearAll.Y+clearAll.H/2)
+	tt.Frame()
+	if got := underlyingClicks.Load(); got != 1 {
+		t.Fatalf("expected click left of clear_all to reach the underlying action, fired %d times", got)
+	}
+	if len(nc.screenItems()) != 2 {
+		t.Fatalf("expected click-through to keep notifications, got %d", len(nc.screenItems()))
 	}
 }
