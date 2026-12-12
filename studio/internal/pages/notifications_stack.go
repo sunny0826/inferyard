@@ -110,7 +110,7 @@ func updateNotifStackExpansion(c *ui.Context, nc *notificationCenter, stack ui.E
 
 func (s *viewState) renderNotifClearAllRow(c *ui.Context, reduced bool) ui.Element {
 	clearMotion := pick(reduced, &ui.Motion{Opacity: 0}, &ui.Motion{Opacity: 0, Y: -4})
-	clearRow := ui.Row(c.Key("notif-clear-all")).Absolute().Left(0).Right(0).Justify(ui.End).
+	clearRow := ui.Row(c.Key("notif-clear-all")).Absolute().Left(0).Right(0).Justify(ui.End).PassThrough().
 		Transition(ui.ElementTransition{
 			Duration: cardEnterDuration, ExitDuration: cardExitDuration, Colors: reduced,
 			Enter: clearMotion, Exit: clearMotion,
@@ -167,7 +167,7 @@ func (s *viewState) renderNotifOverlayStack(c *ui.Context, cardWidth float32, re
 		ui.Box(c.Key("studio-notif-stack")).Width(cardWidth).Height(0).PassThrough()
 		return
 	}
-	now, stack := frameNow(c), ui.Box(c.Key("studio-notif-stack")).Width(cardWidth)
+	now, stack := frameNow(c), ui.Box(c.Key("studio-notif-stack")).Width(cardWidth).PassThrough()
 	stackHovered, stackFocused := stack.Hovered(), stack.FocusWithin()
 	updateNotifStackHoverFocus(nc, now, stackHovered, stackFocused)
 	visible := screen[:min(len(screen), maxVisibleScreenNotifications)]
