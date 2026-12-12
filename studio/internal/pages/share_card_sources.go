@@ -162,7 +162,7 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 	if len(shareCardRankMetrics(entries)) > 0 {
 		allowed = []shareCardTemplate{shareTemplateLeaderboard, shareTemplateQwenGrid}
 	}
-	if shareCardCountParetoPoints(entries) >= 2 {
+	if points, _ := shareCardParetoEntries(entries); len(points) >= 2 {
 		allowed = append(allowed, shareTemplatePareto)
 	}
 	if len(entries) == 1 {
@@ -217,20 +217,6 @@ func shareCardDateFromISO(primary, fallback string) string {
 		}
 	}
 	return time.Now().Format("2006-01-02")
-}
-
-func shareCardCountParetoPoints(entries []shareCardEntry) int {
-	metric := shareCardBatchSpeedMetric(entries)
-	if metric == "" {
-		return 0
-	}
-	n := 0
-	for _, e := range entries {
-		if sp := e.speedForMetric(metric); e.ScorePct != nil && sp != nil && *sp > 0 {
-			n++
-		}
-	}
-	return n
 }
 
 func shareCardFilename(prefix, raw string) string {

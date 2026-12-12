@@ -28,16 +28,10 @@ type paretoPlotFrame struct {
 	placed       []ui.Rect
 }
 
-func computeParetoPoints(entries []shareCardEntry) []paretoPoint {
-	metric := shareCardBatchSpeedMetric(entries)
-	if metric == "" {
-		return nil
-	}
+func computeParetoPoints(entries []shareCardEntry, metric string) []paretoPoint {
 	pts := make([]paretoPoint, 0, len(entries))
 	for _, e := range entries {
-		if sp := e.speedForMetric(metric); e.ScorePct != nil && sp != nil && *sp > 0 {
-			pts = append(pts, paretoPoint{entry: e, speed: *sp, score: *e.ScorePct})
-		}
+		pts = append(pts, paretoPoint{entry: e, speed: *e.speedForMetric(metric), score: *e.ScorePct})
 	}
 	for i := range pts {
 		pts[i].pareto = !slices.ContainsFunc(pts, func(other paretoPoint) bool {
@@ -60,12 +54,11 @@ func computeParetoBounds(pts []paretoPoint) paretoPlotBounds {
 	return paretoPlotBounds{xMax: xMax, yMin: yMin, yMax: yMax}
 }
 
-func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []shareCardEntry, loc string, portrait bool) {
-	pts := computeParetoPoints(entries)
-	if len(pts) < 2 {
+func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []shareCardEntry, loc, metric string, portrait bool) {
+	if len(entries) < 2 {
 		return
 	}
-	metric := shareCardBatchSpeedMetric(entries)
+	pts := computeParetoPoints(entries, metric)
 	ui.Box(c).FillWidth().Height(pick(portrait, float32(380), float32(430))).Draw(func(p *ui.Painter, r ui.Rect) {
 		paintParetoScatterChart(p, r, pal, pts, loc, metric)
 	})

@@ -59,10 +59,44 @@ func rankShareCardEntries(entries []shareCardEntry, metric string) []shareCardEn
 	return ranked[:min(8, len(ranked))]
 }
 
+func shareCardParetoEntries(entries []shareCardEntry) ([]shareCardEntry, string) {
+	metric := shareCardBatchSpeedMetric(entries)
+	visible := make([]shareCardEntry, 0, len(entries))
+	for _, e := range entries {
+		if sp := e.speedForMetric(metric); e.ScorePct != nil && sp != nil && *sp > 0 {
+			visible = append(visible, e)
+		}
+	}
+	return visible, metric
+}
+
+// A shared footer describes only the runs left after filtering and ranking.
+func (spec *shareCardSpec) labelBatchBundles(tpl shareCardTemplate) {
+	if spec.SelectedRun == nil || len(spec.Entries) == 0 {
+		return
+	}
+	bundle := spec.Entries[0].BundleLabel
+	if !slices.ContainsFunc(spec.Entries, func(e shareCardEntry) bool { return e.BundleLabel != bundle }) {
+		spec.BundleLabel = bundle
+		return
+	}
+	spec.Entries = slices.Clone(spec.Entries)
+	for i := range spec.Entries {
+		e := &spec.Entries[i]
+		if e.BundleLabel == "" {
+			continue
+		}
+		if tpl == shareTemplatePareto {
+			e.Name += "\n" + e.BundleLabel
+		} else {
+			e.Subtitle = e.BundleLabel + "\n" + e.Subtitle
+		}
+	}
+}
+
 // Prepare a view of the original runs without changing their selection or order.
 func prepareShareCard(spec shareCardSpec, opts shareCardOptions, loc string) (shareCardSpec, string) {
 	total := len(spec.Entries)
-	shown := total
 	metric := ""
 	switch opts.Template {
 	case shareTemplateSingle:
@@ -71,10 +105,9 @@ func prepareShareCard(spec shareCardSpec, opts shareCardOptions, loc string) (sh
 			spec.Entries = []shareCardEntry{*e}
 		}
 	case shareTemplatePareto:
-		shown = shareCardCountParetoPoints(spec.Entries)
+		spec.Entries, metric = shareCardParetoEntries(spec.Entries)
 	case shareTemplateQwenGrid:
-		shown = min(4, total)
-		spec.Entries = spec.Entries[:shown]
+		spec.Entries = spec.Entries[:min(4, total)]
 	case shareTemplateLeaderboard:
 		metrics := shareCardRankMetrics(spec.Entries)
 		if len(metrics) > 0 {
@@ -83,11 +116,11 @@ func prepareShareCard(spec shareCardSpec, opts shareCardOptions, loc string) (sh
 				metric = "score"
 			}
 			spec.Entries = rankShareCardEntries(spec.Entries, metric)
-			shown = len(spec.Entries)
 			spec.Subtitle = l10n.Tf(loc, "share_card.subtitle.ranking", "metric", l10n.T(loc, shareCardMetricKey(metric)))
 		}
 	}
-	if shown > 0 && shown < total {
+	spec.labelBatchBundles(opts.Template)
+	if shown := len(spec.Entries); opts.Template != shareTemplateSingle && shown > 0 && shown < total {
 		spec.Subtitle = joinNonEmptyParts(spec.Subtitle, l10n.Tf(loc, "share_card.subtitle.showing", "shown", shown, "total", total))
 	}
 	return spec, metric

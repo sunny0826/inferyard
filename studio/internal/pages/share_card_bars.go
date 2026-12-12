@@ -310,9 +310,9 @@ func renderLeaderboardRowIdentity(c *ui.Context, pal shareCardPalette, r shareCa
 	hCenter(c, 10, func() {
 		shareCardBrandBox(c, 34, 8, 6, r.entry.BrandHint, pal)
 		ui.Column(c).MinWidth(0).Gap(1).Children(func() {
-			ui.Text(c, r.entry.Name).FontWeight(pick(r.isLead, 750, 650)).FontSize(15).TextColor(pal.ink).SingleLine().TruncateMiddle()
+			balancedText(c, r.entry.Name).FontWeight(pick(r.isLead, 750, 650)).FontSize(15).TextColor(pal.ink).MaxLines(2).TruncateMiddle()
 			if r.entry.Subtitle != "" {
-				ui.Text(c, r.entry.Subtitle).FontSize(12).FontFeatures("tnum").TextColor(pal.muted).SingleLine().TruncateMiddle()
+				ui.Text(c, r.entry.Subtitle).FontSize(12).FontFeatures("tnum").TextColor(pal.muted).MaxLines(2).TruncateMiddle()
 			}
 		})
 	}).MinWidth(0)

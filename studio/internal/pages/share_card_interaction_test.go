@@ -173,7 +173,8 @@ func TestShareCardRanksOnlyComparableRuns(t *testing.T) {
 	}
 	spec := shareCardSpec{Entries: entries}
 	ranked, metric := prepareShareCard(spec, shareCardOptions{Template: shareTemplateLeaderboard}, l10n.LanguageEn)
-	if metric != "decode" || len(ranked.Entries) != 2 || ranked.Entries[0].Name != "b" || len(computeParetoPoints(entries)) != 2 {
+	plot, plotMetric := prepareShareCard(spec, shareCardOptions{Template: shareTemplatePareto}, l10n.LanguageEn)
+	if metric != "decode" || len(ranked.Entries) != 2 || ranked.Entries[0].Name != "b" || plotMetric != metric || len(plot.Entries) != 2 {
 		t.Fatalf("expected comparable decode measurements only, got %s: %+v", metric, ranked.Entries)
 	}
 	if !strings.Contains(ranked.Subtitle, l10n.T(l10n.LanguageEn, "common.metric.decode_speed")) || !strings.Contains(ranked.Subtitle, "2") || !strings.Contains(ranked.Subtitle, "3") {
@@ -182,5 +183,39 @@ func TestShareCardRanksOnlyComparableRuns(t *testing.T) {
 	incomplete := shareCardEntryFromCompare("unscored", core.ReportCompareMetrics{Rate: ptr(.75), QualityComplete: ptr(false)}, "", false)
 	if incomplete.ScorePct != nil {
 		t.Fatal("a partial score cannot be ranked")
+	}
+}
+
+func TestShareCardLabelsOnlyVisibleBundles(t *testing.T) {
+	const scored, unscored = "zh-core-v3 · 3.1.0", "zh-svg-pelican · 1.0.0"
+	runs := sampleBatchRuns()[:3]
+	runs[0].Facets.BundleLabel = unscored
+	runs[0].Dashboard.Quality = core.ReportQuality{}
+	runs[0].Dashboard.Categories = nil
+	runs[0].Dashboard.Throughput.DecodeTokensPerSecond = nil
+	runs[1].Facets.BundleLabel, runs[2].Facets.BundleLabel = scored, scored
+	spec := buildBatchReportShareCard(l10n.LanguageEn, runs, 0, "")
+	for _, tpl := range []shareCardTemplate{shareTemplateLeaderboard, shareTemplatePareto} {
+		view, metric := prepareShareCard(spec, shareCardOptions{Template: tpl, RankByScore: true}, l10n.LanguageEn)
+		if len(view.Entries) != 2 || view.BundleLabel != scored {
+			t.Fatalf("template %d attributed %d scored runs to %q", tpl, len(view.Entries), view.BundleLabel)
+		}
+		if tpl == shareTemplatePareto && metric != "output" {
+			t.Fatalf("filtering out the unscored run changed the speed axis to %q", metric)
+		}
+	}
+	for _, tpl := range []shareCardTemplate{shareTemplateQwenGrid, shareTemplateLeaderboard} {
+		view, _ := prepareShareCard(spec, shareCardOptions{Template: tpl}, l10n.LanguageEn)
+		if view.BundleLabel != "" {
+			t.Fatalf("mixed bundles must not share a footer label: %q", view.BundleLabel)
+		}
+		tt := ui.NewTester(func(c *ui.Context) {
+			renderShareCardView(c, spec, shareCardOptions{Template: tpl, Locale: l10n.LanguageEn}, nil)
+		}, 1120, 900)
+		requireTexts(t, tt, scored, unscored)
+	}
+	single, _ := prepareShareCard(spec, shareCardOptions{Template: shareTemplateSingle}, l10n.LanguageEn)
+	if single.BundleLabel != unscored || single.Entries[0].Name != runs[0].Model {
+		t.Fatalf("selected run lost its own bundle: %q", single.BundleLabel)
 	}
 }

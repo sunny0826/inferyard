@@ -159,13 +159,13 @@ func TestShareCardNeverMixesDecodeAndOutputSpeed(t *testing.T) {
 	if got := shareCardBatchSpeedMetric(entries); got != "output" {
 		t.Fatalf("mixed decode/output entries must unify on output, got %q", got)
 	}
-	for _, pt := range computeParetoPoints(entries) {
+	for _, pt := range computeParetoPoints(shareCardParetoEntries(entries)) {
 		if (pt.entry.Name == "RunA" && pt.pareto) || (pt.entry.Name == "RunB" && !pt.pareto) {
 			t.Fatalf("wrong Pareto classification for %s: %+v", pt.entry.Name, pt)
 		}
 	}
 	onlyDecode := []shareCardEntry{{Name: "WithDecode", ScorePct: ptr(85.8), DecodeTPS: ptr(64.0)}, {Name: "NoSpeed", ScorePct: ptr(85.8)}}
-	if shareCardBatchSpeedMetric(onlyDecode) != "decode" || len(computeParetoPoints(onlyDecode)) != 1 {
+	if visible, metric := shareCardParetoEntries(onlyDecode); metric != "decode" || len(visible) != 1 {
 		t.Fatal("decode-only Pareto filtering mismatch")
 	}
 }

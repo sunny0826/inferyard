@@ -12,7 +12,7 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec, opts shareCardOption
 	dark := resolveShareCardDark(opts.ThemeMode, opts.StudioDark)
 	pal, th, portrait := deriveShareCardPalette(opts.Accent, dark), shareCardThemeFor(opts.Accent, dark), opts.Ratio == shareRatioPortrait
 	loc := cmp.Or(opts.Locale, l10n.CurrentLocale())
-	spec, rankMetric := prepareShareCard(spec, opts, loc)
+	spec, metric := prepareShareCard(spec, opts, loc)
 	padV, padH, gap := pick(portrait, float32(28), float32(34)), pick(portrait, float32(26), float32(38)), float32(24)
 
 	ui.Themed(c, th).FillWidth().Children(func() {
@@ -29,11 +29,11 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec, opts shareCardOption
 			renderShareCardHeader(c, pal, spec, opts, loc, portrait)
 			switch opts.Template {
 			case shareTemplatePareto:
-				drawParetoScatterChart(c, pal, spec.Entries, loc, portrait)
+				drawParetoScatterChart(c, pal, spec.Entries, loc, metric, portrait)
 			case shareTemplateSingle:
 				renderShareCardSingle(c, pal, spec, loc, portrait)
 			case shareTemplateLeaderboard:
-				renderShareCardLeaderboard(c, pal, spec, rankMetric, portrait)
+				renderShareCardLeaderboard(c, pal, spec, metric, portrait)
 			default:
 				renderShareCardQwenGrid(c, pal, spec, loc, portrait)
 			}
@@ -58,7 +58,7 @@ func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSp
 				if showBrand {
 					title, sub = spec.Entries[0].Name, cmp.Or(spec.Entries[0].Subtitle, sub)
 				}
-				ui.Text(c, title).FontWeight(750).FontSize(titleSize).TextColor(pal.ink).SingleLine().TruncateMiddle()
+				balancedText(c, title).FontWeight(750).FontSize(titleSize).TextColor(pal.ink).MaxLines(2).TruncateMiddle()
 				if sub != "" {
 					ui.Text(c, sub).FontSize(13).FontFeatures("tnum").TextColor(pal.muted).SingleLine().TruncateMiddle()
 				}
@@ -203,9 +203,9 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 				ui.Box(c).Size(5, 32).Radius(2).Shrink(0).Background(pal.bars[i])
 				shareCardBrandBox(c, 28, 7, 4, e.BrandHint, pal)
 				ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-					ui.Text(c, e.Name).FontSize(13.5).FontWeight(650).TextColor(pal.ink).SingleLine().TruncateMiddle()
+					balancedText(c, e.Name).FontSize(13.5).FontWeight(650).TextColor(pal.ink).MaxLines(3).TruncateMiddle()
 					if e.Subtitle != "" {
-						ui.Text(c, e.Subtitle).FontSize(11.5).TextColor(pal.muted).SingleLine().TruncateMiddle()
+						ui.Text(c, e.Subtitle).FontSize(11.5).TextColor(pal.muted).MaxLines(2).TruncateMiddle()
 					}
 				})
 			}).MinWidth(0)

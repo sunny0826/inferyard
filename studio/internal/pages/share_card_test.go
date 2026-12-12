@@ -156,7 +156,7 @@ func TestShareCardRenderAllFourTemplatesAndRatios(t *testing.T) {
 func TestComputeParetoPointsFrontier(t *testing.T) {
 	spec := buildBatchReportShareCard(l10n.LanguageEn, sampleBatchRuns(), 0, "")
 	pareto := map[string]bool{}
-	for _, pt := range computeParetoPoints(spec.Entries) {
+	for _, pt := range computeParetoPoints(shareCardParetoEntries(spec.Entries)) {
 		if pt.pareto {
 			pareto[pt.entry.Name] = true
 		}

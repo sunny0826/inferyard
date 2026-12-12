@@ -37,6 +37,8 @@ In a report, select **Export Benchmark Image**. Choose a layout and appearance, 
 
 In a batch, **Selected Run** shows the run you opened. **Metric Comparison** shows up to four runs, starting with the selected one. **Ranking** shows up to eight runs with the chosen metric. When both score and speed are available, switch between them with **Rank by**. The image identifies whether speed means decode speed or output throughput.
 
+If the visible runs share a task set, its name and version appear in the footer. If they use different task sets, each result shows its own task set.
+
 ## Share results with the community
 
 On the completion screen, in **Run History** details, or in a report, select **Sign In with GitHub**. Signing in leaves your results on this machine. **Named** is the default. Studio shows the GitHub handle that will appear publicly. Choose **Anonymous** to hide it. Optionally select **Add Note**, then click **Share Results**. In a batch report, select the run you want to share first.
