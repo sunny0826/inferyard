@@ -81,7 +81,7 @@ func filterCatalogModels(entries []core.CatalogEntry, query string) []core.Catal
 	return out
 }
 
-func modelCardSearchControl(c *ui.Context, key string, query *string, placeholder string) {
+func modelCardSearchControl(c *ui.Context, key string, query *string, placeholder string) ui.Element {
 	t := tokens(c)
 	phW, _ := c.MeasureText(0, ui.Span{Text: placeholder, Size: t.Type.Body})
 	targetW := max(float32(236), min(float32(340), phW+72))
@@ -114,6 +114,7 @@ func modelCardSearchControl(c *ui.Context, key string, query *string, placeholde
 			})
 		}
 	})
+	return host
 }
 
 func modelCardSearchNoMatch(c *ui.Context, onClear func()) {

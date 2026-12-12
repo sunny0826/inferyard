@@ -3,6 +3,7 @@ package pages
 import (
 	"cmp"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -150,6 +151,10 @@ func (s *viewState) renderCatalogEngineRow(c *ui.Context, spec catalogEngineRowS
 	})
 }
 
+func engineReleaseMetaParts(rel core.EngineRelease, build core.EnginePlatformBuild) []string {
+	return slices.Compact(nonEmptyStrings(core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(build.Platform), build.Variant))
+}
+
 func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog, rel core.EngineRelease, build core.EnginePlatformBuild, hostPlatform string) {
 	st, t := s.ensureDownloadsUI(), tokens(c)
 	releaseInstalled, installing := s.isCatalogEngineBuildInstalled(fam.ID, rel, build, hostPlatform), s.isEngineFamilyDownloading(fam)
@@ -170,7 +175,7 @@ func (s *viewState) engineFamilyRow(c *ui.Context, fam core.EngineFamilyCatalog,
 		},
 		metaLine: func() {
 			hWrapCenter(c, t.Density.Row, func() {
-				metaParts := []string{core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(build.Platform), build.Variant}
+				metaParts := engineReleaseMetaParts(rel, build)
 				if total := build.TotalBytes(); total > 0 {
 					metaParts = append(metaParts, catalogHumanSize(total))
 				}
@@ -219,7 +224,7 @@ func (s *viewState) externalEngineAppRow(c *ui.Context, fam core.EngineFamilyCat
 			}
 		},
 		metaLine: func() {
-			captionNum(c, joinParts([]string{core.DistributionLabel(rel.Distribution), rel.Version, core.PlatformLabel(build.Platform), build.Variant}))
+			captionNum(c, joinParts(engineReleaseMetaParts(rel, build)))
 		},
 		actions: func() {
 			outlineIconButton(c, remixicon.ExternalLink, trf(c, "downloads.engines.open_website_label", "id", fam.ID)).OnClick(func() { s.openDownloadURL(c, fam.Name, build.PrimaryURL()) })

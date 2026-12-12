@@ -240,7 +240,7 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 	})
 }
 
-func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.ModelAsset, hasEngine bool) {
+func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.ModelAsset, canConfigure bool) {
 	if !m.Available {
 		return
 	}
@@ -270,7 +270,7 @@ func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.Mod
 	if reason == "" && s.serveProbing {
 		reason = tr(c, "models.serve.blocked.probing")
 	}
-	if reason == "" && !hasEngine && s.checks.Checking == 0 && !s.engineVerifyPending {
+	if reason == "" && !canConfigure {
 		reason = tr(c, "models.serve.drawer.no_engine")
 	}
 	if modelRowButtonClicked(c, render, icon, label, m.Name, reason) {

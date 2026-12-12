@@ -133,6 +133,8 @@ func renderModelCardSpecRow(c *ui.Context, formatBadge string, specs []string) {
 	}).FillWidth()
 }
 
+const installedModelIconSize = 36
+
 type installedModelCardOpts struct {
 	key, title, iconHint, summaryText, sizeVal string
 	selected, summaryWarn, useCatalogMeta      bool
@@ -142,6 +144,25 @@ type installedModelCardOpts struct {
 	catalogMatch                               *core.CatalogEntry
 	homepages                                  []modelHomepageLink
 	headerBadge, middleBody, footerActions     func()
+}
+
+func renderInstalledModelTitle(c *ui.Context, opts installedModelCardOpts) {
+	t := tokens(c)
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+		titleNatW, _ := c.MeasureText(0, ui.Span{Text: opts.title, Size: t.Type.Body, Weight: 700})
+		hWrapCenter(c, 6, func() {
+			titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
+				Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
+			studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
+			if opts.headerBadge != nil {
+				opts.headerBadge()
+			}
+		}).Grow(1).MinWidth(0)
+		if opts.sizeVal != "" {
+			ui.Text(c, opts.sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
+				TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
+		}
+	})
 }
 
 func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelCardOpts) {
@@ -164,37 +185,24 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 
 	modelCardShellLabeled(c, opts.key, opts.title, opts.selected, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, opts.iconHint, 36, modelCardInnerRadius(t))
+			modelIconBox(c, opts.iconHint, installedModelIconSize, modelCardInnerRadius(t))
 			metaCol := ui.Column(c).Grow(1).MinWidth(0).Gap(3)
 			if opts.middleBody != nil {
 				metaCol.Transition(sizeHeightTransition(c))
 			}
 			metaCol.Children(func() {
-				titleNatW, _ := c.MeasureText(0, ui.Span{Text: opts.title, Size: t.Type.Body, Weight: 700})
-				hWrapCenter(c, 6, func() {
-					titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
-						Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
-					if opts.headerBadge != nil {
-						opts.headerBadge()
-					}
-				}).FillWidth().MinWidth(0)
+				renderInstalledModelTitle(c, opts)
 				renderModelCardSpecRow(c, pick(opts.showFormat, core.ModelFormatLabel(m.Format), ""), nonEmptyStrings(params, quant, archVal, ctxVal))
 			})
-			if opts.sizeVal != "" {
-				ui.Text(c, opts.sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
-			}
 		})
+		s.renderModelEngines(c, m, opts.engines)
 		if opts.summaryText != "" {
 			modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
 		}
-		s.renderModelEngines(c, m, opts.engines)
 		if opts.middleBody != nil {
 			opts.middleBody()
 		}
-		ui.Spacer(c)
-		vStack(c, t.Density.Row, func() {
+		ui.Column(c).FillWidth().Grow(1).Justify(ui.End).Gap(t.Density.Row).Children(func() {
 			cardDivider(c)
 			hCenter(c, t.Density.Row, func() {
 				if len(opts.homepages) > 0 {
@@ -246,7 +254,7 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, invento
 			s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
 			s.modelDeleteActionButton(c, m, pending)
 			modelTaskAction(c, s, m)
-			s.renderModelStandalonePrimaryAction(c, m, len(engines.ready) > 0)
+			s.renderModelStandalonePrimaryAction(c, m, len(engines.ready) > 0 || engines.checking)
 		},
 	})
 }

@@ -20,6 +20,29 @@ func TestModelCardEngineOrderMatchesStartAndRespectsRetry(t *testing.T) {
 	}
 }
 
+func TestModelCardEngineRowPrecedesSummaryAndWrapsUnderFirstBadge(t *testing.T) {
+	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
+	s := readyState("models")
+	model := core.ModelAsset{Name: "Model", Available: true}
+	choices := modelEngineChoices{
+		ready:   []core.EngineAsset{{Name: "server", Family: "omlx"}, {Name: "mlx", Family: "mlx-lm"}},
+		install: []core.EngineAsset{{Name: "metal", Family: "vllm"}},
+	}
+	const summary = "A longer description that can occupy more than one line on a model card."
+	tt := renderThemed(func(c *ui.Context) {
+		s.renderInstalledModelCard(c, installedModelCardOpts{
+			key: "card", title: model.Name, model: model, engines: choices, summaryText: summary, footerActions: func() {},
+		})
+	}, 360, 400)
+	tt.Frame()
+	first := requireFind(t, tt, l10n.TRf("models.card.recommended_engine", "engine", "oMLX"))
+	install := requireRole(t, tt, ui.RoleButton, l10n.TRf("models.card.install_engine_label", "engine", "vLLM", "model", model.Name)).Bounds
+	if install.Y < first.Y+first.H || !almostEq(first.X, install.X, 1) || install.Y+install.H > requireFind(t, tt, summary).Y {
+		t.Fatalf("unexpected order or wrap of engine choices: first=%+v install=%+v", first, install)
+	}
+	assertNoVisibleControlOverflowsWidth(t, tt, 360)
+}
+
 func checkModelCardEngineOrder(t *testing.T) {
 	t.Helper()
 	engines := []core.EngineAsset{
@@ -141,13 +164,20 @@ func TestModelCardEngineRemoteIgnoresLocalEvidence(t *testing.T) {
 func TestModelCardEngineVerifyingDoesNotSuggestReinstallation(t *testing.T) {
 	mlx := core.EngineAsset{Name: "mlx", Family: "mlx-lm", Backend: "metal"}
 	m := core.ModelAsset{Name: "MLX weights", Format: "directory", QuantFormat: "mlx", Available: true}
-	s := newRegistryState("models", []core.EngineAsset{mlx}, []core.ModelAsset{m})
+	other := core.ModelAsset{Name: "other.ninfer", Format: "ninfer", Available: true}
+	s := newRegistryState("models", []core.EngineAsset{mlx}, []core.ModelAsset{m, other})
 	s.modelsTab = modelsTabInstalled
 	s.ensureDownloadsUI().hostPlatform = "darwin/arm64"
 	s.checks.Engines[mlx.Name] = core.EngineEligibility{State: core.EngineCheckChecking}
 	s.checks.Checking = 1
 	tt := renderThemed(s.view, 1000, 1000)
 	requireTexts(t, tt, l10n.TR("engine.badge.checking"))
+	if requireRole(t, tt, ui.RoleButton, l10n.TR("common.start")+" · "+m.Name).Disabled {
+		t.Fatal("a compatible engine being checked should still allow configuration")
+	}
+	if !requireRole(t, tt, ui.RoleButton, l10n.TR("common.start")+" · "+other.Name).Disabled {
+		t.Fatal("an unrelated engine check should not enable the start action")
+	}
 	install := func(engine string) string {
 		return l10n.TRf("models.card.install_engine_label", "engine", engine, "model", m.Name)
 	}

@@ -114,35 +114,60 @@ func (s *viewState) renderOptionalEngineUpdateAction(c *ui.Context, key string, 
 		AlignItems(ui.Center).Justify(ui.Center).Children(func() { s.renderEngineUpdateAction(c, eng) })
 }
 
+func (s *viewState) installedEngineRow(c *ui.Context, key string, group engineFamilyGroup, versionName string, details, actions func()) {
+	t := tokens(c)
+	sub := versionName != ""
+	row := ui.Row(c.Key(key)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(pick(sub, float32(9), float32(11)), 0)
+	stacked := compactForWidth(c, containerWidth(c, row, 0), 690)
+	if stacked {
+		row.Column().AlignItems(ui.Stretch).Gap(t.Density.Row)
+	}
+	row.Children(func() {
+		info := ui.Row(c).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack)
+		if !stacked {
+			info.Grow(1)
+		}
+		info.Children(func() {
+			if !sub {
+				engineIconBox(c, group.Title+" "+group.FamilyID, 34, t.Radius.Control)
+			}
+			ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(details)
+		})
+		tools := ui.Row(c).Shrink(0).AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Stack)
+		if stacked {
+			tools.Wrap()
+		}
+		tools.Children(func() {
+			studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), actions)
+			s.renderSupportedModelsButton(c, group, versionName)
+		})
+	})
+}
+
 func (s *viewState) installedSingleEngineRow(c *ui.Context, st enginesTabState, group engineFamilyGroup, eng core.EngineAsset) {
 	t := tokens(c)
 	rowKey := pick(st.isRemote, "remote-inst-eng-"+eng.Path, "local-inst-eng-"+eng.Name)
-	ui.Row(c.Key(rowKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(11, 0).Children(func() {
-		engineIconBox(c, group.Title+" "+eng.Family, 34, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
-			hWrapCenter(c, t.Density.Row, func() {
-				truncTextMiddle(c, group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
-				if variant := core.EngineVariantLabel(eng); variant != "" {
-					smBadge(c, variant, stateNeutral, badgeSoft)
-				}
-				renderEngineVersionBadge(c, eng, "eng-ver-badge-")
-				if !st.isRemote {
-					badgeLabel, badgeKind := s.engineBadgeState(eng)
-					inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(engineEligibilityBadgeMinWidth(c))
-				}
-				inlineBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				s.renderEngineBackendBadge(c, eng, st.isRemote)
-				s.renderEngineUpdateBadge(c, eng)
-				s.renderSupportedModelsButton(c, group, "")
-			}).MinWidth(0)
-			s.renderEngineSubtitle(c, eng, st.isRemote, false)
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			s.renderOptionalEngineUpdateAction(c, "eng-update-slot-"+eng.Name, eng)
-			s.renderEngineInstallMoreButton(c, group, st.isRemote, st.node)
-			s.engineHomepageButton(c, eng)
-			s.renderEngineRowTailActions(c, st, eng)
-		})
+	s.installedEngineRow(c, rowKey, group, "", func() {
+		hWrapCenter(c, t.Density.Row, func() {
+			truncTextMiddle(c, group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
+			if variant := core.EngineVariantLabel(eng); variant != "" {
+				smBadge(c, variant, stateNeutral, badgeSoft)
+			}
+			renderEngineVersionBadge(c, eng, "eng-ver-badge-")
+			if !st.isRemote {
+				badgeLabel, badgeKind := s.engineBadgeState(eng)
+				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(engineEligibilityBadgeMinWidth(c))
+			}
+			inlineBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+			s.renderEngineBackendBadge(c, eng, st.isRemote)
+			s.renderEngineUpdateBadge(c, eng)
+		}).MinWidth(0)
+		s.renderEngineSubtitle(c, eng, st.isRemote, false)
+	}, func() {
+		s.renderOptionalEngineUpdateAction(c, "eng-update-slot-"+eng.Name, eng)
+		s.renderEngineInstallMoreButton(c, group, st.isRemote, st.node)
+		s.engineHomepageButton(c, eng)
+		s.renderEngineRowTailActions(c, st, eng)
 	})
 }
 
@@ -191,38 +216,33 @@ func (s *viewState) renderEngineGroupHeaderSubtitle(c *ui.Context, st enginesTab
 
 func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, group engineFamilyGroup, expanded bool) {
 	t, primary := tokens(c), group.Primary
-	ui.Row(c.Key("eng-grp-hdr-"+group.FamilyID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(11, 0).Children(func() {
-		engineIconBox(c, group.Title+" "+group.FamilyID, 34, t.Radius.Control)
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
-			hWrapCenter(c, t.Density.Row, func() {
-				truncTextMiddle(c, group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
-				if !expanded {
-					renderEngineVersionBadge(c, primary, "eng-grp-primary-ver-")
-					if !st.isRemote {
-						badgeLabel, badgeKind := s.engineBadgeState(primary)
-						inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(engineEligibilityBadgeMinWidth(c))
-					}
-					s.renderEngineBackendBadge(c, primary, st.isRemote)
-					s.renderGroupCollapsedSummaryBadges(c, group, st.isRemote)
-				} else if len(group.Variants) > 0 {
-					smBadge(c, trf(c, "models.engine.summary.with_variant", "variants", strings.Join(group.Variants, " / ")), stateNeutral, badgeSoft)
-				}
-				s.renderSupportedModelsButton(c, group, "")
-			}).MinWidth(0)
-			s.renderEngineGroupHeaderSubtitle(c, st, group, expanded)
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
+	s.installedEngineRow(c, "eng-grp-hdr-"+group.FamilyID, group, "", func() {
+		hWrapCenter(c, t.Density.Row, func() {
+			truncTextMiddle(c, group.Title, t.Type.Body, 700, t.Color.FgPrimary, false).MaxWidthPercent(100)
 			if !expanded {
-				s.renderOptionalEngineUpdateAction(c, "eng-grp-upd-slot-"+group.FamilyID, primary)
+				renderEngineVersionBadge(c, primary, "eng-grp-primary-ver-")
+				if !st.isRemote {
+					badgeLabel, badgeKind := s.engineBadgeState(primary)
+					inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(engineEligibilityBadgeMinWidth(c))
+				}
+				s.renderEngineBackendBadge(c, primary, st.isRemote)
+				s.renderGroupCollapsedSummaryBadges(c, group, st.isRemote)
+			} else if len(group.Variants) > 0 {
+				smBadge(c, trf(c, "models.engine.summary.with_variant", "variants", strings.Join(group.Variants, " / ")), stateNeutral, badgeSoft)
 			}
-			toggleText := trf(c, "models.engine.versions_count", "count", strconv.Itoa(len(group.Engines)))
-			toggleAria := trf(c, pick(expanded, "models.engine.collapse_versions_label", "models.engine.expand_versions_label"),
-				"name", group.Title, "count", strconv.Itoa(len(group.Engines)))
-			sizedIconLabelButton(c, components.ButtonSecondary, sizeMD, buttonIconTrailing, pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown), toggleText).
-				AlignSelf(ui.Center).Label(toggleAria).OnClick(func() { st.expandedGroups[group.FamilyID] = !expanded })
-			s.renderEngineInstallMoreButton(c, group, st.isRemote, st.node)
-			s.engineHomepageButton(c, primary)
-		})
+		}).MinWidth(0)
+		s.renderEngineGroupHeaderSubtitle(c, st, group, expanded)
+	}, func() {
+		if !expanded {
+			s.renderOptionalEngineUpdateAction(c, "eng-grp-upd-slot-"+group.FamilyID, primary)
+		}
+		toggleText := trf(c, "models.engine.versions_count", "count", strconv.Itoa(len(group.Engines)))
+		toggleAria := trf(c, pick(expanded, "models.engine.collapse_versions_label", "models.engine.expand_versions_label"),
+			"name", group.Title, "count", strconv.Itoa(len(group.Engines)))
+		sizedIconLabelButton(c, components.ButtonSecondary, sizeMD, buttonIconTrailing, pick(expanded, remixicon.ChevronUp, remixicon.ChevronDown), toggleText).
+			AlignSelf(ui.Center).Label(toggleAria).OnClick(func() { st.expandedGroups[group.FamilyID] = !expanded })
+		s.renderEngineInstallMoreButton(c, group, st.isRemote, st.node)
+		s.engineHomepageButton(c, primary)
 	})
 }
 
@@ -267,38 +287,34 @@ func (s *viewState) installedEngineVersionSubRow(c *ui.Context, st enginesTabSta
 	titleVer := cmp.Or(dispVer, core.EngineDisambiguatorLabel(eng), tr(c, "models.engine.version_unknown"))
 	subKey := pick(st.isRemote, "remote-sub-eng-"+eng.Path, "local-sub-eng-"+eng.Name)
 
-	ui.Row(c.Key(subKey)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Padding(9, 0).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
-			hWrapCenter(c, t.Density.Row, func() {
-				if variant := core.EngineVariantLabel(eng); variant != "" {
-					smBadge(c, variant, stateNeutral, badgeSoft)
-				}
-				verEl := truncTextMiddle(c, titleVer, t.Type.Body, 600, t.Color.FgPrimary, true).MaxWidthPercent(100)
-				if raw := strings.TrimSpace(eng.Version); raw != "" && raw != titleVer {
-					studioTooltipVisual(c, verEl, raw)
-				}
-				if isDefault {
-					smBadge(c, tr(c, "models.engine.badge.default"), stateInfo, badgeSoft)
-				}
-				if !st.isRemote {
-					badgeLabel, badgeKind := s.engineBadgeState(eng)
-					inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(engineEligibilityBadgeMinWidth(c))
-				}
-				inlineBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
-				s.renderEngineBackendBadge(c, eng, st.isRemote)
-				s.renderEngineUpdateBadge(c, eng)
-				s.renderSupportedModelsButton(c, group, eng.Name)
-			}).MinWidth(0)
-			s.renderEngineSubtitle(c, eng, st.isRemote, group.DuplicateVer[dispVer])
-		})
-		studioTooltipGroup(c, ui.Row(c).Shrink(0).AlignItems(ui.Center).Gap(t.Density.Row), func() {
-			s.renderOptionalEngineUpdateAction(c, "eng-sub-upd-slot-"+eng.Name, eng)
-			if !st.isRemote && !isDefault && s.eligibility(eng.Name).State != core.EngineCheckIneligible {
-				defLabel := trf(c, "models.engine.action.set_default_label", "name", eng.Name)
-				outlineIconButton(c, remixicon.Star, tr(c, "models.engine.action.set_default")).
-					Label(defLabel).Disabled(s.busy).OnClick(func() { s.setDefaultEngineAction(eng) })
+	s.installedEngineRow(c, subKey, group, eng.Name, func() {
+		hWrapCenter(c, t.Density.Row, func() {
+			if variant := core.EngineVariantLabel(eng); variant != "" {
+				smBadge(c, variant, stateNeutral, badgeSoft)
 			}
-			s.renderEngineRowTailActions(c, st, eng)
-		})
+			verEl := truncTextMiddle(c, titleVer, t.Type.Body, 600, t.Color.FgPrimary, true).MaxWidthPercent(100)
+			if raw := strings.TrimSpace(eng.Version); raw != "" && raw != titleVer {
+				studioTooltipVisual(c, verEl, raw)
+			}
+			if isDefault {
+				smBadge(c, tr(c, "models.engine.badge.default"), stateInfo, badgeSoft)
+			}
+			if !st.isRemote {
+				badgeLabel, badgeKind := s.engineBadgeState(eng)
+				inlineBadge(c, badgeLabel, badgeKind, badgeOptions{Style: badgeDot, Size: sizeSM}).MinWidth(engineEligibilityBadgeMinWidth(c))
+			}
+			inlineBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
+			s.renderEngineBackendBadge(c, eng, st.isRemote)
+			s.renderEngineUpdateBadge(c, eng)
+		}).MinWidth(0)
+		s.renderEngineSubtitle(c, eng, st.isRemote, group.DuplicateVer[dispVer])
+	}, func() {
+		s.renderOptionalEngineUpdateAction(c, "eng-sub-upd-slot-"+eng.Name, eng)
+		if !st.isRemote && !isDefault && s.eligibility(eng.Name).State != core.EngineCheckIneligible {
+			defLabel := trf(c, "models.engine.action.set_default_label", "name", eng.Name)
+			outlineIconButton(c, remixicon.Star, tr(c, "models.engine.action.set_default")).
+				Label(defLabel).Disabled(s.busy).OnClick(func() { s.setDefaultEngineAction(eng) })
+		}
+		s.renderEngineRowTailActions(c, st, eng)
 	})
 }

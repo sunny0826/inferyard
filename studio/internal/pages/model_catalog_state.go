@@ -244,7 +244,7 @@ func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
 				ui.Box(c).Grow(rest).FillHeight()
 			}
 		})
-		mutedNum(c, memText).FontSize(t.Type.ShellDetail).Shrink(0).SingleLine()
+		mutedNum(c, memText).FontSize(c.Theme().Rem(.86)).Shrink(0).SingleLine()
 	})
 	studioTooltip(c, row, memText)
 }

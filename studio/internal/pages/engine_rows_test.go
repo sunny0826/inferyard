@@ -1,10 +1,27 @@
 package pages
 
 import (
+	"slices"
 	"testing"
 
 	"inferyard/studio/internal/core"
 )
+
+func TestEngineReleaseMetaShowsPlatformOnceAndKeepsDistinctVariant(t *testing.T) {
+	rel := core.EngineRelease{Distribution: "GitHub", Version: "v1.0"}
+	platform := core.PlatformLabel("darwin/arm64")
+	base := []string{core.DistributionLabel(rel.Distribution), rel.Version, platform}
+	for _, variant := range []string{platform, "", "CPU + vllm-metal"} {
+		got := engineReleaseMetaParts(rel, core.EnginePlatformBuild{Platform: "darwin/arm64", Variant: variant})
+		want := base
+		if variant == "CPU + vllm-metal" {
+			want = append(want, variant)
+		}
+		if !slices.Equal(got, want) {
+			t.Errorf("variant %q: got %v, want %v", variant, got, want)
+		}
+	}
+}
 
 func TestOrderedEngineRowsGroupsTracksAndNewestFirst(t *testing.T) {
 	engines := []core.EngineAsset{

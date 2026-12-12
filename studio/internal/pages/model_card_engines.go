@@ -8,6 +8,7 @@ import (
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 type modelEngineInventory struct {
@@ -118,7 +119,8 @@ func modelEngineLabel(eng core.EngineAsset) string {
 func (s *viewState) renderModelEngineInstall(c *ui.Context, model core.ModelAsset, eng core.EngineAsset, releaseID string, recommended bool) {
 	label := modelEngineLabel(eng)
 	key := pick(recommended, "models.card.recommend_install", "models.card.install_engine")
-	btn := inlineButton(c, pick(recommended, components.ButtonSecondary, components.ButtonGhost), trf(c, key, "engine", label)).
+	variant := pick(recommended, components.ButtonSecondary, components.ButtonGhost)
+	btn := sizedIconLabelButton(c, variant, sizeSM, buttonIconLeading, remixicon.Download, trf(c, key, "engine", label)).AlignSelf(ui.Center).
 		Label(trf(c, "models.card.install_engine_label", "engine", label, "model", model.Name)).
 		Disabled(!s.activeNodeOnline() || s.busy)
 	studioTooltipVisual(c, btn, computeBackendChoiceLabel(label+" "+core.EngineDisplayVersion(eng), eng.Backend))
@@ -167,24 +169,34 @@ func (s *viewState) renderModelEngines(c *ui.Context, model core.ModelAsset, cho
 	if !model.Available {
 		return
 	}
-	hWrapCenter(c, tokens(c).Density.Tight, func() {
-		for i, eng := range choices.ready {
-			label, kind := modelEngineLabel(eng), stateNeutral
-			if i == 0 {
-				label, kind = trf(c, "models.card.recommended_engine", "engine", label), stateInfo
-			}
-			badge := smBadge(c, label, kind, badgeSoft)
-			studioTooltipVisual(c, badge, computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)))
+	t := tokens(c)
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+		ui.Box(c).MinWidth(installedModelIconSize).MinHeight(t.Control.XS).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+			secondaryCaption(c, tr(c, "models.card.engines")).SingleLine()
+		})
+		ui.Row(c).Grow(1).MinWidth(0).AlignItems(ui.Center).Wrap().Gap(t.Density.Tight).Children(func() {
+			s.renderModelEngineOptions(c, model, choices)
+		})
+	})
+}
+
+func (s *viewState) renderModelEngineOptions(c *ui.Context, model core.ModelAsset, choices modelEngineChoices) {
+	for i, eng := range choices.ready {
+		label, kind := modelEngineLabel(eng), stateNeutral
+		if i == 0 {
+			label, kind = trf(c, "models.card.recommended_engine", "engine", label), stateInfo
 		}
-		for i, eng := range choices.install {
-			s.renderModelEngineInstall(c, model, eng, choices.releases[eng.Name], i == 0 && len(choices.ready) == 0)
+		badge := engineBadge(c, label, eng.Family, kind, pick(i == 0, 600, 400))
+		studioTooltipVisual(c, badge, computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)))
+	}
+	for i, eng := range choices.install {
+		s.renderModelEngineInstall(c, model, eng, choices.releases[eng.Name], i == 0 && len(choices.ready) == 0)
+	}
+	if len(choices.ready) == 0 && len(choices.install) == 0 {
+		if choices.checking {
+			inlineBadge(c, tr(c, "engine.badge.checking"), stateActive, badgeOptions{Size: sizeSM, Live: true})
+		} else {
+			secondaryCaption(c, tr(c, "models.card.no_compatible_engine"))
 		}
-		if len(choices.ready) == 0 && len(choices.install) == 0 {
-			if choices.checking {
-				inlineBadge(c, tr(c, "engine.badge.checking"), stateActive, badgeOptions{Size: sizeSM, Live: true})
-			} else {
-				secondaryCaption(c, tr(c, "models.card.no_compatible_engine"))
-			}
-		}
-	}).FillWidth().MinWidth(0)
+	}
 }

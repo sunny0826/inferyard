@@ -129,6 +129,54 @@ func TestSupportedModelsOpensFilteredCatalogAndDrawer(t *testing.T) {
 	}
 }
 
+func TestSupportedModelsActionsAndVersionFilterLayout(t *testing.T) {
+	for _, locale := range []string{l10n.LanguageZhHans, l10n.LanguageEn} {
+		t.Run(locale, func(t *testing.T) {
+			t.Cleanup(l10n.SetTestLocale(locale))
+			setTestFontSize(t, core.FontSizeLarger)
+			const name = "llama-cpp-b12973-macos-arm64-metal-long-installation-name"
+			s := newRegistryState("engines", []core.EngineAsset{
+				{Name: name, Family: "llama-cpp", Version: "b12973", Backend: "metal", Managed: true, Deletable: true, Path: "/engines/current"},
+				{Name: "old", Family: "llama-cpp", Version: "b12893", Backend: "metal", Managed: true, Deletable: true, Path: "/engines/old"},
+				{Name: "server", Family: "omlx", Version: "0.8.6", Backend: "metal", Managed: true, Deletable: true, Path: "/engines/server"},
+			}, nil)
+			st := s.ensureModelCatalogUI()
+			st.snapshots["local"] = engineTestCatalog()
+			tt := renderThemed(s.view, 1280, 900)
+			action := func(target string) string {
+				return l10n.TRf("models.engine.action.supported_models_label", "name", target)
+			}
+			for _, width := range []int{1280, 800} {
+				tt.SetSize(width, 800)
+				tt.Frame()
+				assertNoVisibleControlOverflowsWidth(t, tt, float32(width))
+				assertRectAlignedX(t, "engine navigation", requireFind(t, tt, action("llama.cpp")), requireFind(t, tt, action("oMLX")))
+			}
+			click(t, tt, l10n.TRf("models.engine.expand_versions_label", "name", "llama.cpp", "count", "2"))
+			tt.Frame()
+			assertRectAlignedX(t, "version navigation", requireFind(t, tt, action(name)), requireFind(t, tt, action("old")))
+			click(t, tt, action(name))
+			tt.Frame()
+			assertNoVisibleControlOverflowsWidth(t, tt, 800)
+			if countText(tt, "b12973") == 0 || countText(tt, name) != 0 {
+				t.Fatal("version chip should display the short build number")
+			}
+			clear := l10n.TRf("models.catalog.engine.clear_version", "name", name)
+			version := requireFind(t, tt, clear)
+			engine := requireFind(t, tt, l10n.TR("models.catalog.engine.label"))
+			if !almostEq(version.Y+version.H/2, engine.Y+engine.H/2, 1) || version.X < engine.X+engine.W {
+				t.Fatalf("version must stay next to its engine: filter=%+v version=%+v", engine, version)
+			}
+			assertHoverTooltipState(t, tt, version, name, true)
+			click(t, tt, clear)
+			tt.Frame()
+			if st.engineFilter != "llama-cpp" || st.engineName != "" {
+				t.Fatal("clearing a specific version must keep the engine filter")
+			}
+		})
+	}
+}
+
 func checkSupportedModelsNavigation(t *testing.T) {
 	t.Helper()
 	s := newRegistryState("engines", []core.EngineAsset{{Name: "local-server", Family: "omlx", Backend: "metal"}}, nil)
@@ -156,7 +204,7 @@ func checkSupportedModelsNavigation(t *testing.T) {
 	}
 	requireRole(t, tt, ui.RoleButton, "4-bit omlx")
 	requireNoRole(t, tt, ui.RoleButton, "Q4_K_M llama-cpp")
-	requireNoTexts(t, tt, l10n.TR("models.catalog.drawer.args_heading"))
+	requireNoTexts(t, tt, "0K", "8K", l10n.TR("models.catalog.drawer.args_heading"))
 	st.drawerOpen = false
 	tt.Frame()
 	click(t, tt, l10n.TR("models.catalog.engine.label"))

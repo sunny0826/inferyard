@@ -143,8 +143,6 @@ func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalog
 					st.batchPlanOpen = !st.batchPlanOpen
 				}
 			}
-			s.renderCatalogEngineSelect(c, st)
-			s.renderCatalogVersionFilter(c, st)
 			modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
 		})
 	})
@@ -157,11 +155,16 @@ func (s *viewState) renderCatalogFilterBar(c *ui.Context, st *modelCatalogUIStat
 	t := tokens(c)
 	ui.Row(c.Key("catalog-filter-bar")).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(t.Density.Row).
 		Transition(siblingPositionTransition(c)).Children(func() {
-		ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
-			modelCardSearchControl(c, "catalog-models-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder"))
-			s.renderCatalogIntentChips(c, st)
+		ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
+			modelCardSearchControl(c, "catalog-models-search", &s.modelLibrary.catalogQuery, tr(c, "models.search.catalog_placeholder")).
+				MinWidth(0).Shrink(1)
+			s.renderCatalogEngineSelect(c, st)
+			s.renderCatalogVersionFilter(c, st)
 		})
-		sweepOptionChip(c, "catalog-only-compat", tr(c, "models.catalog.only_compatible"), &st.onlyCompatible)
+		hWrapCenter(c, t.Density.Row, func() {
+			s.renderCatalogIntentChips(c, st)
+			sweepOptionChip(c, "catalog-only-compat", tr(c, "models.catalog.only_compatible"), &st.onlyCompatible)
+		}).MinWidth(0).MaxWidthPercent(100)
 	})
 }
 
@@ -258,14 +261,14 @@ func (s *viewState) renderCatalogCurationPills(c *ui.Context, st *modelCatalogUI
 		{"verified", "models.catalog.curation.verified"},
 		{"pending", "models.catalog.curation.pending"},
 	}
-	hWrap(c, t.Density.Tight, func() {
+	hShrink(c, t.Density.Tight, func() {
 		for _, it := range items {
 			if renderCatalogFilterChip(c, "cat-cur-"+it.id, tr(c, it.key), st.curationFilter == it.id, it.id != "all") {
 				st.curationFilter = it.id
 				s.modelLibrary.catalogPage = 0
 			}
 		}
-	})
+	}).MinWidth(0).MaxWidthPercent(100)
 }
 
 func (s *viewState) renderCatalogIntentChips(c *ui.Context, st *modelCatalogUIState) {
@@ -278,21 +281,25 @@ func (s *viewState) renderCatalogIntentChips(c *ui.Context, st *modelCatalogUISt
 		{"quality", "models.catalog.intent.quality"},
 		{"long_context", "models.catalog.intent.long_context"},
 	}
-	hWrap(c, t.Density.Tight, func() {
+	hWrapCenter(c, t.Density.Tight, func() {
 		for _, it := range intents {
 			if renderCatalogFilterChip(c, "cat-intent-"+it.id, tr(c, it.key), st.intentFilter == it.id, false) {
 				st.intentFilter = it.id
 				s.modelLibrary.catalogPage = 0
 			}
 		}
-	})
+	}).MinWidth(0).MaxWidthPercent(100)
 }
 
 func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIState) {
 	t := tokens(c)
-	opts := []richSelectOption[string]{{Value: "all", Label: tr(c, "models.catalog.engine.all")}}
+	opts := []richSelectOption[string]{{Value: "all", Label: tr(c, "models.catalog.engine.all"), Leading: func() {
+		components.Icon(c, remixicon.Cpu).Size(14, 14).Shrink(0).TextColor(t.Color.FgSecondary)
+	}}}
 	for _, family := range []string{"mlx-lm", "omlx", "llama-cpp", "polystrata", "strata", "ninfer", "vllm"} {
-		opts = append(opts, richSelectOption[string]{Value: family, Label: engineFamilyTitle(family, family)})
+		opts = append(opts, richSelectOption[string]{Value: family, Label: engineFamilyTitle(family, family), Leading: func() {
+			renderBrandEngineIcon(c, family, 14, t.Color.FgPrimary)
+		}})
 	}
 	var maxOptW float32
 	for _, opt := range opts {
@@ -300,12 +307,12 @@ func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIS
 			maxOptW = w
 		}
 	}
-	selectW := min(float32(180), max(float32(132), float32(math.Ceil(float64(maxOptW)))+48))
-	ui.Box(c).Width(selectW).MaxWidthPercent(100).Children(func() {
+	selectW := min(float32(180), max(float32(132), float32(math.Ceil(float64(maxOptW)))+48+14+t.Density.Row))
+	ui.Box(c).Width(selectW).MaxWidthPercent(100).Shrink(0).Children(func() {
 		before := st.engineFilter
 		renderStudioSelect(c, studioSelectSpec[string]{
 			Key: "catalog-engine-select", Name: tr(c, "models.catalog.engine.label"),
-			Selected: &st.engineFilter, Options: opts, MinPopupW: 160,
+			Selected: &st.engineFilter, Options: opts, MinPopupW: 160, Rich: true,
 		})
 		if before != st.engineFilter {
 			st.engineName, st.batchPlanOpen, s.modelLibrary.catalogPage = "", false, 0
@@ -315,21 +322,22 @@ func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIS
 
 func renderCatalogFamilyVariantWell(c *ui.Context, v inferyard.ModelCatalogVariant) {
 	t := tokens(c)
+	detail := c.Theme().Rem(.86)
 	sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
 				truncTextMiddle(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
 				hWrapCenter(c, t.Density.Row, func() {
-					truncTextMiddle(c, starterEngineLabel(core.CatalogVariantEngineFamily(v)), t.Type.ShellDetail, 500, t.Color.FgSecondary, false)
-					mutedNum(c, catalogHumanSize(v.DownloadBytes)).FontSize(t.Type.ShellDetail).SingleLine()
-					truncTextMiddle(c, catalogFitReasonText(c, v.Fit), t.Type.ShellDetail, 400, t.Color.FgTertiary, false)
+					truncTextMiddle(c, starterEngineLabel(core.CatalogVariantEngineFamily(v)), detail, 500, t.Color.FgSecondary, false)
+					mutedNum(c, catalogHumanSize(v.DownloadBytes)).FontSize(detail).SingleLine()
+					truncTextMiddle(c, catalogFitReasonText(c, v.Fit), detail, 400, t.Color.FgTertiary, false)
 				}).FillWidth().MinWidth(0)
 			})
 			ui.Column(c).AlignItems(ui.End).Shrink(0).Gap(1).MinHeight(captionLineHeight(c) * 2).Children(func() {
 				if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
 					truncText(c, fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total), t.Type.Caption, 600, t.Color.FgPrimary, true)
 					if v.Evidence.SpeedTPS != nil {
-						mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(t.Type.ShellDetail).SingleLine()
+						mutedNum(c, fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)).FontSize(detail).SingleLine()
 					}
 				} else {
 					secondaryCaption(c, tr(c, "models.catalog.unmeasured")).SingleLine()
@@ -368,7 +376,7 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 						renderHuggingFaceOnlyBadge(c)
 					}
 					metaText := strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")
-					truncTextMiddle(c, metaText, t.Type.ShellDetail, 400, t.Color.FgTertiary, true).MaxWidthPercent(100)
+					truncTextMiddle(c, metaText, c.Theme().Rem(.86), 400, t.Color.FgSecondary, true).MaxWidthPercent(100)
 				}).FillWidth().MinWidth(0)
 			})
 		})
@@ -378,13 +386,15 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 			summaryText = fam.Summary.ForLocale(locale)
 		}
 		secondaryCaption(c, summaryText).MinHeight(captionLineHeight(c))
-		renderCatalogMemoryBar(c, v.Fit)
-		ui.Spacer(c)
-		renderCatalogFamilyVariantWell(c, v)
+		ui.Column(c).FillWidth().Grow(1).Justify(ui.End).Gap(t.Density.Row).Children(func() {
+			renderCatalogMemoryBar(c, v.Fit)
+			renderCatalogFamilyVariantWell(c, v)
+		})
 
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			varBtn := inlineButton(c, components.ButtonGhost, trf(c, "models.catalog.variants_count", "count", len(fam.Variants)))
-			varBtn.Label(trf(c, "models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants)))
+			label := trf(c, "models.catalog.variants_count", "count", len(fam.Variants))
+			varBtn := sizedIconLabelButton(c, components.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label)
+			varBtn.AlignSelf(ui.Center).Label(trf(c, "models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants)))
 			if varBtn.Clicked() {
 				s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
 			}

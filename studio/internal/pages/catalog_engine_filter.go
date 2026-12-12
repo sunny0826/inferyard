@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"net/url"
 	"slices"
+	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
@@ -37,7 +38,7 @@ func (s *viewState) renderSupportedModelsButton(c *ui.Context, group engineFamil
 	if _, ok := engineFamilyTitles[group.FamilyID]; !ok {
 		return
 	}
-	inlineButton(c, components.ButtonGhost, tr(c, "models.engine.action.supported_models")).
+	trailingIconButton(c, components.ButtonSecondary, tr(c, "models.engine.action.supported_models"), remixicon.ArrowRight).AlignSelf(ui.Center).
 		Label(trf(c, "models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))).
 		OnClick(func() { s.browseModels(group.FamilyID, name) })
 }
@@ -46,9 +47,17 @@ func (s *viewState) renderCatalogVersionFilter(c *ui.Context, st *modelCatalogUI
 	if st.engineName == "" {
 		return
 	}
-	sizedIconLabelButton(c, components.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, st.engineName).
-		MaxWidthPercent(100).Label(trf(c, "models.catalog.engine.clear_version", "name", st.engineName)).
-		OnClick(func() { st.engineName, s.modelLibrary.catalogPage = "", 0 })
+	label := st.engineName
+	if eng, ok := s.findEngineAsset(st.engineName); ok {
+		eng = s.engineAssetForCompat(eng)
+		if version := core.EngineDisplayVersion(eng); version != "" {
+			label = strings.Join(nonEmptyStrings(core.EngineVariantLabel(eng), version), " ")
+		}
+	}
+	btn := sizedIconLabelButton(c, components.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, label).
+		MaxWidth(c.Theme().Rem(16)).AlignSelf(ui.Center).Label(trf(c, "models.catalog.engine.clear_version", "name", st.engineName))
+	studioTooltipVisual(c, btn, st.engineName)
+	btn.OnClick(func() { st.engineName, s.modelLibrary.catalogPage = "", 0 })
 }
 
 // A group matches any ready installation. If checks are still pending or all
