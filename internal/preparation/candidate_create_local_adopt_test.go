@@ -106,7 +106,7 @@ func TestCandidateCreateLocalLiveAdoptionAndSymlinkPath(t *testing.T) {
 func TestCandidateCreateLocalStrataQwen4EffortPreserved(t *testing.T) {
 	tmp := t.TempDir()
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
-	strataPy, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot)
+	strataPy, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot, hostTestSystem())
 	strataRootReal, _ := evidence.ResolvePathStrict(strataRoot)
 	strataExeReal, _ := evidence.ResolvePathStrict(strataExe)
 	termDirReal, _ := evidence.ResolvePathStrict(termDir)

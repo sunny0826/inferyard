@@ -8,6 +8,7 @@ import (
 	"math"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strconv"
 	"strings"
 	"unicode/utf8"
@@ -347,7 +348,7 @@ func isUsableBinary(p, system string) bool {
 	if err != nil || !info.Mode().IsRegular() {
 		return false
 	}
-	if system == "Windows" {
+	if system == "Windows" || runtime.GOOS == "windows" {
 		return true
 	}
 	return info.Mode().Perm()&0o111 != 0

@@ -195,14 +195,14 @@ func AbsolutePreserveLinks(p string) (string, error) {
 // ResolvePath mirrors Python Path(p).resolve(strict=False): resolves symlinks
 // left-to-right before applying ".." and tolerates non-existent trailing segments.
 func ResolvePath(p string) (string, error) {
-	return resolvePathMode(p, false)
+	return withOnDiskNames(resolvePathMode(p, false))
 }
 
 // ResolvePathStrict mirrors Python Path(p).resolve(strict=True): resolves
 // symlinks left-to-right before applying ".." and requires every traversed
 // component to exist.
 func ResolvePathStrict(p string) (string, error) {
-	return resolvePathMode(p, true)
+	return withOnDiskNames(resolvePathMode(p, true))
 }
 
 func resolvePathMode(p string, strict bool) (string, error) {

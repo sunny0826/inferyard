@@ -247,6 +247,13 @@ func collectExtraTargets(ctx context.Context, extraPaths []string) (llamaPaths, 
 	return llamaPaths, omlxPaths, venvTargets
 }
 
+var extraStandaloneNames = map[string]string{
+	"llama-server":     "llama-cpp",
+	"llama-server.exe": "llama-cpp",
+	"omlx":             "omlx",
+	"omlx-cli":         "omlx",
+}
+
 func collectExtraFile(raw string, llamaPaths, omlxPaths *[]string, venvTargets *[]venvTarget) {
 	parentRaw, baseName := splitParentBaseRaw(raw)
 	if baseName == "" || baseName == "." || baseName == ".." {
@@ -258,18 +265,26 @@ func collectExtraFile(raw string, llamaPaths, omlxPaths *[]string, venvTargets *
 	if hasParent {
 		targetPath = filepath.Join(parentResolved, baseName)
 	}
-	switch {
-	case name == "llama-server":
+	switch extraStandaloneNames[name] {
+	case "llama-cpp":
 		*llamaPaths = append(*llamaPaths, targetPath)
-	case name == "omlx" || name == "omlx-cli":
+		return
+	case "omlx":
 		*omlxPaths = append(*omlxPaths, targetPath)
+		return
+	}
+	if hasParent {
+		collectExtraFileVenv(name, targetPath, parentResolved, venvTargets)
+	}
+}
+
+func collectExtraFileVenv(name, targetPath, parentResolved string, venvTargets *[]venvTarget) {
+	switch {
 	case isPythonBinaryName(name):
-		if hasParent {
-			*venvTargets = append(*venvTargets, venvTarget{dir: envRootForPython(targetPath), preferred: targetPath})
-		}
-	case hasParent && isPythonEnvDir(filepath.Dir(parentResolved)):
+		*venvTargets = append(*venvTargets, venvTarget{dir: envRootForPython(targetPath), preferred: targetPath})
+	case isPythonEnvDir(filepath.Dir(parentResolved)):
 		*venvTargets = append(*venvTargets, venvTarget{dir: filepath.Dir(parentResolved)})
-	case hasParent && isPythonEnvDir(parentResolved):
+	case isPythonEnvDir(parentResolved):
 		*venvTargets = append(*venvTargets, venvTarget{dir: parentResolved})
 	}
 }
@@ -282,44 +297,14 @@ func collectExtraDir(ctx context.Context, p string, llamaPaths, omlxPaths *[]str
 		*venvTargets = append(*venvTargets, venvTarget{dir: p})
 		return
 	}
-	for _, item := range []struct {
-		rel  string
-		dest *[]string
-	}{
-		{"llama-server", llamaPaths},
-		{"omlx", omlxPaths},
-		{"omlx-cli", omlxPaths},
-	} {
-		if ctxCancelled(ctx) {
-			return
-		}
-		for _, cand := range []string{filepath.Join(p, item.rel), filepath.Join(p, "bin", item.rel)} {
-			if isRegularFile(cand) {
-				*item.dest = append(*item.dest, cand)
-			}
-		}
-	}
-	if ctxCancelled(ctx) {
+	if !collectExtraDirStandalone(ctx, p, llamaPaths, omlxPaths) {
 		return
 	}
 	if appCLI := filepath.Join(p, "Contents", "MacOS", "omlx-cli"); isRegularFile(appCLI) {
 		*omlxPaths = append(*omlxPaths, appCLI)
 	}
-	for _, pyCand := range []string{
-		filepath.Join(p, "python"),
-		filepath.Join(p, "bin", "python"),
-		filepath.Join(p, "Scripts", "python.exe"),
-		filepath.Join(p, "python.exe"),
-	} {
-		if ctxCancelled(ctx) {
-			return
-		}
-		if isRegularFile(pyCand) {
-			envRoot := envRootForPython(pyCand)
-			if isPythonEnvDir(envRoot) {
-				*venvTargets = append(*venvTargets, venvTarget{dir: envRoot, preferred: pyCand})
-			}
-		}
+	if !collectExtraDirPythons(ctx, p, venvTargets) {
+		return
 	}
 	for _, child := range childDirs(ctx, p, "", true) {
 		if ctxCancelled(ctx) {
@@ -329,6 +314,48 @@ func collectExtraDir(ctx context.Context, p string, llamaPaths, omlxPaths *[]str
 			*venvTargets = append(*venvTargets, venvTarget{dir: child})
 		}
 	}
+}
+
+func collectExtraDirStandalone(ctx context.Context, p string, llamaPaths, omlxPaths *[]string) bool {
+	for _, item := range []struct {
+		rel  string
+		dest *[]string
+	}{
+		{"llama-server", llamaPaths},
+		{"llama-server.exe", llamaPaths},
+		{"omlx", omlxPaths},
+		{"omlx-cli", omlxPaths},
+	} {
+		if ctxCancelled(ctx) {
+			return false
+		}
+		for _, cand := range []string{filepath.Join(p, item.rel), filepath.Join(p, "bin", item.rel)} {
+			if isRegularFile(cand) {
+				*item.dest = append(*item.dest, cand)
+			}
+		}
+	}
+	return !ctxCancelled(ctx)
+}
+
+func collectExtraDirPythons(ctx context.Context, p string, venvTargets *[]venvTarget) bool {
+	for _, pyCand := range []string{
+		filepath.Join(p, "python"),
+		filepath.Join(p, "bin", "python"),
+		filepath.Join(p, "Scripts", "python.exe"),
+		filepath.Join(p, "python.exe"),
+	} {
+		if ctxCancelled(ctx) {
+			return false
+		}
+		if !isRegularFile(pyCand) {
+			continue
+		}
+		if envRoot := envRootForPython(pyCand); isPythonEnvDir(envRoot) {
+			*venvTargets = append(*venvTargets, venvTarget{dir: envRoot, preferred: pyCand})
+		}
+	}
+	return true
 }
 
 func omlxScriptVenv(p, resolved string) (venvTarget, bool) {
