@@ -140,19 +140,21 @@ func TestOverheadABBAv1v2v3AndParity(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			outRoot := filepath.Join(t.TempDir(), "overhead-"+tc.name)
 			opts := OverheadOptions{
-				PlanPath:         planDir,
-				TrialID:          trialID,
-				ToleranceRatio:   0.9,
-				MaxWallSeconds:   60.0,
-				OutputRoot:       outRoot,
-				CommonObserver:   tc.common,
-				BoundaryObserver: tc.boundary,
-				LockPath:         lockPath,
-				StatePath:        statePath,
-				PreflightFn:      env.mockPreflight(),
-				EnvironmentFn:    mockEnvSnapshot,
-				DisableGPU:       true,
-				DisableSensors:   true,
+				PlanPath:          planDir,
+				TrialID:           trialID,
+				ToleranceRatio:    0.9,
+				MaxWallSeconds:    60.0,
+				OutputRoot:        outRoot,
+				CommonObserver:    tc.common,
+				BoundaryObserver:  tc.boundary,
+				LockPath:          lockPath,
+				StatePath:         statePath,
+				PreflightFn:       env.mockPreflight(),
+				ResourceCollector: overheadTestCollector,
+				ProcRoot:          env.fakeLinuxProcRoot(t),
+				EnvironmentFn:     mockEnvSnapshot,
+				DisableGPU:        true,
+				DisableSensors:    true,
 			}
 			if tc.wantExtra {
 				opts.FirstEventToleranceRatio = &feTol
@@ -238,13 +240,14 @@ func TestOverheadFailsToleranceReturnsExit3(t *testing.T) {
 	lockPath := filepath.Join(env.lockDir, hostlock.LockFileName)
 	statePath := filepath.Join(env.lockDir, hostlock.StateFileName)
 
+	procRoot := env.fakeLinuxProcRoot(t)
 	makeSampler := func(mode string) SamplerFactoryFunc {
 		return func(sink platforms.TrialSamplerSink, cfg map[string]any, startEnv map[string]any, _ bool) platforms.LiveSampler {
 			mu.Lock()
 			currentMode = mode
 			mu.Unlock()
 			so := platforms.LiveSamplerOptions{
-				Sink: sink, Config: cfg, StartEnvironment: startEnv,
+				Sink: sink, Config: cfg, StartEnvironment: startEnv, ProcRoot: procRoot,
 				DisableGPU: true, DisableSensors: true,
 				EnvironmentFn: func(ctx context.Context, _ map[string]any) (map[string]any, error) {
 					return mockEnvSnapshot(ctx)
@@ -267,6 +270,8 @@ func TestOverheadFailsToleranceReturnsExit3(t *testing.T) {
 		LockPath:          lockPath,
 		StatePath:         statePath,
 		PreflightFn:       env.mockPreflight(),
+		ResourceCollector: overheadTestCollector,
+		ProcRoot:          procRoot,
 		EnvironmentFn:     mockEnvSnapshot,
 		OnSamplerFactory:  makeSampler("on"),
 		OffSamplerFactory: makeSampler("off"),

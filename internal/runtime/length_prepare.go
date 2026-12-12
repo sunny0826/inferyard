@@ -3,7 +3,6 @@ package runtime
 import (
 	"context"
 	"errors"
-	"runtime"
 	"strings"
 	"time"
 
@@ -73,62 +72,10 @@ func PrepareLength(ctx context.Context, opts PrepareLengthOptions) (map[string]a
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	platformOS := opts.PlatformOS
-	if platformOS == "" {
-		platformOS = runtime.GOOS
-	}
-	if platformOS == "windows" && opts.AdapterFactory == nil && opts.PreflightFn == nil {
-		return nil, false, "", &evidence.PreflightError{Code: "windows_phase2_live_not_supported"}
-	}
-	if err := ctx.Err(); err != nil {
+	if err := checkLiveEntry(ctx, opts.PlatformOS, opts.AdapterFactory != nil || opts.PreflightFn != nil); err != nil {
 		return nil, false, "", err
 	}
-	if opts.SpecPath == "" || strings.ContainsRune(opts.SpecPath, '\x00') ||
-		opts.ConfigPath == "" || strings.ContainsRune(opts.ConfigPath, '\x00') {
-		return nil, false, "", evidence.NewEvidenceError("unsafe_evidence_path")
-	}
-	if err := rejectRawOutputSymlink(opts.OutDir); err != nil {
-		return nil, false, "", err
-	}
-
-	specPath, err := evidence.ResolvePath(opts.SpecPath)
-	if err != nil {
-		return nil, false, "", err
-	}
-	configPath, err := evidence.ResolvePath(opts.ConfigPath)
-	if err != nil {
-		return nil, false, "", err
-	}
-	spec, err := evidence.ReadJSONObject(specPath)
-	if err != nil {
-		return nil, false, "", err
-	}
-	parsedSpec, err := parseLengthSpec(spec)
-	if err != nil {
-		return nil, false, "", err
-	}
-
-	loaded, err := config.LoadConfigWithBundle(configPath)
-	if err != nil {
-		return nil, false, "", err
-	}
-	bound, binding, err := BindService(ctx, loaded, ServiceBindOptions{
-		EndpointURL:        opts.EndpointURL,
-		ServerPID:          opts.ServerPID,
-		APIKeyEnv:          opts.APIKeyEnv,
-		ServiceBindingPath: opts.ServiceBinding,
-		ProcessStartTicks:  opts.ProcessStartTicksFn,
-	})
-	if err != nil {
-		return nil, false, "", err
-	}
-	cfg := compactCopyMap(bound.Config)
-	maxTokens, _ := strictInt64(asMap(cfg["generation"])["max_tokens"])
-	ctxSize, _ := strictInt64(asMap(cfg["conditions"])["context_size"])
-	if parsedSpec.targetTokens+parsedSpec.toleranceTokens+maxTokens > ctxSize {
-		return nil, false, "", &evidence.PreflightError{Code: "declared_length_context_budget_exceeded"}
-	}
-	secret, err := resolveSecret(cfg)
+	in, err := loadPrepareLengthInputs(ctx, opts)
 	if err != nil {
 		return nil, false, "", err
 	}
@@ -142,26 +89,18 @@ func PrepareLength(ctx context.Context, opts PrepareLengthOptions) (map[string]a
 		return nil, false, "", &evidence.PreflightError{Code: "length_preparation_requires_clean_service"}
 	}
 
-	svc, err := prepareLengthService(ctx, cfg, bound.Bundle, spec, secret, opts)
+	svc, err := prepareLengthService(ctx, in.cfg, in.bound.Bundle, in.spec, in.secret, opts)
 	if err != nil {
 		return nil, false, "", err
 	}
 	defer func() { _ = svc.adapter.Close() }()
 
-	if err := ctx.Err(); err != nil {
-		return nil, false, "", err
-	}
-	outDir, err := createFreshOutputDir(opts.OutDir, []string{specPath, bound.Source})
+	outDir, err := initPrepareLengthOutput(ctx, opts.OutDir, in, svc)
 	if err != nil {
-		return nil, false, "", err
-	}
-	idWithFiles := compactCopyMap(svc.identity)
-	idWithFiles["files"] = fileIdentitiesToMaps(svc.files)
-	if err := writePrepareLengthInitialArtifacts(outDir, spec, cfg, binding, svc.props, idWithFiles); err != nil {
 		return nil, false, outDir, err
 	}
 
-	fitRes, err := runLengthSearch(ctx, outDir, cfg, parsedSpec, svc, opts.WallTimeoutOverride)
+	fitRes, err := runLengthSearch(ctx, outDir, in.cfg, in.parsedSpec, svc, opts.WallTimeoutOverride)
 	if err != nil {
 		return nil, false, outDir, err
 	}
@@ -169,6 +108,92 @@ func PrepareLength(ctx context.Context, opts PrepareLengthOptions) (map[string]a
 		return nil, false, outDir, err
 	}
 	return finalizePrepareLengthOutputs(outDir, fitRes, opts.SourceIdentity)
+}
+
+type prepareLengthInputs struct {
+	specPath   string
+	spec       map[string]any
+	parsedSpec parsedLengthSpec
+	bound      *config.LoadedConfig
+	binding    map[string]any
+	cfg        map[string]any
+	secret     string
+}
+
+func initPrepareLengthOutput(ctx context.Context, rawOut string, in *prepareLengthInputs, svc *preparedLengthService) (string, error) {
+	if err := ctx.Err(); err != nil {
+		return "", err
+	}
+	outDir, err := createFreshOutputDir(rawOut, []string{in.specPath, in.bound.Source})
+	if err != nil {
+		return "", err
+	}
+	idWithFiles := compactCopyMap(svc.identity)
+	idWithFiles["files"] = fileIdentitiesToMaps(svc.files)
+	if err := writePrepareLengthInitialArtifacts(outDir, in.spec, in.cfg, in.binding, svc.props, idWithFiles); err != nil {
+		return outDir, err
+	}
+	return outDir, nil
+}
+
+func readPrepareLengthSpec(opts PrepareLengthOptions) (*prepareLengthInputs, string, error) {
+	if opts.SpecPath == "" || strings.ContainsRune(opts.SpecPath, '\x00') ||
+		opts.ConfigPath == "" || strings.ContainsRune(opts.ConfigPath, '\x00') {
+		return nil, "", evidence.NewEvidenceError("unsafe_evidence_path")
+	}
+	if err := rejectRawOutputSymlink(opts.OutDir); err != nil {
+		return nil, "", err
+	}
+	specPath, err := evidence.ResolvePath(opts.SpecPath)
+	if err != nil {
+		return nil, "", err
+	}
+	configPath, err := evidence.ResolvePath(opts.ConfigPath)
+	if err != nil {
+		return nil, "", err
+	}
+	spec, err := evidence.ReadJSONObject(specPath)
+	if err != nil {
+		return nil, "", err
+	}
+	parsedSpec, err := parseLengthSpec(spec)
+	if err != nil {
+		return nil, "", err
+	}
+	return &prepareLengthInputs{specPath: specPath, spec: spec, parsedSpec: parsedSpec}, configPath, nil
+}
+
+func loadPrepareLengthInputs(ctx context.Context, opts PrepareLengthOptions) (*prepareLengthInputs, error) {
+	in, configPath, err := readPrepareLengthSpec(opts)
+	if err != nil {
+		return nil, err
+	}
+	loaded, err := config.LoadConfigWithBundle(configPath)
+	if err != nil {
+		return nil, err
+	}
+	bound, binding, err := BindService(ctx, loaded, ServiceBindOptions{
+		EndpointURL:        opts.EndpointURL,
+		ServerPID:          opts.ServerPID,
+		APIKeyEnv:          opts.APIKeyEnv,
+		ServiceBindingPath: opts.ServiceBinding,
+		ProcessStartTicks:  opts.ProcessStartTicksFn,
+	})
+	if err != nil {
+		return nil, err
+	}
+	cfg := compactCopyMap(bound.Config)
+	maxTokens, _ := strictInt64(asMap(cfg["generation"])["max_tokens"])
+	ctxSize, _ := strictInt64(asMap(cfg["conditions"])["context_size"])
+	if in.parsedSpec.targetTokens+in.parsedSpec.toleranceTokens+maxTokens > ctxSize {
+		return nil, &evidence.PreflightError{Code: "declared_length_context_budget_exceeded"}
+	}
+	secret, err := resolveSecret(cfg)
+	if err != nil {
+		return nil, err
+	}
+	in.bound, in.binding, in.cfg, in.secret = bound, binding, cfg, secret
+	return in, nil
 }
 
 type preparedLengthService struct {

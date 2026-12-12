@@ -64,7 +64,7 @@ func buildOverheadProtocol(
 	intervalMS, _ := strictInt64(asMap(loaded.Config["telemetry"])["interval_ms"])
 	collector := opts.ResourceCollector
 	if collector == "" {
-		collector = platforms.ResourceCollectorID("")
+		collector = platforms.ResourceCollectorID(opts.ProcRoot)
 	}
 	var firstEventTol, engineRateTol, blockGapTol any
 	if opts.FirstEventToleranceRatio != nil {
@@ -190,6 +190,7 @@ func overheadSamplerFactory(mode string, opts OverheadOptions) SamplerFactoryFun
 			StartEnvironment: startEnv,
 			StartTicksFn:     opts.ProcessStartTicksFn,
 			ClockNS:          opts.ClockNS,
+			ProcRoot:         opts.ProcRoot,
 			DisableGPU:       opts.DisableGPU,
 			DisableSensors:   opts.DisableSensors,
 		}
@@ -277,6 +278,44 @@ func formatOverheadResult(result map[string]any, outRoot string) RunResult {
 		Limitations:  toStringSlice(result["limitations"]),
 		Details:      result,
 	}
+}
+
+func checkLiveEntry(ctx context.Context, platformOS string, customHooks bool) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if platformOS == "" {
+		platformOS = runtime.GOOS
+	}
+	if platformOS == "windows" && !customHooks {
+		return &evidence.PreflightError{Code: "windows_phase2_live_not_supported"}
+	}
+	return nil
+}
+
+func loadOverheadTrial(opts OverheadOptions) (*config.FrozenPlan, map[string]any, *config.LoadedConfig, error) {
+	if opts.PlanPath == "" || strings.ContainsRune(opts.PlanPath, '\x00') {
+		return nil, nil, nil, evidence.NewEvidenceError("unsafe_evidence_path")
+	}
+	if err := rejectRawOutputSymlink(opts.OutputRoot); err != nil {
+		return nil, nil, nil, err
+	}
+	planFile, err := resolvePlanFilePath(opts.PlanPath)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	frozen, err := config.ReadFrozenPlan(planFile)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	if err := requireExecutionSupport(frozen.Plan, frozen.Workloads); err != nil {
+		return nil, nil, nil, err
+	}
+	trial, loaded, err := resolveOverheadTrial(frozen, opts.TrialID)
+	if err != nil {
+		return nil, nil, nil, err
+	}
+	return frozen, trial, loaded, nil
 }
 
 func rejectRawOutputSymlink(raw string) error {

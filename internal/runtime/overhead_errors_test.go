@@ -43,17 +43,19 @@ func TestOverheadCancellationMidRun(t *testing.T) {
 
 	outRoot := filepath.Join(t.TempDir(), "overhead-cancel")
 	res := ExecuteOverhead(ctx, OverheadOptions{
-		PlanPath:       planDir,
-		TrialID:        trialID,
-		ToleranceRatio: 0.5,
-		MaxWallSeconds: 60.0,
-		OutputRoot:     outRoot,
-		LockPath:       lockPath,
-		StatePath:      statePath,
-		PreflightFn:    env.mockPreflight(),
-		EnvironmentFn:  mockEnvSnapshot,
-		DisableGPU:     true,
-		DisableSensors: true,
+		PlanPath:          planDir,
+		TrialID:           trialID,
+		ToleranceRatio:    0.5,
+		MaxWallSeconds:    60.0,
+		OutputRoot:        outRoot,
+		LockPath:          lockPath,
+		StatePath:         statePath,
+		PreflightFn:       env.mockPreflight(),
+		ResourceCollector: overheadTestCollector,
+		ProcRoot:          env.fakeLinuxProcRoot(t),
+		EnvironmentFn:     mockEnvSnapshot,
+		DisableGPU:        true,
+		DisableSensors:    true,
 	})
 	if res.ExitCode != 130 || res.Status != "interrupted" || res.Completeness != "incomplete" {
 		t.Fatalf("expected exit 130 interrupted incomplete, got %+v", res)
@@ -122,12 +124,14 @@ func TestOverheadOutputDirAndValidationErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	res := ExecuteOverhead(context.Background(), OverheadOptions{
-		PlanPath:       planDir,
-		TrialID:        trialID,
-		ToleranceRatio: 0.1,
-		MaxWallSeconds: 10.0,
-		OutputRoot:     existingDir,
-		PreflightFn:    env.mockPreflight(),
+		PlanPath:          planDir,
+		TrialID:           trialID,
+		ToleranceRatio:    0.1,
+		MaxWallSeconds:    10.0,
+		OutputRoot:        existingDir,
+		PreflightFn:       env.mockPreflight(),
+		ResourceCollector: overheadTestCollector,
+		ProcRoot:          env.fakeLinuxProcRoot(t),
 	})
 	if res.ExitCode != 4 || res.Status != "error" || len(res.Limitations) != 1 || res.Limitations[0] != "io_error" {
 		t.Fatalf("existing dir expected exit 4 io_error, got %+v", res)
@@ -140,12 +144,14 @@ func TestOverheadOutputDirAndValidationErrors(t *testing.T) {
 		t.Fatal(err)
 	}
 	symRes := ExecuteOverhead(context.Background(), OverheadOptions{
-		PlanPath:       planDir,
-		TrialID:        trialID,
-		ToleranceRatio: 0.1,
-		MaxWallSeconds: 10.0,
-		OutputRoot:     symOut,
-		PreflightFn:    env.mockPreflight(),
+		PlanPath:          planDir,
+		TrialID:           trialID,
+		ToleranceRatio:    0.1,
+		MaxWallSeconds:    10.0,
+		OutputRoot:        symOut,
+		PreflightFn:       env.mockPreflight(),
+		ResourceCollector: overheadTestCollector,
+		ProcRoot:          env.fakeLinuxProcRoot(t),
 	})
 	if symRes.ExitCode != 4 || len(symRes.Limitations) != 1 || symRes.Limitations[0] != "unsafe_evidence_symlink" {
 		t.Fatalf("symlink output expected unsafe_evidence_symlink, got %+v", symRes)
@@ -153,14 +159,16 @@ func TestOverheadOutputDirAndValidationErrors(t *testing.T) {
 
 	// Conflicting observer flags.
 	bothRes := ExecuteOverhead(context.Background(), OverheadOptions{
-		PlanPath:         planDir,
-		TrialID:          trialID,
-		ToleranceRatio:   0.1,
-		MaxWallSeconds:   10.0,
-		OutputRoot:       filepath.Join(t.TempDir(), "both"),
-		CommonObserver:   true,
-		BoundaryObserver: true,
-		PreflightFn:      env.mockPreflight(),
+		PlanPath:          planDir,
+		TrialID:           trialID,
+		ToleranceRatio:    0.1,
+		MaxWallSeconds:    10.0,
+		OutputRoot:        filepath.Join(t.TempDir(), "both"),
+		CommonObserver:    true,
+		BoundaryObserver:  true,
+		PreflightFn:       env.mockPreflight(),
+		ResourceCollector: overheadTestCollector,
+		ProcRoot:          env.fakeLinuxProcRoot(t),
 	})
 	if bothRes.ExitCode != 4 || len(bothRes.Limitations) != 1 || bothRes.Limitations[0] != "invalid_overhead_observer_mode" {
 		t.Fatalf("conflicting observers unexpected: %+v", bothRes)
@@ -176,6 +184,8 @@ func TestOverheadOutputDirAndValidationErrors(t *testing.T) {
 		MaxWallSeconds:           10.0,
 		OutputRoot:               filepath.Join(t.TempDir(), "extra"),
 		PreflightFn:              env.mockPreflight(),
+		ResourceCollector:        overheadTestCollector,
+		ProcRoot:                 env.fakeLinuxProcRoot(t),
 	})
 	if extraRes.ExitCode != 4 || len(extraRes.Limitations) != 1 || extraRes.Limitations[0] != "first_event_overhead_requires_boundary_observer" {
 		t.Fatalf("extra without boundary unexpected: %+v", extraRes)
@@ -218,12 +228,14 @@ func TestOverheadRejectsDurationWorkloadAndWallBudget(t *testing.T) {
 	}
 	durTrial := firstTrialIDFromPlan(t, durPlan)
 	durRes := ExecuteOverhead(context.Background(), OverheadOptions{
-		PlanPath:       durPlan,
-		TrialID:        durTrial,
-		ToleranceRatio: 0.1,
-		MaxWallSeconds: 10.0,
-		OutputRoot:     filepath.Join(t.TempDir(), "dur-out"),
-		PreflightFn:    env.mockPreflight(),
+		PlanPath:          durPlan,
+		TrialID:           durTrial,
+		ToleranceRatio:    0.1,
+		MaxWallSeconds:    10.0,
+		OutputRoot:        filepath.Join(t.TempDir(), "dur-out"),
+		PreflightFn:       env.mockPreflight(),
+		ResourceCollector: overheadTestCollector,
+		ProcRoot:          env.fakeLinuxProcRoot(t),
 	})
 	if durRes.ExitCode != 4 || len(durRes.Limitations) != 1 || durRes.Limitations[0] != "overhead_requires_fixed_workload" {
 		t.Fatalf("duration workload expected overhead_requires_fixed_workload, got %+v", durRes)
@@ -237,17 +249,19 @@ func TestOverheadRejectsDurationWorkloadAndWallBudget(t *testing.T) {
 		return false
 	}
 	wallRes := ExecuteOverhead(context.Background(), OverheadOptions{
-		PlanPath:       fixedPlan,
-		TrialID:        fixedTrial,
-		ToleranceRatio: 0.5,
-		MaxWallSeconds: 0.12,
-		OutputRoot:     filepath.Join(t.TempDir(), "wall-out"),
-		LockPath:       filepath.Join(env.lockDir, hostlock.LockFileName),
-		StatePath:      filepath.Join(env.lockDir, hostlock.StateFileName),
-		PreflightFn:    env.mockPreflight(),
-		EnvironmentFn:  mockEnvSnapshot,
-		DisableGPU:     true,
-		DisableSensors: true,
+		PlanPath:          fixedPlan,
+		TrialID:           fixedTrial,
+		ToleranceRatio:    0.5,
+		MaxWallSeconds:    0.12,
+		OutputRoot:        filepath.Join(t.TempDir(), "wall-out"),
+		LockPath:          filepath.Join(env.lockDir, hostlock.LockFileName),
+		StatePath:         filepath.Join(env.lockDir, hostlock.StateFileName),
+		PreflightFn:       env.mockPreflight(),
+		ResourceCollector: overheadTestCollector,
+		ProcRoot:          env.fakeLinuxProcRoot(t),
+		EnvironmentFn:     mockEnvSnapshot,
+		DisableGPU:        true,
+		DisableSensors:    true,
 	})
 	if wallRes.ExitCode != 3 || wallRes.Status != "not_passed" || wallRes.Completeness != "incomplete" {
 		t.Fatalf("wall budget exhaustion unexpected: %+v", wallRes)

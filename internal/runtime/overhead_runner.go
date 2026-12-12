@@ -4,8 +4,6 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"runtime"
-	"strings"
 	"time"
 
 	"inferyard/internal/config"
@@ -42,6 +40,7 @@ type OverheadOptions struct {
 	ProcessStartTicksFn func(pid int) (int64, error)
 	ClockNS             func() int64
 	ResourceCollector   string
+	ProcRoot            string
 	PlatformOS          string
 	SourceIdentity      string
 	DisableGPU          bool
@@ -67,35 +66,10 @@ func RunOverhead(ctx context.Context, opts OverheadOptions) (map[string]any, str
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	platformOS := opts.PlatformOS
-	if platformOS == "" {
-		platformOS = runtime.GOOS
-	}
-	if platformOS == "windows" && !hasOverheadCustomHooks(opts) {
-		return nil, "", &evidence.PreflightError{Code: "windows_phase2_live_not_supported"}
-	}
-	if err := ctx.Err(); err != nil {
+	if err := checkLiveEntry(ctx, opts.PlatformOS, hasOverheadCustomHooks(opts)); err != nil {
 		return nil, "", err
 	}
-	if opts.PlanPath == "" || strings.ContainsRune(opts.PlanPath, '\x00') {
-		return nil, "", evidence.NewEvidenceError("unsafe_evidence_path")
-	}
-	if err := rejectRawOutputSymlink(opts.OutputRoot); err != nil {
-		return nil, "", err
-	}
-
-	planFile, err := resolvePlanFilePath(opts.PlanPath)
-	if err != nil {
-		return nil, "", err
-	}
-	frozen, err := config.ReadFrozenPlan(planFile)
-	if err != nil {
-		return nil, "", err
-	}
-	if err := requireExecutionSupport(frozen.Plan, frozen.Workloads); err != nil {
-		return nil, "", err
-	}
-	trial, loaded, err := resolveOverheadTrial(frozen, opts.TrialID)
+	frozen, trial, loaded, err := loadOverheadTrial(opts)
 	if err != nil {
 		return nil, "", err
 	}

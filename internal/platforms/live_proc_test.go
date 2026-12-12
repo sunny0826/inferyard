@@ -140,7 +140,7 @@ func TestLiveProcInspectSelfAndChild(t *testing.T) {
 	}
 
 	base := t.TempDir()
-	realDir := filepath.Join(base, "real dir with spaces ")
+	realDir := filepath.Join(base, " real dir with spaces")
 	if err := os.MkdirAll(realDir, 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}

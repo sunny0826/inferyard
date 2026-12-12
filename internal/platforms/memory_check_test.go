@@ -36,18 +36,9 @@ func TestMemoryWorkerHelperProcess(t *testing.T) {
 		os.Exit(0)
 	case "hang_after_host":
 		memTestIgnoreAllTermSignals()
-		_ = memEmitLine(os.Stdout, "host", map[string]any{
-			"memory_total":     memReading(int64(16*1024*1024*1024), memMacOSMemTotalSource, nil),
-			"memory_available": memReading(int64(8*1024*1024*1024), memMacOSMemAvailSource, nil),
-			"total_pids":       10,
-		})
-		_ = memEmitLine(os.Stdout, "process", map[string]any{
-			"pid": 100, "start_identity": int64(1000), "parent_pid": 0,
-			"parent_start_identity": nil, "parent_identity_missing_reason": nil,
-			"name": "worker", "uid": os.Getuid(), "executable": "/usr/local/bin/worker",
-			"bundle": nil, "rss": memReading(int64(4096), memMacOSRSSSource, nil),
-			"missing_reason": nil,
-		})
+		host, proc := memTestHangAfterHostLines()
+		_ = memEmitLine(os.Stdout, "host", host)
+		_ = memEmitLine(os.Stdout, "process", proc)
 		time.Sleep(30 * time.Second)
 		os.Exit(0)
 	case "error":
@@ -57,6 +48,32 @@ func TestMemoryWorkerHelperProcess(t *testing.T) {
 		os.Exit(1)
 	default:
 		os.Exit(2)
+	}
+}
+
+func memTestHangAfterHostLines() (map[string]any, map[string]any) {
+	if runtime.GOOS == "windows" {
+		return map[string]any{
+				"total_pids":       10,
+				"memory_total":     memReading(int64(16*1024*1024*1024), memWindowsMemTotalSource, nil),
+				"memory_available": memReading(int64(8*1024*1024*1024), memWindowsMemAvailSource, nil),
+				"caller_owner":     nil,
+				"caller_session":   nil,
+				"collector_pid":    os.Getpid(),
+				"system_root":      `C:\Windows`,
+			},
+			memTestWinRow(100, 0, int64(1000), nil, "worker.exe", nil, nil, `C:\Tools\worker.exe`, nil, 4096, 2048)
+	}
+	return map[string]any{
+		"memory_total":     memReading(int64(16*1024*1024*1024), memMacOSMemTotalSource, nil),
+		"memory_available": memReading(int64(8*1024*1024*1024), memMacOSMemAvailSource, nil),
+		"total_pids":       10,
+	}, map[string]any{
+		"pid": 100, "start_identity": int64(1000), "parent_pid": 0,
+		"parent_start_identity": nil, "parent_identity_missing_reason": nil,
+		"name": "worker", "uid": os.Getuid(), "executable": "/usr/local/bin/worker",
+		"bundle": nil, "rss": memReading(int64(4096), memMacOSRSSSource, nil),
+		"missing_reason": nil,
 	}
 }
 

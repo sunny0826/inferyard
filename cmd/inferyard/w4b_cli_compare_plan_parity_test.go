@@ -185,10 +185,10 @@ func TestW4bComparePlan(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	goOut := filepath.Join(tmp, "deep", "go-plan ")
+	goOut := filepath.Join(tmp, "deep", " go-plan")
 	goOutArg := goOut
 	if runtime.GOOS != "windows" {
-		goOutArg = symLink + "/../go-plan "
+		goOutArg = symLink + "/../ go-plan"
 	}
 	goCode, goStdout, goStderr := runCLI(t, root, env, goBin,
 		"compare-plan", "--left-config", leftCfg, "--right-config", rightCfg, "--bundle", bndPath, "--out", goOutArg)
