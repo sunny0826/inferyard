@@ -1,5 +1,18 @@
 # Changelog
 
+## 0.0.51
+
+- feat(studio): recommend compatible engines and models for each machine (#527)
+- fix(studio): bring benchmark images back in line with Studio themes (#526)
+- feat(studio): enlarge benchmark image previews and clarify rankings (#525)
+- feat(studio): share sealed benchmark results in one click (#524)
+- fix(studio): pass through clicks on transparent notification stack areas (#521)
+- fix(windows): align path resolution and engine detection with Windows hosts (#522)
+- fix(runtime): honor cancellation before Windows rejection and port runtime fixtures (#523)
+- feat(community): attach model title, quantization and publisher to submissions (#519)
+- feat(community): attach inspected zh-svg-pelican SVG outputs to community submissions (#518)
+- fix(provisioning): ignore PAX global headers when extracting tar archives (#517)
+
 ## 0.0.50
 
 - fix(provisioning,remotenode): retry transient Windows staged renames and align fallback context-speed GPU offload (#515)
