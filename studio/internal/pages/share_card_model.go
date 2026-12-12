@@ -303,6 +303,27 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 	if selectedIndex < 0 || selectedIndex >= len(runs) {
 		selectedIndex = 0
 	}
+	entries, selected := shareCardBatchEntries(loc, runs, selectedIndex)
+	first := runs[selectedIndex]
+	allowed := []shareCardTemplate{shareTemplateQwenGrid}
+	if shareCardCountParetoPoints(entries) >= 2 {
+		allowed = append(allowed, shareTemplatePareto)
+	}
+	if len(shareCardRankMetrics(entries)) > 0 {
+		allowed = append(allowed, shareTemplateLeaderboard)
+	}
+	allowed = append(allowed, shareTemplateSingle)
+	return shareCardSpec{
+		SelectedRun: &selected, Title: l10n.T(loc, "share_card.title.batch"),
+		Subtitle: l10n.Tf(loc, "share_card.subtitle.batch", "count", len(runs)), BundleLabel: strings.TrimSpace(first.Facets.BundleLabel),
+		Hardware: shareCardHardwareFromMachine(first.Profile.Machine, fallbackHW), DateLabel: shareCardDateFromRunID(first.Source.RunID),
+		DefaultTemplate: shareTemplateQwenGrid, AllowedTemplates: allowed, Entries: entries,
+		SuggestedFilename: shareCardFilename("inferyard-batch", selected.Name),
+	}
+}
+
+// Keep the selected run's original label for its single-run card.
+func shareCardBatchEntries(loc string, runs []core.ReportRun, selectedIndex int) ([]shareCardEntry, shareCardEntry) {
 	facets := analyzeReportBatch(runs)
 	var selected shareCardEntry
 	entries := make([]shareCardEntry, 0, len(runs))
@@ -328,20 +349,5 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 		copy(entries[1:selectedIndex+1], entries[:selectedIndex])
 		entries[0] = sel
 	}
-	first := runs[selectedIndex]
-	allowed := []shareCardTemplate{shareTemplateQwenGrid}
-	if shareCardCountParetoPoints(entries) >= 2 {
-		allowed = append(allowed, shareTemplatePareto)
-	}
-	if len(shareCardRankMetrics(entries)) > 0 {
-		allowed = append(allowed, shareTemplateLeaderboard)
-	}
-	allowed = append(allowed, shareTemplateSingle)
-	return shareCardSpec{
-		SelectedRun: &selected, Title: l10n.T(loc, "share_card.title.batch"),
-		Subtitle: l10n.Tf(loc, "share_card.subtitle.batch", "count", len(runs)), BundleLabel: strings.TrimSpace(first.Facets.BundleLabel),
-		Hardware: shareCardHardwareFromMachine(first.Profile.Machine, fallbackHW), DateLabel: shareCardDateFromRunID(first.Source.RunID),
-		DefaultTemplate: shareTemplateQwenGrid, AllowedTemplates: allowed, Entries: entries,
-		SuggestedFilename: shareCardFilename("inferyard-batch", selected.Name),
-	}
+	return entries, selected
 }

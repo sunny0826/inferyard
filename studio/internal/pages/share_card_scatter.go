@@ -65,13 +65,13 @@ func drawParetoScatterChart(c *ui.Context, pal shareCardPalette, entries []share
 	if len(pts) < 2 {
 		return
 	}
-	bounds := computeParetoBounds(pts)
+	metric := shareCardBatchSpeedMetric(entries)
 	ui.Box(c).FillWidth().Height(pick(portrait, float32(380), float32(430))).Draw(func(p *ui.Painter, r ui.Rect) {
-		paintParetoScatterChart(p, r, pal, pts, bounds, loc, shareCardBatchSpeedMetric(entries))
+		paintParetoScatterChart(p, r, pal, pts, loc, metric)
 	})
 }
 
-func paintParetoScatterChart(p *ui.Painter, r ui.Rect, pal shareCardPalette, pts []paretoPoint, bounds paretoPlotBounds, loc, metric string) {
+func paintParetoScatterChart(p *ui.Painter, r ui.Rect, pal shareCardPalette, pts []paretoPoint, loc, metric string) {
 	const padL, padR, padT, padB float32 = 52, 34, 30, 46
 	plotW, plotH := r.W-padL-padR, r.H-padT-padB
 	if plotW <= 80 || plotH <= 80 {
@@ -79,7 +79,7 @@ func paintParetoScatterChart(p *ui.Painter, r ui.Rect, pal shareCardPalette, pts
 	}
 	frame := &paretoPlotFrame{
 		r: r, plotX: r.X + padL, plotY: r.Y + padT,
-		plotW: plotW, plotH: plotH, bounds: bounds,
+		plotW: plotW, plotH: plotH, bounds: computeParetoBounds(pts),
 	}
 	frame.drawGridAndAxes(p, pal, loc, metric)
 	frame.reservePointCircles(pts)

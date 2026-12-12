@@ -141,6 +141,30 @@ func TestShareCardCategoryCoverageAndHiddenDetails(t *testing.T) {
 	}
 }
 
+func TestShareCardCategoryPanelsCompareLikeForLike(t *testing.T) {
+	entries := []shareCardEntry{
+		{Categories: []shareCardCategory{
+			{ID: "math", Passed: 3, Total: 8},
+			{ID: "qa", Passed: 4, Total: 5},
+		}},
+		{Categories: []shareCardCategory{{ID: "qa", Passed: 0, Total: 5}}},
+		{Categories: []shareCardCategory{{ID: "math", Passed: 3, Total: 4}}},
+	}
+	_, panels := buildQwenPanels(l10n.LanguageEn, entries)
+	if len(panels) != 2 {
+		t.Fatalf("expected two categories, got %d", len(panels))
+	}
+	math, qa := panels[0], panels[1]
+	if math.Max != 100 || math.Subtitle != "%" || math.Values[0] == nil || *math.Values[0] != 37.5 ||
+		math.Values[1] != nil || math.Values[2] == nil || *math.Values[2] != 75 {
+		t.Fatalf("different totals need percentages with the missing run left blank: %+v", math)
+	}
+	if qa.Max != 5 || qa.Values[0] == nil || *qa.Values[0] != 4 ||
+		qa.Values[1] == nil || *qa.Values[1] != 0 || qa.Values[2] != nil {
+		t.Fatalf("matching totals need raw counts including zero: %+v", qa)
+	}
+}
+
 func TestShareCardRanksOnlyComparableRuns(t *testing.T) {
 	entries := []shareCardEntry{
 		{Name: "a", DecodeTPS: ptr(20.0), ScorePct: ptr(80.0)},

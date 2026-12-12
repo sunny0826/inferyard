@@ -100,81 +100,92 @@ func renderShareCardFooter(c *ui.Context, pal shareCardPalette, spec shareCardSp
 }
 
 func buildQwenPanels(loc string, entries []shareCardEntry) (metrics, categories []qwenMetricPanel) {
-	var panels []qwenMetricPanel
-	addIfAny := func(title, sub string, minCeil, fixedMax float64, fixedTicks []float64, fmtFn func(float64) string, extract func(shareCardEntry) *float64) {
-		vals, maxV, count := make([]*float64, len(entries)), 0.0, 0
+	addIfAny := func(panel qwenMetricPanel, minCeil float64, extract func(shareCardEntry) *float64) {
+		panel.Values = make([]*float64, len(entries))
+		var maxV float64
+		var hasValue bool
 		for i, e := range entries {
 			if v := extract(e); v != nil {
-				vals[i], count, maxV = v, count+1, max(maxV, *v)
+				panel.Values[i], maxV, hasValue = v, max(maxV, *v), true
 			}
 		}
-		if count == 0 {
+		if !hasValue {
 			return
 		}
-		ceil, ticks := fixedMax, fixedTicks
-		if ceil <= 0 {
-			ceil, ticks = niceAxisScale(maxV, minCeil)
+		if panel.Max == 0 {
+			panel.Max, panel.Ticks = niceAxisScale(maxV, minCeil)
 		}
-		panels = append(panels, qwenMetricPanel{Title: title, Subtitle: sub, Max: ceil, Ticks: ticks, Values: vals, Format: fmtFn})
+		panel.Format = formatQwenDecimal
+		metrics = append(metrics, panel)
 	}
-	fmtOne := func(v float64) string { return fmt.Sprintf("%.1f", v) }
-	fmtInt := func(v float64) string { return fmt.Sprintf("%.0f", v) }
+	speedUnit := l10n.T(loc, "share_card.unit.tps_higher")
+	addIfAny(qwenMetricPanel{
+		Title: l10n.T(loc, "common.metric.score"), Subtitle: l10n.T(loc, "share_card.unit.score_pct"),
+		Max: 100, Ticks: []float64{100, 75, 50, 25},
+	}, 0, func(e shareCardEntry) *float64 { return e.ScorePct })
+	addIfAny(qwenMetricPanel{Title: l10n.T(loc, "common.metric.decode_speed"), Subtitle: speedUnit},
+		10, func(e shareCardEntry) *float64 { return e.DecodeTPS })
+	addIfAny(qwenMetricPanel{Title: l10n.T(loc, "common.metric.output_throughput"), Subtitle: speedUnit},
+		10, func(e shareCardEntry) *float64 { return e.OutputTPS })
+	addIfAny(qwenMetricPanel{Title: l10n.T(loc, "common.metric.process_memory"), Subtitle: l10n.T(loc, "share_card.unit.gib_lower")},
+		8, func(e shareCardEntry) *float64 { return e.PeakMemGiB })
 
-	addIfAny(l10n.T(loc, "common.metric.score"), l10n.T(loc, "share_card.unit.score_pct"), 100, 100, []float64{100, 75, 50, 25}, fmtOne, func(e shareCardEntry) *float64 { return e.ScorePct })
-	addIfAny(l10n.T(loc, "common.metric.decode_speed"), l10n.T(loc, "share_card.unit.tps_higher"), 10, 0, nil, fmtOne, func(e shareCardEntry) *float64 { return e.DecodeTPS })
-	addIfAny(l10n.T(loc, "common.metric.output_throughput"), l10n.T(loc, "share_card.unit.tps_higher"), 10, 0, nil, fmtOne, func(e shareCardEntry) *float64 { return e.OutputTPS })
-	addIfAny(l10n.T(loc, "common.metric.process_memory"), l10n.T(loc, "share_card.unit.gib_lower"), 8, 0, nil, fmtOne, func(e shareCardEntry) *float64 { return e.PeakMemGiB })
-
-	var catOrder []string
-	type catSummary struct {
-		label      string
-		total      int64
-		mixedTotal bool
+	categories = buildQwenCategoryPanels(entries)
+	if len(metrics) < 4 || len(categories) == 0 {
+		addIfAny(qwenMetricPanel{Title: l10n.T(loc, "common.metric.median_latency"), Subtitle: l10n.T(loc, "share_card.unit.sec_lower")},
+			1, func(e shareCardEntry) *float64 { return e.LatencyP50Sec })
 	}
-	catMeta := map[string]*catSummary{}
-	for _, e := range entries {
+	return metrics, categories
+}
+
+func formatQwenDecimal(v float64) string { return fmt.Sprintf("%.1f", v) }
+
+func buildQwenCategoryPanels(entries []shareCardEntry) []qwenMetricPanel {
+	type group struct {
+		label  string
+		total  int64
+		mixed  bool
+		scores []shareCardCategory
+	}
+	byID := make(map[string]*group)
+	var ordered []*group
+	for i, e := range entries {
 		for _, cat := range e.Categories {
 			if cat.Total <= 0 {
 				continue
 			}
-			if existing, ok := catMeta[cat.ID]; !ok {
-				catMeta[cat.ID] = &catSummary{label: cat.Label, total: cat.Total}
-				catOrder = append(catOrder, cat.ID)
-			} else if existing.total != cat.Total {
-				existing.mixedTotal = true
+			g := byID[cat.ID]
+			if g == nil {
+				g = &group{label: cat.Label, total: cat.Total, scores: make([]shareCardCategory, len(entries))}
+				byID[cat.ID] = g
+				ordered = append(ordered, g)
 			}
+			g.scores[i] = cat
+			g.mixed = g.mixed || cat.Total != g.total
 		}
 	}
-	if len(panels) < 4 || len(catOrder) == 0 {
-		addIfAny(l10n.T(loc, "common.metric.median_latency"), l10n.T(loc, "share_card.unit.sec_lower"), 1, 0, nil, fmtOne, func(e shareCardEntry) *float64 { return e.LatencyP50Sec })
-	}
-	metrics, panels = panels, nil
-	for _, cid := range catOrder {
-		meta := catMeta[cid]
-		if meta.mixedTotal {
-			addIfAny(meta.label, "%", 100, 100, nil, fmtOne, func(e shareCardEntry) *float64 {
-				for _, cat := range e.Categories {
-					if cat.ID == cid && cat.Total > 0 {
-						v := float64(cat.Passed) * 100 / float64(cat.Total)
-						return &v
-					}
-				}
-				return nil
-			})
-			continue
+	var panels []qwenMetricPanel
+	for _, g := range ordered {
+		panel := qwenMetricPanel{
+			Title: g.label, Subtitle: fmt.Sprintf("/ %d", g.total), Max: float64(g.total),
+			Values: make([]*float64, len(entries)), Format: func(v float64) string { return fmt.Sprintf("%.0f", v) },
 		}
-		tot := float64(meta.total)
-		addIfAny(meta.label, fmt.Sprintf("/ %d", meta.total), tot, tot, nil, fmtInt, func(e shareCardEntry) *float64 {
-			for _, cat := range e.Categories {
-				if cat.ID == cid && cat.Total > 0 {
-					v := float64(cat.Passed)
-					return &v
-				}
+		if g.mixed {
+			panel.Subtitle, panel.Max, panel.Format = "%", 100, formatQwenDecimal
+		}
+		for i, cat := range g.scores {
+			if cat.Total <= 0 {
+				continue
 			}
-			return nil
-		})
+			value := float64(cat.Passed)
+			if g.mixed {
+				value = value * 100 / float64(cat.Total)
+			}
+			panel.Values[i] = &value
+		}
+		panels = append(panels, panel)
 	}
-	return metrics, panels
+	return panels
 }
 
 func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCardSpec, loc string, portrait bool) {

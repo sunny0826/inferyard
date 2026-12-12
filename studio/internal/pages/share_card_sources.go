@@ -121,7 +121,7 @@ func shareCardCompareCategories(loc string, cases []core.ReportCompareCase) ([]s
 	return left, right
 }
 
-func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
+func shareCardSweepEntries(rec core.SweepRecord) []shareCardEntry {
 	metric := core.SweepDisplayMetric(rec)
 	var entries []shareCardEntry
 	for _, it := range rec.Items {
@@ -150,9 +150,14 @@ func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
 		}
 		return cmpDescFloatPtr(a.speedForMetric(metric), b.speedForMetric(metric))
 	})
-	if len(entries) > 0 && !entries[0].Hero {
+	if len(entries) > 0 {
 		entries[0].Hero = true
 	}
+	return entries
+}
+
+func buildSweepShareCard(loc string, rec core.SweepRecord) shareCardSpec {
+	entries := shareCardSweepEntries(rec)
 	allowed := []shareCardTemplate{shareTemplateQwenGrid}
 	if len(shareCardRankMetrics(entries)) > 0 {
 		allowed = []shareCardTemplate{shareTemplateLeaderboard, shareTemplateQwenGrid}
