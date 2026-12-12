@@ -48,6 +48,9 @@ type SubmissionPayload struct {
 	SourceManifestSHA256 string          `json:"source_manifest_sha256"`
 	ArtifactID           string          `json:"artifact_id"`
 	ModelSourceRef       string          `json:"model_source_ref"`
+	ModelTitle           string          `json:"model_title,omitempty"`
+	ModelQuantization    string          `json:"model_quantization,omitempty"`
+	ModelPublisher       string          `json:"model_publisher,omitempty"`
 	BindingConfidence    string          `json:"binding_confidence"`
 	Engine               string          `json:"engine"`
 	Backend              string          `json:"backend"`
