@@ -8,7 +8,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/inferyard"
 )
 
 func modelCardGridColumns(c *ui.Context, count int) int {
@@ -134,14 +133,40 @@ func renderModelCardSpecRow(c *ui.Context, formatBadge string, specs []string) {
 	}).FillWidth()
 }
 
+const installedModelIconSize = 36
+
 type installedModelCardOpts struct {
 	key, title, iconHint, summaryText, sizeVal string
 	selected, summaryWarn, useCatalogMeta      bool
 	showFormat                                 bool
 	model                                      core.ModelAsset
+	engines                                    modelEngineChoices
 	catalogMatch                               *core.CatalogEntry
 	homepages                                  []modelHomepageLink
 	headerBadge, middleBody, footerActions     func()
+}
+
+func renderInstalledModelTitle(c *ui.Context, opts installedModelCardOpts) {
+	t := tokens(c)
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
+		titleNatW, _ := c.MeasureText(0, ui.Span{Text: opts.title, Size: t.Type.Body, Weight: 700})
+		hWrapCenter(c, 6, func() {
+			titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
+				Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
+			if opts.summaryText != "" && !opts.summaryWarn && len(opts.engines.ready)+len(opts.engines.install) > 0 {
+				studioTooltipVisual(c, titleEl, opts.title+"\n"+opts.summaryText)
+			} else {
+				studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
+			}
+			if opts.headerBadge != nil {
+				opts.headerBadge()
+			}
+		}).Grow(1).MinWidth(0)
+		if opts.sizeVal != "" {
+			ui.Text(c, opts.sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
+				TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
+		}
+	})
 }
 
 func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelCardOpts) {
@@ -164,34 +189,24 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 
 	modelCardShellLabeled(c, opts.key, opts.title, opts.selected, func() {
 		ui.Row(c).FillWidth().AlignItems(ui.Start).Gap(t.Density.Row).Children(func() {
-			modelIconBox(c, opts.iconHint, 36, modelCardInnerRadius(t))
+			modelIconBox(c, opts.iconHint, installedModelIconSize, modelCardInnerRadius(t))
 			metaCol := ui.Column(c).Grow(1).MinWidth(0).Gap(3)
 			if opts.middleBody != nil {
 				metaCol.Transition(sizeHeightTransition(c))
 			}
 			metaCol.Children(func() {
-				titleNatW, _ := c.MeasureText(0, ui.Span{Text: opts.title, Size: t.Type.Body, Weight: 700})
-				hWrapCenter(c, 6, func() {
-					titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
-						Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
-					if opts.headerBadge != nil {
-						opts.headerBadge()
-					}
-				}).FillWidth().MinWidth(0)
+				renderInstalledModelTitle(c, opts)
 				renderModelCardSpecRow(c, pick(opts.showFormat, core.ModelFormatLabel(m.Format), ""), nonEmptyStrings(params, quant, archVal, ctxVal))
 			})
-			if opts.sizeVal != "" {
-				ui.Text(c, opts.sizeVal).FontWeight(600).FontSize(t.Type.Caption).FontFeatures("tnum").
-					TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
-			}
 		})
-		modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
+		s.renderModelEngines(c, m, opts.engines, opts.catalogMatch)
+		if opts.summaryText != "" && (opts.summaryWarn || !m.Available || len(opts.engines.ready)+len(opts.engines.install) == 0) {
+			modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
+		}
 		if opts.middleBody != nil {
 			opts.middleBody()
 		}
-		ui.Spacer(c)
-		vStack(c, t.Density.Row, func() {
+		ui.Column(c).FillWidth().Grow(1).Justify(ui.End).Gap(t.Density.Row).Children(func() {
 			cardDivider(c)
 			hCenter(c, t.Density.Row, func() {
 				if len(opts.homepages) > 0 {
@@ -206,11 +221,11 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 	})
 }
 
-func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending *pendingAssetDelete) {
-	t := tokens(c)
+func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, inventory modelEngineInventory, pending *pendingAssetDelete) {
+	engines := s.modelEngineChoices(m, inventory)
 	titleText := cmp.Or(strings.TrimSpace(m.Name), modelLabel(m))
 	homepages, catalogMatch := s.installedModelHomepages(m, s.effectiveDownloadSource())
-	summaryText, summaryWarn := localModelSummaryText(c, m), false
+	summaryText, summaryWarn := "", false
 	if !m.Available {
 		if reason := cmp.Or(strings.TrimSpace(deviceLabel(m.Reason)), strings.TrimSpace(m.Reason)); reason != "" {
 			summaryText, summaryWarn = trf(c, "common.unavailable_reason", "reason", reason), true
@@ -225,14 +240,10 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 	s.renderInstalledModelCard(c, installedModelCardOpts{
 		key: "installed-model-card-" + m.Name, title: titleText, iconHint: titleText + " " + s.modelIconHint(m.Name),
 		selected: (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name),
-		model:    m, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, summaryWarn: summaryWarn,
+		model:    m, engines: engines, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, summaryWarn: summaryWarn,
 		sizeVal: sizeVal, useCatalogMeta: true, showFormat: m.Format != "",
 		headerBadge: func() { s.renderModelStandaloneBadge(c, m) },
 		middleBody: func() {
-			_, hasEvidence := s.modelEvidenceFor(m.Name)
-			collapseReveal(c, "installed-model-evidence-"+m.Name, hasEvidence, 0, func() {
-				hCenter(c, t.Density.Row, func() { s.renderModelEvidenceInline(c, m) }).FillWidth()
-			})
 			standaloneSub := s.prepareModelStandaloneSubrow(m)
 			collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, standaloneSub.visible(), 0, func() {
 				s.renderModelStandaloneSubrow(c, m, standaloneSub)
@@ -242,7 +253,9 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 			s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
 			s.modelDeleteActionButton(c, m, pending)
 			modelTaskAction(c, s, m)
-			s.renderModelStandalonePrimaryAction(c, m)
+			if row, _, _, _, _ := s.standaloneRowState(m); row != "" || len(engines.ready)+len(engines.install) == 0 {
+				s.renderModelStandalonePrimaryAction(c, m, len(engines.ready) > 0 || engines.checking)
+			}
 		},
 	})
 }
@@ -257,10 +270,11 @@ func nonEmptyStrings(items ...string) []string {
 	return out
 }
 
-func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapshot, _ inferyard.AssetScan, m core.ModelAsset, pending *pendingAssetDelete) {
+func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapshot, inventory modelEngineInventory, m core.ModelAsset, pending *pendingAssetDelete) {
 	name := cmp.Or(m.Name, remotePathBase(m.Path))
+	engines := s.modelEngineChoices(m, inventory)
 	homepages, catalogMatch := s.remoteInstalledModelHomepages(node, m, s.nodes.remoteModelSource)
-	summaryText := localModelSummaryText(c, m)
+	summaryText := ""
 	if catalogMatch != nil && catalogMatch.Summary != "" {
 		summaryText = catalogMatch.Summary
 	}
@@ -271,7 +285,7 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 	s.renderInstalledModelCard(c, installedModelCardOpts{
 		key: "remote-inst-model-" + m.Path, title: name, iconHint: name,
 		selected: s.serviceParams.open && s.serviceParams.model == name,
-		model:    m, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, sizeVal: sizeVal, showFormat: true,
+		model:    m, engines: engines, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, sizeVal: sizeVal, showFormat: true,
 		headerBadge: func() {
 			if !m.Available {
 				inlineBadge(c, tr(c, "common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
@@ -286,12 +300,6 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 					s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, m.Path, m.DeletePath, m.SizeBytes)
 				})
 			}
-			cardPrimaryIconButton(c, remixicon.Play, tr(c, "nodes.lib.serve_on_node")).
-				Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
-				Disabled(!node.Online || s.busy || !m.Available).OnClick(func() {
-				s.openServiceParamsDrawerForModel(m)
-				s.navigateTo("services", "")
-			})
 		},
 	})
 }

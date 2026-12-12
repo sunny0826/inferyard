@@ -36,6 +36,8 @@
 
 ### 桌面测评（InferYard Studio）
 
+打开「模型 → 推荐」，查看当前机器的推荐组合、预计内存占用和下一步操作。在「已安装」中，点击「比较引擎」查看本机测速或切换引擎，再确认启动。在「引擎」页面，点击引擎组或具体版本旁的「支持的模型」，即可查看该引擎的推荐模型并搜索兼容的下载项。
+
 从 [Releases](https://github.com/sunny0826/inferyard/releases/latest) 下载对应平台的 Studio 安装包（macOS `.dmg`、Windows `.exe` 安装器或 Linux `.tar.gz`）。在 macOS 上打开 `.dmg` 并将 `InferYard Studio.app` 拖入 `Applications` 后，由于当前安装包未签名，首次启动前需在终端执行以下命令清除隔离属性：
 
 ```sh

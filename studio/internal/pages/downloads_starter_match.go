@@ -3,7 +3,6 @@ package pages
 import (
 	"net/url"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"inferyard/studio/internal/core"
@@ -213,7 +212,7 @@ func matchSingleFileStarterByBase(reg core.Registry, u *url.URL) (core.ModelAsse
 		return core.ModelAsset{}, false
 	}
 	for _, m := range reg.Models {
-		if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(filepath.Base(strings.TrimSpace(m.Path)), base)) {
+		if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(remotePathBase(strings.TrimSpace(m.Path)), base)) {
 			return m, true
 		}
 	}
@@ -480,20 +479,5 @@ func (s *viewState) launchStarterOption(opt starterOption, configure bool) {
 		s.openServiceParamsDrawerForNew()
 		return
 	}
-	ctxSize := opt.RecommendedContext
-	if ctxSize <= 0 {
-		ctxSize = s.recommendedStandaloneContext(model)
-	}
-	if ctxSize <= 0 {
-		ctxSize = 8192
-	}
-	if model.ContextLength != nil && *model.ContextLength > 0 && ctxSize > *model.ContextLength {
-		ctxSize = *model.ContextLength
-	}
-	extraArgs := append([]string(nil), opt.RecommendedArgs...)
-	if configure {
-		s.openServiceParamsDrawerForPreset(core.ServicePreset{Model: model.Name, Engine: eng.Name, ContextSize: ctxSize, ExtraArgs: extraArgs})
-		return
-	}
-	s.launchOrRestartService(core.StandaloneStartRequest{Model: model.Name, Engine: eng.Name, ContextSize: ctxSize, ExtraArgs: extraArgs}, "")
+	s.launchStarterPair(opt, model, eng, configure)
 }

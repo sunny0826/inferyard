@@ -198,7 +198,7 @@ func TestDefaultEnginePropagatesToServicesModelsBenchmarksAndHistoryRerun(t *tes
 	if len(opts) != 3 || opts[0].Value != "Strata · v0.2.28" || opts[1].Value != "Strata · v0.2.29" || opts[2].Value != "Strata · v0.2.26" {
 		t.Fatalf("unexpected standaloneEngineOptions order: %+v", opts)
 	}
-	if got := s.defaultStandaloneEngine(model, opts); got != "Strata · v0.2.28" {
+	if got := firstStandaloneEngine(opts); got != "Strata · v0.2.28" {
 		t.Fatalf("defaultStandaloneEngine = %q, want Strata · v0.2.28", got)
 	}
 	if got := s.resolveCompatibleEngineForModel(model.Name); got != "Strata · v0.2.28" {

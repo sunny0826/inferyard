@@ -37,7 +37,9 @@ func TestMlxLMStandalonePairingAndContextReuse(t *testing.T) {
 	}
 
 	strataModel := core.ModelAsset{Name: "pack-only", Format: "strata_pack", Available: true}
-	tt := testUI(func(c *ui.Context) { s.renderModelStandalonePrimaryAction(c, strataModel) }, 800, 200)
+	tt := testUI(func(c *ui.Context) {
+		s.renderModelStandalonePrimaryAction(c, strataModel, len(s.standaloneEngineOptions(strataModel)) > 0)
+	}, 800, 200)
 	tt.Frame()
 	if btn := requireRole(t, tt, ui.RoleButton, l10n.TR("common.start")+" · "+strataModel.Name); !btn.Disabled || btn.Description != l10n.TR("models.serve.drawer.no_engine") {
 		t.Fatalf("expected incompatible model start button disabled with no_engine reason, got %+v", btn)
@@ -62,7 +64,7 @@ func TestStandaloneEngineFilteringAndDefaults(t *testing.T) {
 	if len(opts) != 2 || opts[0].Value != "llama-eligible" || opts[1].Value != "ps-ok" {
 		t.Fatalf("unexpected GGUF engine options: %+v", opts)
 	}
-	if def := s.defaultStandaloneEngine(gguf, opts); def != "llama-eligible" {
+	if def := firstStandaloneEngine(opts); def != "llama-eligible" {
 		t.Fatalf("default engine=%q want llama-eligible", def)
 	}
 	dirOpts := s.standaloneEngineOptions(core.ModelAsset{Name: "hf-dir", Format: "directory", Available: true})
@@ -258,11 +260,11 @@ func TestStrataAndNInferCommandPreviewDefaultsAndStarterSourceURLMatch(t *testin
 	if got := s.defaultServiceEngineChoice(); got != llamaEng.Name {
 		t.Fatalf("defaultServiceEngineChoice() = %q, want %q", got, llamaEng.Name)
 	}
-	if got := s.defaultStandaloneEngine(gemmaGGUF, s.standaloneEngineOptions(gemmaGGUF)); got != llamaEng.Name {
-		t.Fatalf("defaultStandaloneEngine(gemma4) = %q, want %q", got, llamaEng.Name)
+	if got := firstStandaloneEngine(s.standaloneEngineOptions(gemmaGGUF)); got != llamaEng.Name {
+		t.Fatalf("firstStandaloneEngine(gemma4) = %q, want %q", got, llamaEng.Name)
 	}
-	if got := s.defaultStandaloneEngine(mlxDir, s.standaloneEngineOptions(mlxDir)); got != mlxEng.Name {
-		t.Fatalf("defaultStandaloneEngine(mlxDir) = %q, want %q", got, mlxEng.Name)
+	if got := firstStandaloneEngine(s.standaloneEngineOptions(mlxDir)); got != mlxEng.Name {
+		t.Fatalf("firstStandaloneEngine(mlxDir) = %q, want %q", got, mlxEng.Name)
 	}
 
 	s.serviceParams.engine = strataEng.Name

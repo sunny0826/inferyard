@@ -100,6 +100,8 @@ func TestPageScrollAboutCopyAndEnglishPlurals(t *testing.T) {
 		{"update.workload.runs_only", []any{"runs", 1}, []any{"runs", 2}, "1 benchmark task", "2 benchmark tasks", nil},
 		{"update.workload.downloads_only", []any{"downloads", 1}, []any{"downloads", 2}, "1 download task", "2 download tasks", nil},
 		{"downloads.starter.options_count_badge", []any{"count", 1}, []any{"count", 3}, "1 option", "3 options", nil},
+		{"models.catalog.variants_count", []any{"count", 1}, []any{"count", 2}, "1 variant", "2 variants", nil},
+		{"models.catalog.variants_aria", []any{"count", 1, "model", "Gemma"}, []any{"count", 2, "model", "Gemma"}, "1 variant", "2 variants", []string{"Gemma"}},
 		{"speed.select.spec_summary", []any{"bundle", "zh-context-speed", "samples", 1}, []any{"bundle", "zh-context-speed", "samples", 5}, "1 run", "5 runs", []string{"zh-context-speed"}},
 	} {
 		one := l10n.Tf("en", tc.key, tc.oneKV...)

@@ -123,6 +123,7 @@ func (s *viewState) renderActiveDownloadsCard(c *ui.Context) {
 }
 
 func (s *viewState) renderActiveLibraryDrawers(c *ui.Context) {
+	s.modelEngineDialog(c)
 	if s.remoteView() {
 		node := s.activeNode()
 		s.remoteModelDrawer(c, node, nodeAssetScan(node))
@@ -254,6 +255,8 @@ func (s *viewState) updateActiveEngine(eng core.EngineAsset, upd core.EngineUpda
 }
 
 func (s *viewState) resetTargetTransientSelections() {
+	s.modelCatalog.engineFilter, s.modelCatalog.engineName, s.modelCatalog.drawerOpen = "all", "", false
+	s.modelLibrary.catalogPage = 0
 	s.nodes.catalog, s.nodes.catalogNodeID = nil, ""
 	s.nodes.remoteCustomURL, s.nodes.remoteModelDetails, s.nodes.remoteEngineDetails, s.nodes.remoteEngineUpgradePath = "", "", "", ""
 	s.nodes.remoteEngineUpgradeExplicit = false

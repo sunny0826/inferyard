@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -20,15 +21,16 @@ type modelCatalogUIState struct {
 	snapshotHashes       map[string]string
 	loadingHashes        map[string]string
 	remoteRefreshStarted bool
-	curationFilter  string // "all", "verified", "pending"
-	intentFilter    string // "all", "balanced", "coding", "fast", "quality", "long_context"
-	engineFilter    string // "all", "mlx-lm", "omlx", "llama-cpp", "strata", "ninfer", "vllm"
-	onlyCompatible  bool
-	batchPlanOpen   bool
-	drawerOpen      bool
-	drawerNodeKey   string
-	drawerFamilyID  string
-	drawerVariantID string
+	curationFilter       string // "all", "verified", "pending"
+	intentFilter         string // "all", "balanced", "coding", "fast", "quality", "long_context"
+	engineFilter         string // "all" or an engine family
+	engineName           string // optional installation selected from an expanded engine group
+	onlyCompatible       bool
+	batchPlanOpen        bool
+	drawerOpen           bool
+	drawerNodeKey        string
+	drawerFamilyID       string
+	drawerVariantID      string
 }
 
 func (s *viewState) ensureModelCatalogUI() *modelCatalogUIState {
@@ -66,6 +68,34 @@ func hardwareSnapshotHash(trimmed []byte, cacheFingerprint string) string {
 	return hwKey + "|cache:" + cacheFingerprint
 }
 
+// Filter each fresh snapshot before caching it. Remote asset scans support
+// PolyStrata GGUF files, but managed pack configurations are local to Studio.
+func catalogForTarget(nodeKey string, snap inferyard.ModelCatalogSnapshot) inferyard.ModelCatalogSnapshot {
+	if nodeKey == "" || nodeKey == "local" {
+		return snap
+	}
+	packs := map[string]bool{}
+	families := snap.Families[:0]
+	for _, fam := range snap.Families {
+		fam.Variants = slices.DeleteFunc(fam.Variants, func(v inferyard.ModelCatalogVariant) bool {
+			if v.Format != "strata_pack" {
+				return false
+			}
+			packs[v.ID] = true
+			return true
+		})
+		if len(fam.Variants) > 0 {
+			fam.BestVariant = fam.Variants[0]
+			families = append(families, fam)
+		}
+	}
+	snap.Families = families
+	snap.PendingForHardware = slices.DeleteFunc(snap.PendingForHardware, func(item inferyard.ModelCatalogPendingItem) bool {
+		return packs[item.ArtifactID]
+	})
+	return snap
+}
+
 func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, hwHash string, trimmed []byte) {
 	if s.service == nil || s.ready.CLI.Status != "ok" || (s.win == nil && s.updateWindow == nil) || st.loadingHashes[nodeKey] == hwHash {
 		return
@@ -86,7 +116,7 @@ func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, h
 			}
 			delete(cur.loadingHashes, nodeKey)
 			if err == nil && len(snap.Families) > 0 {
-				cur.snapshots[nodeKey] = snap
+				cur.snapshots[nodeKey] = catalogForTarget(nodeKey, snap)
 				cur.snapshotHashes[nodeKey] = hwHash
 			}
 		})
@@ -101,6 +131,7 @@ func (s *viewState) tryCacheBundledModelCatalog(st *modelCatalogUIState, nodeKey
 	if !ok || len(snap.Families) == 0 {
 		return inferyard.ModelCatalogSnapshot{}, false
 	}
+	snap = catalogForTarget(nodeKey, snap)
 	st.snapshots[nodeKey] = snap
 	st.snapshotHashes[nodeKey] = hwHash
 	delete(st.loadingHashes, nodeKey)
@@ -161,7 +192,7 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	if len(trimmed) == 0 {
 		return inferyard.ModelCatalogSnapshot{}
 	}
-	return core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed)
+	return catalogForTarget(nodeKey, core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed))
 }
 
 func catalogFitStateKind(level string) stateKind {
@@ -190,6 +221,8 @@ func catalogFitLabel(c *ui.Context, level string) string {
 
 func catalogFitReasonText(c *ui.Context, fit inferyard.ModelCatalogFit) string {
 	switch fit.ReasonCode {
+	case "launch_memory":
+		return tr(c, "services.params.memory.over_budget")
 	case "optimal_headroom", "fits_recommended_context", "tight_memory", "hybrid_offload", "cpu_runs", "smaller_tier_available":
 		return tr(c, "models.catalog.reason."+fit.ReasonCode)
 	case "platform_unsupported", "backend_unsupported":
@@ -233,7 +266,7 @@ func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
 	capGiB := float64(fit.MemCapBytes) / float64(1<<30)
 	memText := trf(c, "models.catalog.mem_bar",
 		"used", fmt.Sprintf("%.1f", usedGiB),
-		"cap", fmt.Sprintf("%.0f", capGiB),
+		"cap", fmt.Sprintf("%.1f", capGiB),
 	)
 	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(slotH).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
 	row.Children(func() {
@@ -243,7 +276,7 @@ func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
 				ui.Box(c).Grow(rest).FillHeight()
 			}
 		})
-		mutedNum(c, memText).FontSize(t.Type.ShellDetail).Shrink(0).SingleLine()
+		mutedNum(c, memText).FontSize(c.Theme().Rem(.86)).Shrink(0).SingleLine()
 	})
 	studioTooltip(c, row, memText)
 }

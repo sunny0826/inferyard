@@ -63,11 +63,15 @@ func engineIconBox(c *ui.Context, name string, size, radius float32) {
 }
 
 func enginePillWithHint(c *ui.Context, label, hint string) {
-	t := tokens(c)
 	if strings.TrimSpace(hint) == "" {
 		hint = label
 	}
-	scale := stateScale(c, engineIconKind(hint))
+	engineBadge(c, label, hint, engineIconKind(hint), 400)
+}
+
+func engineBadge(c *ui.Context, label, hint string, kind stateKind, weight int) ui.Element {
+	t := tokens(c)
+	scale := stateScale(c, kind)
 	fontSize := c.Theme().Rem(.86)
 	pill := ui.Row(c).Shrink(0).MaxWidthPercent(100).MinWidth(0).AlignSelf(ui.Center).AlignItems(ui.Center).MinHeight(22).Gap(t.Density.Tight).
 		Padding(t.Density.Tight, t.Density.Row).Radius(t.Radius.Full).Background(scale.SubtleBg).
@@ -75,9 +79,10 @@ func enginePillWithHint(c *ui.Context, label, hint string) {
 	var txtEl ui.Element
 	pill.Children(func() {
 		renderBrandEngineIcon(c, hint, 12, scale.Fg)
-		txtEl = ui.Text(c, label).FontSize(fontSize).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine().TruncateMiddle()
+		txtEl = ui.Text(c, label).FontSize(fontSize).FontWeight(weight).FontFeatures("tnum").TextColor(scale.Fg).MinWidth(0).SingleLine().TruncateMiddle()
 	})
-	tooltipOnParentIfTruncated(c, pill, txtEl, label, fontSize, 400)
+	tooltipOnParentIfTruncated(c, pill, txtEl, label, fontSize, weight)
+	return pill
 }
 
 func (s *viewState) modelIconHint(name string) string {

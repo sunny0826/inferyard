@@ -48,7 +48,7 @@ func (s *viewState) standaloneDrawer(c *ui.Context) {
 		s.verifyTaskEngines()
 		engineOptions := s.standaloneEngineOptions(model)
 		if len(engineOptions) > 0 && !hasSelectOption(engineOptions, s.standalone.engineName) {
-			s.standalone.engineName = s.defaultStandaloneEngine(model, engineOptions)
+			s.standalone.engineName = firstStandaloneEngine(engineOptions)
 		}
 		ctxVal, ctxErr := s.resolvedStandaloneContext(model)
 		budget := s.checkMemoryBudget(model.Name, s.standalone.engineName, pick(ctxVal > 0, ctxVal, int64(8192)), nil)
@@ -240,7 +240,7 @@ func (s *viewState) renderModelStandaloneSubrow(c *ui.Context, m core.ModelAsset
 	})
 }
 
-func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.ModelAsset) {
+func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.ModelAsset, canConfigure bool) {
 	if !m.Available {
 		return
 	}
@@ -270,7 +270,7 @@ func (s *viewState) renderModelStandalonePrimaryAction(c *ui.Context, m core.Mod
 	if reason == "" && s.serveProbing {
 		reason = tr(c, "models.serve.blocked.probing")
 	}
-	if reason == "" && len(s.standaloneEngineOptions(m)) == 0 && s.checks.Checking == 0 && !s.engineVerifyPending {
+	if reason == "" && !canConfigure {
 		reason = tr(c, "models.serve.drawer.no_engine")
 	}
 	if modelRowButtonClicked(c, render, icon, label, m.Name, reason) {

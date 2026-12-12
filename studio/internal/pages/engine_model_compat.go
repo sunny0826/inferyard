@@ -60,7 +60,16 @@ func (s *viewState) engineAssetForCompat(eng core.EngineAsset) core.EngineAsset 
 	if s == nil || s.remoteView() || eng.Name == "" {
 		return eng
 	}
-	return core.EngineWithVerifiedVersion(eng, s.eligibility(eng.Name))
+	el := s.eligibility(eng.Name)
+	if el.State == core.EngineCheckEligible {
+		if eng.Family == "" {
+			eng.Family = el.Family
+		}
+		if backend := core.BackendFromEligibility(el); backend != "" {
+			eng.Backend = backend
+		}
+	}
+	return core.EngineWithVerifiedVersion(eng, el)
 }
 
 func (s *viewState) compatibleStandaloneEngine(model core.ModelAsset, eng core.EngineAsset) bool {

@@ -51,7 +51,7 @@ func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, n
 				Action: func() {
 					hWrapCenter(c, t.Density.Row, func() {
 						button(c, tr(c, "overview.action.view_recommendations")).OnClick(func() { s.modelsTab = modelsTabRecommended })
-						outlineButton(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.modelsTab = modelsTabDownloadable })
+						outlineButton(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.browseModels("all", "") })
 					})
 				},
 			})
@@ -64,20 +64,20 @@ func (s *viewState) renderInstalledModelsResults(c *ui.Context, isRemote bool, n
 		}
 		cols := modelCardGridColumns(c, len(filtered))
 		pageItems, _, totalPages := paginateModelSlice(filtered, &s.modelLibrary.installedPage, modelCardPageSize(cols))
+		engines := s.modelEngineInventory(reg.Engines)
 		grid := ui.Grid(c.Key("library-installed-models-grid")).FillWidth().Columns(cols).Gap(t.Density.CardGap)
 		gridW := containerWidth(c, grid, 0)
 		perCardW := max(float32(220), (gridW-t.Density.CardGap*float32(max(0, cols-1)))/float32(max(1, cols)))
 		grid.Children(func() {
 			withContainerWidthHint(c, perCardW, func() {
 				if isRemote {
-					assets := nodeAssetScan(node)
 					for _, m := range pageItems {
-						s.remoteInstalledModelCard(c, node, assets, m, pending)
+						s.remoteInstalledModelCard(c, node, engines, m, pending)
 					}
 					return
 				}
 				for _, model := range pageItems {
-					s.installedModelCard(c, model, pending)
+					s.installedModelCard(c, model, engines, pending)
 				}
 			})
 		})
@@ -124,7 +124,7 @@ func (s *viewState) renderModelsRecommendedEmpty(c *ui.Context, isRemote bool, n
 		Icon: remixicon.Star, Title: title, Description: desc, Surface: emptySunken,
 		Action: func() {
 			hWrapCenter(c, t.Density.Row, func() {
-				button(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.modelsTab = modelsTabDownloadable })
+				button(c, tr(c, "models.catalog.browse_all")).OnClick(func() { s.browseModels("all", "") })
 				if !isRemote && !s.deviceCollectionBlocked() {
 					outlineButton(c, tr(c, "downloads.starter.redetect")).OnClick(s.refreshDevice)
 				}
@@ -137,12 +137,12 @@ func (s *viewState) renderRecommendedMoreSection(c *ui.Context, more []inferyard
 	t := tokens(c)
 	vStack(c.Key("models-recommended-more-"+opts.nodeKey), t.Density.Row, func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
-			hRow(c, t.Density.Row, func() {
+			hCenter(c, t.Density.Row, func() {
 				heading(c, tr(c, "models.recommended.more_heading"), 2)
 				smBadge(c, fmt.Sprintf("%d", len(more)), stateNeutral, badgeSoft)
 			}).MinWidth(0)
 			if inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
-				s.modelsTab = modelsTabDownloadable
+				s.browseModels("all", "")
 			}
 		})
 		cols := modelCardGridColumns(c, len(more))
@@ -160,13 +160,13 @@ func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, nod
 	opts := s.modelsCatalogOpts(c, isRemote, node)
 	opts.keyPrefix = "models-rec"
 	opts.hideHeading = true
-	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
+	snap := s.launchableSpotlight(s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON))
 
 	hasPrimary := false
 	if snap.Spotlight.Primary != nil {
 		_, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
 	}
-	more := recommendedExtraFamilies(snap)
+	more, _ := s.checkLaunchBudgets(recommendedExtraFamilies(snap), nil)
 	if !hasPrimary && len(more) == 0 {
 		s.renderModelsRecommendedEmpty(c, isRemote, node, opts)
 		return

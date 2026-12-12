@@ -7,7 +7,6 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/egoist/mygo/ui"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/l10n"
 )
@@ -132,11 +131,11 @@ func (s *viewState) matchCatalogEntryForModel(m core.ModelAsset) (core.CatalogEn
 	}
 	candidates := []string{normalize(m.Name), normalize(remotePathBase(m.Path))}
 	for _, entry := range core.Catalog() {
-		if entry.Kind != core.CatalogModel {
+		if entry.Kind != core.CatalogModel || (m.Format != "" && m.Format != modelCatalogFormat(entry)) {
 			continue
 		}
 		entryTitle, entryFile := normalize(modelCatalogTitle(entry)), ""
-		if u, err := url.Parse(entry.URL); err == nil {
+		if u, err := url.Parse(entry.URL); err == nil && u.Path != "" {
 			entryFile = normalize(path.Base(u.Path))
 		}
 		for _, cand := range candidates {
@@ -251,21 +250,6 @@ func inferModelQuantBadge(name string) string {
 		}
 	}
 	return ""
-}
-
-func localModelCompatEngineLabel(format string) string {
-	switch format {
-	case "directory":
-		return "mlx-lm / oMLX / vLLM"
-	case "strata_pack":
-		return "PolyStrata"
-	default:
-		return "llama.cpp"
-	}
-}
-
-func localModelSummaryText(c *ui.Context, m core.ModelAsset) string {
-	return trf(c, "models.card.local_summary", "format", cmp.Or(core.ModelFormatLabel(m.Format), "GGUF"), "engines", localModelCompatEngineLabel(m.Format))
 }
 
 func localModelParentDirName(p string) string {

@@ -138,9 +138,7 @@ func (s *viewState) defaultServiceModelName() string {
 
 func (s *viewState) defaultServiceEngineForModel(modelName string) string {
 	if m, ok := s.findModelAsset(modelName); ok {
-		if opts := s.standaloneEngineOptions(m); len(opts) > 0 {
-			return s.defaultStandaloneEngine(m, opts)
-		}
+		return s.selectedModelEngine(m, s.standaloneEngineOptions(m))
 	}
 	reg := s.activeRegistry()
 	if s.engine != "" {
