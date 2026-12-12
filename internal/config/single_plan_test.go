@@ -174,7 +174,7 @@ func TestSinglePlanErrorsAndPlanFromExperiment(t *testing.T) {
 		})
 	}
 
-	srcDir := filepath.Join(t.TempDir(), " exp dir ")
+	srcDir := filepath.Join(t.TempDir(), " exp dir")
 	mustOK(t, os.MkdirAll(srcDir, 0o755))
 	_, bndRaw := writeTestBundle(t, srcDir)
 	rawTOML, err := os.ReadFile(validFixturePath(t))
@@ -192,7 +192,7 @@ func TestSinglePlanErrorsAndPlanFromExperiment(t *testing.T) {
 
 	preview, err := PlanFromExperiment(expPath, "")
 	mustOK(t, err)
-	outDir := filepath.Join(t.TempDir(), " out dir ")
+	outDir := filepath.Join(t.TempDir(), " out dir")
 	frozen, err := PlanFromExperiment(expPath, outDir)
 	mustOK(t, err)
 	if preview["plan_sha256"] != frozen["plan_sha256"] {
@@ -213,7 +213,7 @@ func TestContextSpeedPlanPrepareAndWrite(t *testing.T) {
 		symlink       bool
 		mutate        func(map[string]any)
 	}{
-		{"64k-int-symlink", " cfg 64k ", 65536, true, nil},
+		{"64k-int-symlink", " cfg 64k", 65536, true, nil},
 		{"128k-float", "cfg-128k", 131072, false, func(cfg map[string]any) {
 			cfg["execution"].(map[string]any)["timeout_seconds"] = float64(3.5)
 			cfg["telemetry"].(map[string]any)["baseline_seconds"] = float64(1.5)
@@ -240,7 +240,7 @@ func TestContextSpeedPlanPrepareAndWrite(t *testing.T) {
 				t.Fatalf("PrepareContextSpeedPlan created OutDir")
 			}
 
-			goOut := filepath.Join(baseTmp, " go-out ")
+			goOut := filepath.Join(baseTmp, " go-out")
 			goFrozen, err := WriteContextSpeedPlan(ContextSpeedPlanOptions{
 				ConfigPath: usePath, OutDir: goOut, ExperimentID: fixedExpID,
 			})

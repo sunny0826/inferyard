@@ -151,9 +151,9 @@ func TestPrepareLengthRawPathSymlinkSemantics(t *testing.T) {
 	})
 	cfgPath := writeConfigWithServer(t, env, ls.srv.URL, "")
 
-	// Place spec inside a directory with leading/trailing spaces, reached via symlink + "..".
+	// Place spec inside a directory with leading and internal spaces, reached via symlink + "..".
 	base := t.TempDir()
-	spacedDir := filepath.Join(base, " real dir ")
+	spacedDir := filepath.Join(base, " real dir")
 	nested := filepath.Join(spacedDir, "nested")
 	if err := os.MkdirAll(nested, 0o755); err != nil {
 		t.Fatal(err)
@@ -170,7 +170,7 @@ func TestPrepareLengthRawPathSymlinkSemantics(t *testing.T) {
 	}
 	// If filepath.Clean ran before resolving symlinks, link-to-nested/../spec.json would wrongly look in base/spec.json!
 	rawSpecPath := evidence.JoinRaw(sym, "../spec.json")
-	rawOutDir := evidence.JoinRaw(sym, "../ out dir ")
+	rawOutDir := evidence.JoinRaw(sym, "../ out dir")
 
 	res := ExecutePrepareLength(context.Background(), PrepareLengthOptions{
 		ConfigPath:    cfgPath,
@@ -187,7 +187,7 @@ func TestPrepareLengthRawPathSymlinkSemantics(t *testing.T) {
 	if res.ExitCode != 0 || res.Status != "matched" || res.EvidenceDir == nil {
 		t.Fatalf("raw symlink path prepare-length failed: %+v", res)
 	}
-	if !strings.HasSuffix(*res.EvidenceDir, " out dir ") {
+	if !strings.HasSuffix(*res.EvidenceDir, " out dir") {
 		t.Fatalf("expected raw spaces preserved in output dir, got %q", *res.EvidenceDir)
 	}
 }

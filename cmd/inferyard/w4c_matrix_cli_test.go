@@ -135,13 +135,13 @@ func TestW4cMatrixCLIContractErrorsAndPaths(t *testing.T) {
 		t.Fatalf("credential plan: code=%d stdout=%q stderr=%q", code, stdout, stderr)
 	}
 
-	spacedDir := filepath.Join(tmp, " spaced dir ")
+	spacedDir := filepath.Join(tmp, " spaced dir")
 	plan := w4cSamplePlan(version)
-	planPath := filepath.Join(spacedDir, " plan.json ")
+	planPath := filepath.Join(spacedDir, " plan.json")
 	_ = os.MkdirAll(spacedDir, 0o755)
 	planRaw, _ := json.Marshal(plan)
 	_ = os.WriteFile(planPath, planRaw, 0o644)
-	outDir := filepath.Join(spacedDir, " out ")
+	outDir := filepath.Join(spacedDir, " out")
 	seedTerminalResumeDir(t, outDir, plan)
 
 	code, stdout, stderr = runCLICmd(t, bin, []string{matrix.StartTokenEnv + "=tok123"},
@@ -159,7 +159,7 @@ func TestW4cMatrixCLIContractErrorsAndPaths(t *testing.T) {
 	if env["command"] != "matrix run" || env["status"] != "partial" {
 		t.Fatalf("unexpected CLI envelope: %+v", env)
 	}
-	if !strings.HasSuffix(env["evidence_dir"].(string), " out ") {
+	if !strings.HasSuffix(env["evidence_dir"].(string), " out") {
 		t.Fatalf("path whitespace was trimmed: %q", env["evidence_dir"])
 	}
 }

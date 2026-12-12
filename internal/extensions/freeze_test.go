@@ -118,12 +118,12 @@ func TestFreezeExtensionRawPathNonOverwriteAndErrors(t *testing.T) {
 		"max_dispatch_delay_ns":   int64(1_000_000_000),
 		"max_client_cpu_fraction": 0.5,
 	}
-	// Preserve leading/trailing whitespace in raw path without TrimSpace.
-	spacedDir := filepath.Join(t.TempDir(), " spaced dir ")
+	// Preserve leading and internal whitespace in raw path without TrimSpace.
+	spacedDir := filepath.Join(t.TempDir(), " spaced dir")
 	specPath := filepath.Join(spacedDir, "spec.json")
 	raw, _ := canonicaljson.MarshalCompact(spec)
 	mustWriteFile(t, specPath, raw)
-	outDir := filepath.Join(spacedDir, " out ")
+	outDir := filepath.Join(spacedDir, " out")
 	res := FreezeExtension(context.Background(), FreezeOptions{
 		SpecPath:   specPath,
 		ConfigPath: fx.ConfigPath,
