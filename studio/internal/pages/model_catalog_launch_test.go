@@ -77,7 +77,10 @@ func TestSupportedModelsRemotePolystrataUsesScannableGGUF(t *testing.T) {
 	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"platform":"Darwin","architecture":"arm64","apple_silicon":true,"memory_total_bytes":137438953472,"memory_available_bytes":103079215104,"gpu":{"devices":[{"vendor":"apple","name":"Apple M4 Max","metal_supported":true}]}}}`)
 	const filename = "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
 	node.AssetsSnapshot.Snapshot = testNodeAssetsJSON("/models",
-		[]inferyard.ScannedModel{{Name: "weights", Path: "/models/" + filename, Format: "gguf", Architecture: ptr("qwen35moe"), Available: true}},
+		[]inferyard.ScannedModel{
+			{Name: "weights", Path: "/models/Qwen3.6-35B-A3B-UD-Q3_K_M.gguf", Format: "gguf", Architecture: ptr("qwen35moe"), Available: true},
+			{Name: "weights", Path: "/models/" + filename, Format: "gguf", Architecture: ptr("qwen35moe"), Available: true},
+		},
 		[]inferyard.ScannedEngine{{Family: "polystrata", Path: "/engine/polystrata", Backend: "metal"}})
 	local := s.modelCatalogSnapshotFor("local", node.DeviceSnapshot.Snapshot)
 	pack, ok := findCatalogFamily(local.Families, "qwen3.8-flash-next")
@@ -100,8 +103,13 @@ func TestSupportedModelsRemotePolystrataUsesScannableGGUF(t *testing.T) {
 	requireTexts(t, tt, l10n.TR("models.catalog.spot.engine_badge"))
 	click(t, tt, l10n.TRf("models.card.launch", "engine", "PolyStrata"))
 	tt.Frame()
-	if !s.serviceParams.open || s.serviceParams.model != "weights" || s.serviceParams.engine != "polystrata" || s.activeNodeID() != "node-a" {
-		t.Fatal("expected launch confirmation for the scanned GGUF on the active node")
+	selected, found := s.findModelAsset(s.serviceParams.model)
+	if !s.serviceParams.open || !found || selected.Path != "/models/"+filename || s.activeNodeID() != "node-a" {
+		t.Fatalf("expected confirmation for Q4 on the active node, got %q", selected.Path)
+	}
+	req, reason := s.parseServiceParamsRequest(selected, found)
+	if reason != "" || req.Model != selected.Name || req.Engine != "polystrata" {
+		t.Fatalf("unexpected remote preset: %q / %q (%s)", req.Model, req.Engine, reason)
 	}
 }
 

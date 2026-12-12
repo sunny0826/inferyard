@@ -278,9 +278,10 @@ func TestSupportedModelsRemoteEngineUsesRemoteBackend(t *testing.T) {
 
 func TestSupportedModelsRemoteDrawerUsesDownloadedModel(t *testing.T) {
 	s := remoteFormTestState("models", true)
+	s.nodes.snapshots[0].Record.Platform = "windows/amd64"
 	s.nodes.snapshots[0].AssetsSnapshot.Parsed = &inferyard.AssetScan{
-		Models:  []inferyard.ScannedModel{{Name: "weights", Path: "/models/small.gguf", Format: "gguf", Available: true}},
-		Engines: []inferyard.ScannedEngine{{Family: "llama-cpp", Backend: "cuda", Path: "/engine/llama-server"}},
+		Models:  []inferyard.ScannedModel{{Name: "weights", Path: `D:\models\small.gguf`, Format: "gguf", Available: true}},
+		Engines: []inferyard.ScannedEngine{{Family: "llama-cpp", Backend: "cuda", Path: `D:\engine\llama-server.exe`}},
 	}
 	st := s.ensureModelCatalogUI()
 	snap := engineTestCatalog()

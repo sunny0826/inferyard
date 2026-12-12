@@ -3,7 +3,6 @@ package pages
 import (
 	"net/url"
 	"path"
-	"path/filepath"
 	"strings"
 
 	"inferyard/studio/internal/core"
@@ -213,7 +212,7 @@ func matchSingleFileStarterByBase(reg core.Registry, u *url.URL) (core.ModelAsse
 		return core.ModelAsset{}, false
 	}
 	for _, m := range reg.Models {
-		if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(filepath.Base(strings.TrimSpace(m.Path)), base)) {
+		if m.Available && (strings.EqualFold(strings.TrimSpace(m.Name), base) || strings.EqualFold(remotePathBase(strings.TrimSpace(m.Path)), base)) {
 			return m, true
 		}
 	}

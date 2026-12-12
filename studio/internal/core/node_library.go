@@ -70,8 +70,12 @@ func remoteModelDeletable(m inferyard.ScannedModel, primaryRoot string) bool {
 }
 
 func projectScannedModels(scanned *inferyard.AssetScan, primaryRoot string, reg *Registry) {
+	names, files := map[string]int{}, map[string]int{}
 	for _, m := range scanned.Models {
-		name := cmp.Or(strings.TrimSpace(m.Name), remotePathBase(m.Path))
+		file := remotePathBase(m.Path)
+		name := cmp.Or(strings.TrimSpace(m.Name), file)
+		names[name]++
+		files[file]++
 		if m.SizeBytes != nil && scanned.TotalModelBytes == nil {
 			reg.TotalModelBytes += *m.SizeBytes
 		}
@@ -80,6 +84,18 @@ func projectScannedModels(scanned *inferyard.AssetScan, primaryRoot string, reg 
 			Architecture: str(m.Architecture), ContextLength: m.ContextLength, Available: m.Available, Reason: str(m.Reason),
 			Path: m.Path, DeletePath: strings.TrimSpace(m.DeletePath), Deletable: remoteModelDeletable(m, primaryRoot),
 		})
+	}
+
+	// The launch preset identifies a model by name. GGUF quantizations often
+	// share general.name, so use the filename when the display name collides.
+	for i := range reg.Models {
+		m := &reg.Models[i]
+		if names[m.Name] > 1 {
+			m.Name = remotePathBase(m.Path)
+			if files[m.Name] > 1 || names[m.Name] > 0 {
+				m.Name = appendPathDisambiguatorHash(m.Name, m.Path, false)
+			}
+		}
 	}
 }
 

@@ -39,6 +39,29 @@ func TestNodeRegistryProjectsModelsEnginesAndRoots(t *testing.T) {
 	}
 }
 
+func TestRemoteServicePreservesQuantizationAcrossScanOrder(t *testing.T) {
+	scan := inferyard.AssetScan{
+		Models: []inferyard.ScannedModel{
+			{Name: "Qwen", Path: "/models/Qwen-Q3.gguf", Format: "gguf", Available: true},
+			{Name: "Qwen", Path: "/models/Qwen-Q4.gguf", Format: "gguf", Available: true},
+			{Name: "Qwen", Path: "/extra/Qwen-Q3.gguf", Format: "gguf", Available: true},
+		},
+		Engines: []inferyard.ScannedEngine{{Family: "polystrata", Path: "/engine/polystrata"}},
+	}
+	node := NodeSnapshot{AssetsSnapshot: AssetsState{Parsed: &scan}}
+	reg := ProjectNodeRegistry(node)
+	for range 2 {
+		for _, choice := range reg.Models {
+			req := StandaloneStartRequest{Model: choice.Name, Engine: reg.Engines[0].Name}
+			got, _, _, _, _, _, _, err := resolveRemoteServiceAssets(node, req)
+			if err != nil || got != choice.Path {
+				t.Fatalf("selected %q, resolved %q (%v)", choice.Path, got, err)
+			}
+		}
+		scan.Models = append(scan.Models[1:], scan.Models[0])
+	}
+}
+
 func TestRemoteNodeWorkspaceSetCachesDownloadDirectory(t *testing.T) {
 	ctx := context.Background()
 	svc, _, peer, _ := newTestNodeEnv(t, "gpu", "windows/amd64", func(p *mockNodePeer) {
