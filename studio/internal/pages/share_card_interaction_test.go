@@ -165,6 +165,28 @@ func TestShareCardCategoryPanelsCompareLikeForLike(t *testing.T) {
 	}
 }
 
+func TestShareCardComparisonLegendPlacement(t *testing.T) {
+	const loc = l10n.LanguageEn
+	spec := buildBatchReportShareCard(loc, sampleBatchRuns(), 1, "")
+	for _, ratio := range []shareCardRatio{shareRatioLandscape, shareRatioPortrait} {
+		opts := shareCardOptions{Template: shareTemplateQwenGrid, Ratio: ratio, Locale: loc}
+		tt := ui.NewTester(func(c *ui.Context) {
+			renderShareCardView(c, spec, opts, nil)
+		}, shareCardCanvasWidth(ratio), shareCardProbeHeight)
+		score := requireFind(t, tt, l10n.T(loc, "common.metric.score"))
+		last := requireFind(t, tt, l10n.T(loc, "share_card.category.structured"))
+		for _, entry := range spec.Entries {
+			key := requireFind(t, tt, entry.Name)
+			if ratio == shareRatioPortrait && key.Y >= score.Y {
+				t.Fatal("portrait readers need the legend before scrolling through the metrics")
+			}
+			if ratio == shareRatioLandscape && key.Y <= last.Y {
+				t.Fatal("landscape legend must follow the category charts")
+			}
+		}
+	}
+}
+
 func TestShareCardRanksOnlyComparableRuns(t *testing.T) {
 	entries := []shareCardEntry{
 		{Name: "a", DecodeTPS: ptr(20.0), ScorePct: ptr(80.0)},
