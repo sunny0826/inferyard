@@ -78,7 +78,7 @@ func (s *viewState) renderInstalledServiceActions(c *ui.Context, svc core.Engine
 	morphingLabelButton(c, "starter-primary-cta", components.ButtonPrimary, sizeMD, tr(c, "overview.rec.action.run_now")).Disabled(!canStart).OnClick(func() { launch(false) })
 }
 
-func (s *viewState) launchStarterPair(opt starterOption, model core.ModelAsset, eng core.EngineAsset, configure bool) {
+func (s *viewState) starterContext(opt starterOption, model core.ModelAsset) int64 {
 	ctxSize := opt.RecommendedContext
 	if ctxSize <= 0 {
 		ctxSize = s.recommendedStandaloneContext(model)
@@ -89,6 +89,11 @@ func (s *viewState) launchStarterPair(opt starterOption, model core.ModelAsset, 
 	if model.ContextLength != nil && *model.ContextLength > 0 && ctxSize > *model.ContextLength {
 		ctxSize = *model.ContextLength
 	}
+	return ctxSize
+}
+
+func (s *viewState) launchStarterPair(opt starterOption, model core.ModelAsset, eng core.EngineAsset, configure bool) {
+	ctxSize := s.starterContext(opt, model)
 	extraArgs := append([]string(nil), opt.RecommendedArgs...)
 	if configure {
 		s.openServiceParamsDrawerForPreset(core.ServicePreset{Model: model.Name, Engine: eng.Name, ContextSize: ctxSize, ExtraArgs: extraArgs})

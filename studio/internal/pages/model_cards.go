@@ -153,7 +153,11 @@ func renderInstalledModelTitle(c *ui.Context, opts installedModelCardOpts) {
 		hWrapCenter(c, 6, func() {
 			titleEl := ui.Text(c, opts.title).Bold().FontSize(t.Type.Body).TextColor(t.Color.FgPrimary).
 				Grow(1).MinWidth(min(float32(140), titleNatW+2)).MaxWidthPercent(100).SingleLine().TruncateMiddle()
-			studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
+			if opts.summaryText != "" && !opts.summaryWarn && len(opts.engines.ready)+len(opts.engines.install) > 0 {
+				studioTooltipVisual(c, titleEl, opts.title+"\n"+opts.summaryText)
+			} else {
+				studioTooltipIfTruncated(c, titleEl, opts.title, opts.title, t.Type.Body, true)
+			}
 			if opts.headerBadge != nil {
 				opts.headerBadge()
 			}
@@ -195,8 +199,8 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 				renderModelCardSpecRow(c, pick(opts.showFormat, core.ModelFormatLabel(m.Format), ""), nonEmptyStrings(params, quant, archVal, ctxVal))
 			})
 		})
-		s.renderModelEngines(c, m, opts.engines)
-		if opts.summaryText != "" {
+		s.renderModelEngines(c, m, opts.engines, opts.catalogMatch)
+		if opts.summaryText != "" && (opts.summaryWarn || !m.Available || len(opts.engines.ready)+len(opts.engines.install) == 0) {
 			modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
 		}
 		if opts.middleBody != nil {
@@ -218,7 +222,6 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 }
 
 func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, inventory modelEngineInventory, pending *pendingAssetDelete) {
-	t := tokens(c)
 	engines := s.modelEngineChoices(m, inventory)
 	titleText := cmp.Or(strings.TrimSpace(m.Name), modelLabel(m))
 	homepages, catalogMatch := s.installedModelHomepages(m, s.effectiveDownloadSource())
@@ -241,10 +244,6 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, invento
 		sizeVal: sizeVal, useCatalogMeta: true, showFormat: m.Format != "",
 		headerBadge: func() { s.renderModelStandaloneBadge(c, m) },
 		middleBody: func() {
-			_, hasEvidence := s.modelEvidenceFor(m.Name)
-			collapseReveal(c, "installed-model-evidence-"+m.Name, hasEvidence, 0, func() {
-				hCenter(c, t.Density.Row, func() { s.renderModelEvidenceInline(c, m) }).FillWidth()
-			})
 			standaloneSub := s.prepareModelStandaloneSubrow(m)
 			collapseReveal(c, "installed-model-standalone-subrow-"+m.Name, standaloneSub.visible(), 0, func() {
 				s.renderModelStandaloneSubrow(c, m, standaloneSub)
@@ -254,7 +253,9 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, invento
 			s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
 			s.modelDeleteActionButton(c, m, pending)
 			modelTaskAction(c, s, m)
-			s.renderModelStandalonePrimaryAction(c, m, len(engines.ready) > 0 || engines.checking)
+			if row, _, _, _, _ := s.standaloneRowState(m); row != "" || len(engines.ready)+len(engines.install) == 0 {
+				s.renderModelStandalonePrimaryAction(c, m, len(engines.ready) > 0 || engines.checking)
+			}
 		},
 	})
 }
@@ -299,12 +300,6 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 					s.openRemoteDeleteConfirm(pending, node.Record.NodeID, "model", name, m.Path, m.DeletePath, m.SizeBytes)
 				})
 			}
-			cardPrimaryIconButton(c, remixicon.Play, tr(c, "nodes.lib.serve_on_node")).
-				Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
-				Disabled(!node.Online || s.busy || !m.Available || len(engines.ready) == 0).OnClick(func() {
-				s.openServiceParamsDrawerForModel(m)
-				s.navigateTo("services", "")
-			})
 		},
 	})
 }

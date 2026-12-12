@@ -191,6 +191,8 @@ func catalogFitLabel(c *ui.Context, level string) string {
 
 func catalogFitReasonText(c *ui.Context, fit inferyard.ModelCatalogFit) string {
 	switch fit.ReasonCode {
+	case "launch_memory":
+		return tr(c, "services.params.memory.over_budget")
 	case "optimal_headroom", "fits_recommended_context", "tight_memory", "hybrid_offload", "cpu_runs", "smaller_tier_available":
 		return tr(c, "models.catalog.reason."+fit.ReasonCode)
 	case "platform_unsupported", "backend_unsupported":
@@ -234,7 +236,7 @@ func renderCatalogMemoryBar(c *ui.Context, fit inferyard.ModelCatalogFit) {
 	capGiB := float64(fit.MemCapBytes) / float64(1<<30)
 	memText := trf(c, "models.catalog.mem_bar",
 		"used", fmt.Sprintf("%.1f", usedGiB),
-		"cap", fmt.Sprintf("%.0f", capGiB),
+		"cap", fmt.Sprintf("%.1f", capGiB),
 	)
 	row := ui.Row(c).FillWidth().MinWidth(0).MinHeight(slotH).Wrap().AlignItems(ui.Center).Gap(t.Density.Row)
 	row.Children(func() {

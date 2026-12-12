@@ -256,7 +256,7 @@ func (s *viewState) openStandaloneDrawer(model core.ModelAsset, prefillLast bool
 			break
 		}
 	}
-	selectedEngine := firstStandaloneEngine(options)
+	selectedEngine := s.selectedModelEngine(model, options)
 	if prefillLast && hasAttempt && attempt.engine != "" && hasSelectOption(options, attempt.engine) {
 		selectedEngine = attempt.engine
 	}

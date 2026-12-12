@@ -80,10 +80,13 @@ func catalogSourcePref(opts unifiedCatalogOpts) string {
 	return "huggingface"
 }
 
-func catalogDownloadButton(c *ui.Context, key string, compact, downloading bool) ui.Element {
+func catalogDownloadButton(c *ui.Context, key string, compact, downloading bool, bytes int64) ui.Element {
 	lbl := tr(c, pick(downloading, "downloads.action.downloading", "downloads.action.download"))
+	if !compact && !downloading && bytes > 0 {
+		lbl = trf(c, "models.catalog.spot.download_size", "size", catalogHumanSize(bytes))
+	}
 	size := pick(compact, sizeSM, sizeMD)
-	variant := pick(downloading, components.ButtonSecondary, components.ButtonPrimary)
+	variant := pick(downloading || compact, components.ButtonSecondary, components.ButtonPrimary)
 	return morphingLabelButton(c, key, variant, size, lbl).AlignSelf(ui.Center)
 }
 
@@ -92,7 +95,7 @@ func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, entry core.Cata
 	req := remoteCatalogModelRequest(entry, sourcePref)
 	downloading := remoteDownloadInFlight(opts.remoteNode, req.Title, req.SourceURL)
 	ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		btn := catalogDownloadButton(c, "cat-dl-remote-"+opts.nodeKey+"-"+entry.ID, compact, downloading)
+		btn := catalogDownloadButton(c, "cat-dl-remote-"+opts.nodeKey+"-"+entry.ID, compact, downloading, entry.Bytes)
 		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
 		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
 		if !downloading && btn.Clicked() {
@@ -155,7 +158,7 @@ func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.Catal
 			return
 		}
 		activeURL := catalogPreferredURL(entry, sourcePref)
-		btn := catalogDownloadButton(c, "cat-dl-local-"+entry.ID, compact, downloading)
+		btn := catalogDownloadButton(c, "cat-dl-local-"+entry.ID, compact, downloading, entry.Bytes)
 		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
 		btn.Disabled(downloading || s.busy || (activeURL == "" && !isPolystrataCatalogEntry(entry)))
 		if !downloading && btn.Clicked() {
@@ -313,7 +316,7 @@ func (s *viewState) renderModelFamilyDrawerBody(c *ui.Context, st *modelCatalogU
 				tertiaryCaption(c, strings.Join(nonEmptyStrings(fam.Publisher, fam.Params, fam.Architecture), " / ")).MinWidth(0).FontFeatures("tnum")
 			})
 			prettyText(c, fam.Summary.ForLocale(locale))
-			renderCatalogMemoryBar(c, sel.Fit)
+			renderCatalogMemoryBar(c, s.catalogLaunchFor(fam, sel).fit)
 			collapseReveal(c, "catalog-drawer-hf-only-"+sel.ID, isHuggingFaceOnlyVariant(sel), 0, func() {
 				compactNotice(c, stateWarning, tr(c, "downloads.model_drawer.hf_only_notice"))
 			})

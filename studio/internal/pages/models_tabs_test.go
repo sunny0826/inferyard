@@ -33,7 +33,7 @@ func TestModelsPageDefaultsToRecommendedAndSwitchesTabs(t *testing.T) {
 		l10n.TR("models.catalog.only_compatible"),
 	)
 
-	// Verify spotlight primary card aligns top & bottom with the side-picks column and contains no middle dot.
+	// One full-width primary choice precedes the quieter alternatives.
 	snap := s.modelCatalogSnapshotFor("local", s.device.Snapshot)
 	if snap.Spotlight.Primary == nil || len(snap.Spotlight.SidePicks) == 0 {
 		t.Fatalf("expected populated spotlight for M3 Max, got %+v", snap.Spotlight)
@@ -49,8 +49,8 @@ func TestModelsPageDefaultsToRecommendedAndSwitchesTabs(t *testing.T) {
 	primaryRect := requireRole(t, tt, ui.RoleGroup, primaryFam.Title).Bounds
 	firstRect := requireRole(t, tt, ui.RoleButton, l10n.TR("models.catalog.spot."+firstPick.Role)+" "+firstFam.Title).Bounds
 	lastRect := requireRole(t, tt, ui.RoleButton, l10n.TR("models.catalog.spot."+lastPick.Role)+" "+lastFam.Title).Bounds
-	if !almostEq(primaryRect.Y, firstRect.Y, 1.0) || !almostEq(primaryRect.Y+primaryRect.H, lastRect.Y+lastRect.H, 1.0) {
-		t.Fatalf("spotlight cards not aligned: primary=%+v firstSide=%+v lastSide=%+v", primaryRect, firstRect, lastRect)
+	if firstRect.Y < primaryRect.Y+primaryRect.H || firstRect.Y > lastRect.Y || primaryRect.W < firstRect.W-2 {
+		t.Fatalf("primary and alternative rows overlap: primary=%+v firstSide=%+v lastSide=%+v", primaryRect, firstRect, lastRect)
 	}
 	assertNoMiddleDot := func(scope string, pageTT *ui.Tester) {
 		t.Helper()

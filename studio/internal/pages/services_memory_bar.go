@@ -203,6 +203,11 @@ func (s *viewState) activeLocalServicesMemoryForPool(hw uiHardwareMemoryInfo, ex
 }
 
 func (s *viewState) estimateLocalMemoryBudgetWithFactor(model, engine string, contextSize int64, gpuLayers *int, kvFactor float64) (core.ServiceMemoryBudget, float64, float64) {
+	m, _ := s.findModelAsset(model)
+	return s.modelMemoryBudget(m.EffectiveMemoryBytes(), model, engine, contextSize, gpuLayers, kvFactor)
+}
+
+func (s *viewState) modelMemoryBudget(memBytes *int64, model, engine string, contextSize int64, gpuLayers *int, kvFactor float64) (core.ServiceMemoryBudget, float64, float64) {
 	forceHost := isUICPUOnlyGPULayers(gpuLayers)
 	hw := s.localHardwareMemoryBudget(forceHost)
 	excludeID := pick(strings.TrimSpace(model) != "" && strings.TrimSpace(engine) != "", core.ServiceIDFor(model, engine), "")
@@ -216,10 +221,8 @@ func (s *viewState) estimateLocalMemoryBudgetWithFactor(model, engine string, co
 	}
 	var weightsGB, kvGB, est float64
 	var estKnown bool
-	if m, ok := s.findModelAsset(model); ok {
-		if memBytes := m.EffectiveMemoryBytes(); memBytes != nil && *memBytes > 0 {
-			weightsGB, kvGB, est, estKnown = estimateModelWeightsAndKVGB(*memBytes, contextSize, kvFactor)
-		}
+	if memBytes != nil && *memBytes > 0 {
+		weightsGB, kvGB, est, estKnown = estimateModelWeightsAndKVGB(*memBytes, contextSize, kvFactor)
 	}
 	remaining := roundUIMemoryGB(max(0.0, availGB-used))
 	known := hwKnown && estKnown

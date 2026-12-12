@@ -38,7 +38,22 @@ func (s *viewState) renderSupportedModelsButton(c *ui.Context, group engineFamil
 	if _, ok := engineFamilyTitles[group.FamilyID]; !ok {
 		return
 	}
-	trailingIconButton(c, components.ButtonSecondary, tr(c, "models.engine.action.supported_models"), remixicon.ArrowRight).AlignSelf(ui.Center).
+	label := tr(c, "models.engine.action.supported_models")
+	opts := s.modelsCatalogOpts(c, s.remoteView(), s.activeNode())
+	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
+	if len(snap.Families) > 0 {
+		filter := modelCatalogUIState{engineFilter: group.FamilyID, engineName: name}
+		engines := s.catalogFilterEngines(&filter)
+		count := 0
+		for _, fam := range snap.Families {
+			if _, ok := catalogFamilyForEngine(fam, group.FamilyID, engines); ok {
+				count++
+			}
+		}
+		label = trf(c, "models.engine.action.supported_count", "count", count)
+	}
+	width := boldStableWidth(c, trf(c, "models.engine.action.supported_count", "count", 99), tokens(c).Type.Caption) + 54
+	trailingIconButton(c, components.ButtonSecondary, label, remixicon.ArrowRight).MinWidth(width).FontFeatures("tnum").AlignSelf(ui.Center).
 		Label(trf(c, "models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))).
 		OnClick(func() { s.browseModels(group.FamilyID, name) })
 }
@@ -58,6 +73,34 @@ func (s *viewState) renderCatalogVersionFilter(c *ui.Context, st *modelCatalogUI
 		MaxWidth(c.Theme().Rem(16)).AlignSelf(ui.Center).Label(trf(c, "models.catalog.engine.clear_version", "name", st.engineName))
 	studioTooltipVisual(c, btn, st.engineName)
 	btn.OnClick(func() { st.engineName, s.modelLibrary.catalogPage = "", 0 })
+}
+
+func (s *viewState) renderCatalogVersions(c *ui.Context, st *modelCatalogUIState, count int) {
+	if st.engineFilter == "all" {
+		return
+	}
+	t := tokens(c)
+	hWrapCenter(c, t.Density.Row, func() {
+		showLabel := true
+		for _, eng := range s.activeRegistry().Engines {
+			if core.EngineFamilyKey(eng.Family, eng.Name) != st.engineFilter || eng.Name == st.engineName {
+				continue
+			}
+			if showLabel {
+				secondaryCaption(c, tr(c, "models.catalog.engine.switch"))
+				showLabel = false
+			}
+			eng = s.engineAssetForCompat(eng)
+			label := strings.Join(nonEmptyStrings(core.EngineVariantLabel(eng), cmp.Or(core.EngineDisplayVersion(eng), eng.Name)), " ")
+			b := inlineButton(c, components.ButtonOutline, label).MaxWidth(c.Theme().Rem(16)).Label(trf(c, "models.catalog.engine.version", "name", eng.Name))
+			studioTooltipVisual(c, b, eng.Name)
+			if b.Clicked() {
+				st.engineName, s.modelLibrary.catalogPage = eng.Name, 0
+			}
+		}
+		ui.Box(c).Grow(1)
+		secondaryCaption(c, trf(c, "models.catalog.engine.matches", "count", count)).FontFeatures("tnum")
+	}).FillWidth()
 }
 
 // A group matches any ready installation. If checks are still pending or all
@@ -143,10 +186,11 @@ func catalogFamilyForEngine(fam inferyard.ModelCatalogFamily, family string, eng
 }
 
 func (s *viewState) matchFilteredCatalogModel(entry core.CatalogEntry, opt starterOption) (core.ModelAsset, bool) {
+	reg := s.activeRegistry()
 	if isPolystrataCatalogEntry(entry) {
-		return s.matchPolystrataStarterModel(s.registry, opt, true)
+		return s.matchPolystrataStarterModel(reg, opt, !s.remoteView())
 	}
-	for _, m := range s.registry.Models {
+	for _, m := range reg.Models {
 		if m.Available && m.Format == entry.Format && m.SourceURL != "" && (m.SourceURL == entry.URL || m.SourceURL == entry.MirrorURL) {
 			return m, true
 		}
@@ -156,9 +200,9 @@ func (s *viewState) matchFilteredCatalogModel(entry core.CatalogEntry, opt start
 		return core.ModelAsset{}, false
 	}
 	if entry.Format == "directory" {
-		return matchDirectoryStarterByRepo(s.registry, u)
+		return matchDirectoryStarterByRepo(reg, u)
 	}
-	return matchSingleFileStarterByBase(s.registry, u)
+	return matchSingleFileStarterByBase(reg, u)
 }
 
 // Recheck the scanned model before enabling a launch. The family default may

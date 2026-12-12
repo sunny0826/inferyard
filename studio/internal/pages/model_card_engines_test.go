@@ -20,7 +20,7 @@ func TestModelCardEngineOrderMatchesStartAndRespectsRetry(t *testing.T) {
 	}
 }
 
-func TestModelCardEngineRowPrecedesSummaryAndWrapsUnderFirstBadge(t *testing.T) {
+func TestModelCardPutsStartAndReasonBeforeSecondaryChoices(t *testing.T) {
 	t.Cleanup(l10n.SetTestLocale(l10n.LanguageEn))
 	s := readyState("models")
 	model := core.ModelAsset{Name: "Model", Available: true}
@@ -37,9 +37,11 @@ func TestModelCardEngineRowPrecedesSummaryAndWrapsUnderFirstBadge(t *testing.T) 
 	tt.Frame()
 	first := requireFind(t, tt, l10n.TRf("models.card.recommended_engine", "engine", "oMLX"))
 	install := requireRole(t, tt, ui.RoleButton, l10n.TRf("models.card.install_engine_label", "engine", "vLLM", "model", model.Name)).Bounds
-	if install.Y < first.Y+first.H || !almostEq(first.X, install.X, 1) || install.Y+install.H > requireFind(t, tt, summary).Y {
-		t.Fatalf("unexpected order or wrap of engine choices: first=%+v install=%+v", first, install)
+	start := requireRole(t, tt, ui.RoleButton, l10n.TR("common.start")+" · "+model.Name).Bounds
+	if install.Y < first.Y+first.H || install.Y < start.Y+start.H {
+		t.Fatalf("alternatives must follow the recommendation and action: first=%+v start=%+v install=%+v", first, start, install)
 	}
+	requireNoTexts(t, tt, summary)
 	assertNoVisibleControlOverflowsWidth(t, tt, 360)
 }
 
@@ -85,6 +87,63 @@ func checkModelCardEngineOrder(t *testing.T) {
 	}
 }
 
+func TestCompareModelEnginesSelectAndFollow(t *testing.T) {
+	engines := []core.EngineAsset{{Name: "mlx", Family: "mlx-lm", Backend: "metal"}, {Name: "server", Family: "omlx", Backend: "metal"}}
+	m := core.ModelAsset{Name: "weights", Path: "/models/weights", Format: "directory", QuantFormat: "mlx", Available: true}
+	s := newRegistryState("models", engines, []core.ModelAsset{m})
+	s.modelsTab = modelsTabInstalled
+	s.modelEvidence = map[string]core.ModelEvidenceSummary{m.Name: {ByEngine: []core.EngineSpeedRecord{{Engine: "omlx", TokensPerSecond: 61}, {Engine: "mlx-lm", TokensPerSecond: 54}}}}
+	tt := renderThemed(s.view, 1200, 1000)
+	compare := l10n.TR("models.card.compare") + " · " + m.Name
+	click(t, tt, compare)
+	tt.Frame()
+	click(t, tt, l10n.TRf("models.card.select_engine", "engine", "mlx-lm"))
+	tt.Frame()
+	requireTexts(t, tt, l10n.TRf("models.card.selected_engine", "engine", "mlx-lm"), l10n.TRf("models.card.launch", "engine", "mlx-lm"))
+	click(t, tt, l10n.TR("common.start")+" · "+m.Name)
+	tt.Frame()
+	if !s.standalone.drawerOpen || s.standalone.engineName != "mlx" || s.defaultServiceEngineForModel(m.Name) != "mlx" {
+		t.Fatal("manual choice did not reach launch defaults")
+	}
+	s.standalone.drawerOpen = false
+	tt.Frame()
+	click(t, tt, compare)
+	tt.Frame()
+	click(t, tt, l10n.TR("models.card.follow"))
+	tt.Frame()
+	if s.defaultServiceEngineForModel(m.Name) != "server" {
+		t.Fatal("could not resume ranked selection")
+	}
+	setMap(&s.modelLibrary.enginePicks, s.modelEngineKey(m), "mlx")
+	s.checks.Engines["mlx"] = core.EngineEligibility{State: core.EngineCheckIneligible}
+	tt.Frame()
+	if len(s.modelLibrary.enginePicks) != 0 || s.defaultServiceEngineForModel(m.Name) != "server" {
+		t.Fatal("stale choice survived verification")
+	}
+}
+
+func TestInstalledEngineWithCatalogBuildNameIsSelectable(t *testing.T) {
+	s := newRegistryState("models", nil, nil)
+	s.ensureDownloadsUI().hostPlatform = "darwin/arm64"
+	m := core.ModelAsset{Name: "weights", Format: "directory", QuantFormat: "mlx", Available: true}
+	ch := s.modelEngineChoices(m, s.modelEngineInventory(nil))
+	if len(ch.install) < 2 {
+		t.Fatal("expected multiple compatible installers")
+	}
+	e := ch.install[0]
+	s.registry = core.Registry{Engines: []core.EngineAsset{e}, Models: []core.ModelAsset{m}}
+	s.checks = eligibleChecks(e)
+	s.modelsTab = modelsTabInstalled
+	tt := renderThemed(s.view, 1180, 980)
+	click(t, tt, l10n.TR("models.card.compare")+" · "+m.Name)
+	tt.Frame()
+	click(t, tt, l10n.TRf("models.card.select_engine", "engine", modelEngineLabel(e)))
+	tt.Frame()
+	if s.downloadsUI.engineDrawerOpen || s.modelLibrary.enginePicks[s.modelEngineKey(m)] != e.Name {
+		t.Fatal("installed build offered as download")
+	}
+}
+
 func TestModelCardEngineInstallOpensCompatibleRelease(t *testing.T) {
 	for _, tc := range []struct {
 		model, engine, distribution string
@@ -101,9 +160,7 @@ func TestModelCardEngineInstallOpensCompatibleRelease(t *testing.T) {
 			dl.hostPlatform, dl.drawerStableOnly = "darwin/arm64", true
 			tt := renderThemed(s.view, 1200, 1260)
 			requireTexts(t, tt, l10n.TRf("models.card.recommend_install", "engine", tc.engine))
-			if !requireRole(t, tt, ui.RoleButton, l10n.TR("common.start")+" · "+m.Name).Disabled {
-				t.Fatal("an install suggestion must not enable the start action")
-			}
+			requireNoRole(t, tt, ui.RoleButton, l10n.TR("common.start")+" · "+m.Name)
 			click(t, tt, l10n.TRf("models.card.install_engine_label", "engine", tc.engine, "model", m.Name))
 			tt.Frame()
 			if !dl.engineDrawerOpen || dl.engineDrawerFamilyID != "llama-cpp" || s.selected != "models" {

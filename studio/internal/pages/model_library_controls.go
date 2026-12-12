@@ -13,6 +13,9 @@ import (
 )
 
 type modelLibraryUIState struct {
+	enginePicks                        map[modelEngineKey]string
+	compareKey                         modelEngineKey
+	compareOpen                        bool
 	recommendedPage                    int
 	installedQuery, installedLastQuery string
 	installedPage                      int

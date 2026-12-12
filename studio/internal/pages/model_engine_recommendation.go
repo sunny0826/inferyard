@@ -1,0 +1,180 @@
+package pages
+
+import (
+	"fmt"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	remixicon "inferyard/studio/internal/icons/kubai"
+)
+
+// A choice belongs to this machine and asset, never to another copy with the same name.
+type modelEngineKey struct{ node, path, name string }
+
+func (s *viewState) modelEngineKey(m core.ModelAsset) modelEngineKey {
+	return modelEngineKey{s.activeNodeID(), m.Path, m.Name}
+}
+
+func (s *viewState) selectedModelEngine(m core.ModelAsset, opts []components.NativeSelectOption[string]) string {
+	if name := s.modelLibrary.enginePicks[s.modelEngineKey(m)]; name != "" && hasSelectOption(opts, name) {
+		return name
+	}
+	return firstStandaloneEngine(opts)
+}
+
+func (s *viewState) cardEngine(m core.ModelAsset, choices modelEngineChoices) (eng core.EngineAsset, manual bool) {
+	key := s.modelEngineKey(m)
+	if name := s.modelLibrary.enginePicks[key]; name != "" {
+		for _, e := range choices.ready {
+			if e.Name == name {
+				return e, true
+			}
+		}
+		delete(s.modelLibrary.enginePicks, key)
+	}
+	if len(choices.ready) > 0 {
+		return choices.ready[0], false
+	}
+	return choices.install[0], false
+}
+
+func (ch modelEngineChoices) speed(eng core.EngineAsset) core.EngineSpeedRecord {
+	return ch.speeds[core.NormalizeEvidenceEngineKey(eng.Family)]
+}
+
+func (ch modelEngineChoices) reason(c *ui.Context, m core.ModelAsset, e core.EngineAsset, entry *core.CatalogEntry, installed bool) string {
+	if installed {
+		if speed := ch.speed(e).TokensPerSecond; speed > 0 {
+			text := trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", speed))
+			for _, other := range ch.ready {
+				if next := ch.speed(other).TokensPerSecond; other.Family != e.Family && next > 0 {
+					return text + " · " + modelEngineLabel(other) + fmt.Sprintf(" %.1f tok/s", next)
+				}
+			}
+			return text
+		}
+	}
+	if core.IsPrismOnlyGGUF(m) {
+		return tr(c, "models.card.prism_required")
+	}
+	if entry != nil && entry.Family == e.Family {
+		return tr(c, "models.card.catalog_engine")
+	}
+	if len(ch.ready)+len(ch.install) == 1 {
+		return tr(c, "models.card.only_engine")
+	}
+	return trf(c, "models.card.supports_format", "format", core.ModelFormatLabel(m.Format))
+}
+
+func (s *viewState) renderModelEngineInstall(c *ui.Context, m core.ModelAsset, eng core.EngineAsset, releaseID string, primary bool) {
+	label := modelEngineLabel(eng)
+	btn := sizedIconLabelButton(c, pick(primary, components.ButtonPrimary, components.ButtonGhost), pick(primary, sizeMD, sizeSM), buttonIconLeading, remixicon.Download, trf(c, "models.card.install_engine", "engine", label)).
+		AlignSelf(ui.Center).Label(trf(c, "models.card.install_engine_label", "engine", label, "model", m.Name)).
+		Disabled(!s.activeNodeOnline() || s.busy)
+	studioTooltipVisual(c, btn, computeBackendChoiceLabel(label+" "+core.EngineDisplayVersion(eng), eng.Backend))
+	if btn.Clicked() {
+		s.openModelEngineInstall(eng, releaseID)
+	}
+}
+
+func (s *viewState) modelEngineStart(c *ui.Context, m core.ModelAsset, e core.EngineAsset) {
+	remote := s.remoteView()
+	label := tr(c, pick(remote, "nodes.lib.serve_on_node", "common.start")) + " · " + m.Name
+	reason := ""
+	if !remote {
+		reason = s.standaloneStartBlockReason()
+		if reason == "" && s.serveProbing {
+			reason = tr(c, "models.serve.blocked.probing")
+		}
+	}
+	text := trf(c, "models.card.launch", "engine", modelEngineLabel(e))
+	btn := sizedIconLabelButton(c, components.ButtonPrimary, sizeMD, buttonIconLeading, remixicon.Play, text).
+		Label(label).Description(text).Disabled(reason != "" || s.busy || !s.activeNodeOnline())
+	if reason != "" {
+		btn.Description(reason)
+		studioTooltipVisual(c, btn, reason)
+	}
+	if btn.Clicked() {
+		if remote {
+			s.openServiceParamsDrawerForModel(m)
+			s.navigateTo("services", "")
+		} else {
+			s.requestStandaloneStart(m, false)
+		}
+	}
+}
+
+func (s *viewState) renderModelEngines(c *ui.Context, m core.ModelAsset, ch modelEngineChoices, entry *core.CatalogEntry) {
+	if !m.Available {
+		return
+	}
+	if len(ch.ready)+len(ch.install) == 0 {
+		if ch.checking {
+			inlineBadge(c, tr(c, "engine.badge.checking"), stateActive, badgeOptions{Size: sizeSM, Live: true})
+		} else {
+			secondaryCaption(c, tr(c, "models.card.no_compatible_engine"))
+		}
+		return
+	}
+	t := tokens(c)
+	e, manual := s.cardEngine(m, ch)
+	installed := len(ch.ready) > 0
+	key := pick(installed, "models.card.recommended_engine", "models.card.recommend_install")
+	if manual {
+		key = "models.card.selected_engine"
+	}
+	title := trf(c, key, "engine", modelEngineLabel(e))
+	rowState := ""
+	if !s.remoteView() {
+		rowState, _, _, _, _ = s.standaloneRowState(m)
+	}
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).
+		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).Background(t.Color.AccentSubtleBg).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(178).MaxWidthPercent(100).Gap(t.Density.Tight).Children(func() {
+			row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6)
+			row.Children(func() {
+				renderBrandEngineIcon(c, e.Family, 16, stateScale(c, stateInfo).Fg)
+				ui.Text(c, title).FontSize(t.Type.Body).FontWeight(600).TextColor(stateScale(c, stateInfo).Fg).MinWidth(0)
+			})
+			studioTooltipVisual(c, row, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
+			secondaryCaption(c, ch.reason(c, m, e, entry, installed)).FontFeatures("tnum")
+		})
+		if !installed {
+			s.renderModelEngineInstall(c, m, e, ch.releases[e.Name], true)
+		} else if rowState == "" {
+			s.modelEngineStart(c, m, e)
+		}
+	})
+	s.renderOtherEngines(c, m, ch, e)
+}
+
+func (s *viewState) renderOtherEngines(c *ui.Context, m core.ModelAsset, ch modelEngineChoices, e core.EngineAsset) {
+	t := tokens(c)
+	installed := len(ch.ready) > 0
+	if len(ch.ready)+len(ch.install) < 2 && ch.speed(e).ReportRef == "" {
+		return
+	}
+	ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
+		for _, alt := range ch.ready {
+			if alt.Name != e.Name {
+				engineBadge(c, modelEngineLabel(alt), alt.Family, stateNeutral, 400)
+			}
+		}
+		for _, alt := range ch.install {
+			if alt.Name != e.Name {
+				s.renderModelEngineInstall(c, m, alt, ch.releases[alt.Name], false)
+			}
+		}
+		ui.Box(c).Grow(1)
+		if rec := ch.speed(e); installed && rec.ReportRef != "" {
+			cardGhostIconButton(c, remixicon.FileText, trf(c, "models.evidence.open_report_label", "model", m.Name)).OnClick(func() { s.openReport(rec.ReportRef) })
+		}
+		if len(ch.ready)+len(ch.install) > 1 {
+			label := tr(c, "models.card.compare")
+			if sizedIconLabelButton(c, components.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).Label(label + " · " + m.Name).Clicked() {
+				s.modelLibrary.compareKey, s.modelLibrary.compareOpen = s.modelEngineKey(m), true
+			}
+		}
+	})
+}

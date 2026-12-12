@@ -51,10 +51,11 @@ func TestNodesHeadlessSwitcherPopoverManagementAndRemoteLibrary(t *testing.T) {
 	requireNoRole(t, tt, ui.RoleButton, l10n.TR("reports.detail.profile.machine"))
 	requireTexts(t, tt, l10n.TR("models.catalog.spot.primary_badge"), "Qwen3-14B-Q4_K_M.gguf")
 
-	// Remote Models page: optimal fit badge + add remote model root dir.
+	// Remote Models page: highlight one model that fits the remaining budget.
 	click(t, tt, l10n.TR("nav.models"))
 	tt.Frame()
-	requireTexts(t, tt, l10n.TR("models.catalog.fit.optimal"))
+	requireTexts(t, tt, l10n.TR("models.catalog.spot.primary_badge"))
+	requireNoTexts(t, tt, l10n.TR("services.params.memory.over_budget"))
 	click(t, tt, l10n.TR("models.tab.installed"))
 	tt.Frame()
 	click(t, tt, l10n.TR("nodes.lib.add_model_dir"))

@@ -1,0 +1,109 @@
+package pages
+
+import (
+	"encoding/json"
+	"testing"
+
+	"github.com/egoist/mygo/ui"
+	"inferyard/studio/internal/core"
+	"inferyard/studio/internal/inferyard"
+	"inferyard/studio/internal/l10n"
+)
+
+func TestSpotlightUsesLaunchBudgetAndKeepsCatalogIntact(t *testing.T) {
+	s := newRegistryState("models", nil, nil)
+	s.device.Snapshot = json.RawMessage(`{"hardware":{"apple_silicon":true,"memory_total_bytes":68719476736,"memory_available_bytes":51539607552}}`)
+	v := engineTestCatalog().Families[0].Variants[1]
+	v.DownloadBytes = 35463074939
+	v.Fit.MemUsedBytes = 18 << 30
+	fam := engineTestFamily("large", "Qwen", v)
+	p := s.catalogLaunchFor(fam, v)
+	if p.installed || p.ready || p.fit.MemCapBytes != 48<<30 || p.fit.MemUsedBytes < 40<<30 || p.fit.MemUsedBytes >= 41<<30 {
+		t.Fatalf("unexpected pre-download budget %+v", p.fit)
+	}
+	eng := core.EngineAsset{Name: "local-mlx", Family: "mlx-lm", Backend: "metal"}
+	m := core.ModelAsset{Name: "weights", Available: true, Format: "directory", QuantFormat: "mlx", Path: "/weights", SourceURL: v.URL, SizeBytes: &v.DownloadBytes, ResidentBytes: ptr(int64(20 << 30))}
+	s.registry.Models = []core.ModelAsset{m}
+	s.registry.Engines = []core.EngineAsset{eng}
+	s.checks = eligibleChecks(eng)
+	p = s.catalogLaunchFor(fam, v)
+	budget := s.estimateLocalMemoryBudget(m.Name, eng.Name, p.opt.RecommendedContext, nil)
+	if !p.ready || !p.installed || p.engine.Name != eng.Name || p.fit.MemUsedBytes != int64(budget.EstimatedGB*uiBytesPerGiB) {
+		t.Fatalf("scanned launch budget %+v disagrees with card %+v", budget, p.fit)
+	}
+	s.device.Snapshot = json.RawMessage(`{"hardware":{"apple_silicon":true,"memory_total_bytes":68719476736,"memory_available_bytes":10737418240}}`)
+	small := engineTestCatalog().Families[0].BestVariant
+	small.DownloadBytes = 3 << 30
+	other := engineTestFamily("small", "Qwen", small)
+	snap := inferyard.ModelCatalogSnapshot{Families: []inferyard.ModelCatalogFamily{fam, other}, Spotlight: inferyard.ModelCatalogSpotlight{Primary: &inferyard.ModelCatalogSpotlightPick{FamilyID: fam.ID}, SidePicks: []inferyard.ModelCatalogSpotlightPick{{FamilyID: other.ID, Role: "fast"}}}}
+	got := s.launchableSpotlight(snap)
+	if got.Spotlight.Primary == nil || got.Spotlight.Primary.FamilyID != other.ID || len(got.Spotlight.SidePicks) != 0 || snap.Spotlight.Primary.FamilyID != fam.ID || snap.Spotlight.SidePicks[0].Role != "fast" || snap.Families[0].BestVariant.Fit.MemUsedBytes != 18<<30 {
+		t.Fatal("unsafe primary or mutated the cached catalog")
+	}
+}
+
+func TestSpotlightDownloadInstallThenConfirm(t *testing.T) {
+	s := newRegistryState("models", nil, nil)
+	s.ensureDownloadsUI().hostPlatform = "darwin/arm64"
+	v := engineTestCatalog().Families[0].Variants[1]
+	v.RecommendedArgs = nil
+	fam := engineTestFamily("Qwen", "Qwen", v)
+	st := s.ensureModelCatalogUI()
+	st.snapshots["local"] = inferyard.ModelCatalogSnapshot{Families: []inferyard.ModelCatalogFamily{fam}, Spotlight: inferyard.ModelCatalogSpotlight{Primary: &inferyard.ModelCatalogSpotlightPick{FamilyID: fam.ID, ArtifactID: v.ID}}}
+	tt := renderThemed(s.view, 1200, 900)
+	download := l10n.TRf("downloads.model_drawer.download_this_label", "id", v.ID)
+	requireRole(t, tt, ui.RoleButton, download)
+	m := core.ModelAsset{Name: "weights", Path: "/models/qwen", Available: true, SourceURL: v.URL, Format: "directory", QuantFormat: "mlx"}
+	s.registry.Models = []core.ModelAsset{m}
+	tt.Frame()
+	requireNoRole(t, tt, ui.RoleButton, download)
+	click(t, tt, l10n.TRf("models.card.install_engine_label", "model", m.Name, "engine", "mlx-lm"))
+	tt.Frame()
+	if !s.downloadsUI.engineDrawerOpen || s.downloadsUI.engineDrawerFamilyID != "mlx-lm" {
+		t.Fatal("wrong install target")
+	}
+	s.downloadsUI.engineDrawerOpen = false
+	engines := []core.EngineAsset{{Name: "mlx", Family: "mlx-lm", Backend: "metal"}, {Name: "omlx", Family: "omlx", Backend: "metal"}}
+	s.registry.Engines = engines
+	s.checks = eligibleChecks(engines...)
+	tt.Frame()
+	click(t, tt, l10n.TRf("models.card.launch", "engine", "mlx-lm"))
+	tt.Frame()
+	requireTexts(t, tt, l10n.TR("services.params.title.preset"))
+	if !s.serviceParams.open || s.serviceParams.model != m.Name || s.serviceParams.engine != "mlx" || s.standalone.isPreparing(m.Name) {
+		t.Fatal("start must open a confirmation with the recommended pair")
+	}
+	s.serviceParams.open = false
+	setMap(&s.modelLibrary.enginePicks, s.modelEngineKey(m), "omlx")
+	tt.Frame()
+	click(t, tt, l10n.TRf("models.card.launch", "engine", "oMLX"))
+	tt.Frame()
+	if s.serviceParams.engine != "omlx" {
+		t.Fatal("spotlight lost explicit choice")
+	}
+}
+
+func TestFilteredSpotlightVersionSwitchRespectsSearch(t *testing.T) {
+	engines := []core.EngineAsset{{Name: "new", Family: "llama-cpp", Version: "b12973", Distribution: "ggml-org"}, {Name: "old", Family: "llama-cpp", Version: "b12893", Distribution: "ggml-org"}}
+	s := newRegistryState("models", engines, nil)
+	s.modelsTab = modelsTabDownloadable
+	st := s.ensureModelCatalogUI()
+	st.snapshots["local"] = engineTestCatalog()
+	st.engineFilter, st.engineName = "llama-cpp", "new"
+	s.modelLibrary.catalogQuery = "New Architecture"
+	tt := renderThemed(s.view, 1190, 980)
+	badge := l10n.TR("models.catalog.spot.engine_badge")
+	requireTexts(t, tt, badge, "New Architecture")
+	click(t, tt, l10n.TRf("models.catalog.engine.version", "name", "old"))
+	tt.Frame()
+	requireNoTexts(t, tt, badge)
+	if st.engineName != "old" || s.modelLibrary.catalogQuery != "New Architecture" {
+		t.Fatal("switching versions lost the search")
+	}
+	click(t, tt, l10n.TRf("models.catalog.engine.version", "name", "new"))
+	tt.Frame()
+	requireTexts(t, tt, badge)
+	if countText(tt, badge) != 1 {
+		t.Fatal("expected a single recommendation")
+	}
+}

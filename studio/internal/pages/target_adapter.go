@@ -123,6 +123,7 @@ func (s *viewState) renderActiveDownloadsCard(c *ui.Context) {
 }
 
 func (s *viewState) renderActiveLibraryDrawers(c *ui.Context) {
+	s.modelEngineDialog(c)
 	if s.remoteView() {
 		node := s.activeNode()
 		s.remoteModelDrawer(c, node, nodeAssetScan(node))

@@ -26,12 +26,12 @@ func RankedModelEngines(model ModelAsset, engines []EngineAsset, evidence ModelE
 		return matches
 	}
 	preferred := preferredModelEngine(model)
-	speeds := modelEngineSpeeds(evidence)
+	speeds := evidence.EngineSpeeds()
 	slices.SortStableFunc(matches, func(a, b EngineAsset) int {
 		if a.Family == b.Family {
 			return compareModelEngineVersions(a, b)
 		}
-		if d := cmp.Compare(speeds[NormalizeEvidenceEngineKey(b.Family)], speeds[NormalizeEvidenceEngineKey(a.Family)]); d != 0 {
+		if d := cmp.Compare(speeds[NormalizeEvidenceEngineKey(b.Family)].TokensPerSecond, speeds[NormalizeEvidenceEngineKey(a.Family)].TokensPerSecond); d != 0 {
 			return d
 		}
 		if a.Family == preferred {
@@ -65,12 +65,15 @@ func preferredModelEngine(model ModelAsset) string {
 	return ""
 }
 
-func modelEngineSpeeds(evidence ModelEvidenceSummary) map[string]float64 {
-	speeds := map[string]float64{}
+// EngineSpeeds returns the same per-family measurements for ranking and display.
+func (evidence ModelEvidenceSummary) EngineSpeeds() map[string]EngineSpeedRecord {
+	speeds := map[string]EngineSpeedRecord{}
 	record := func(rec EngineSpeedRecord) {
 		if tps := rec.TokensPerSecond; tps > 0 && !math.IsInf(tps, 0) {
 			key := NormalizeEvidenceEngineKey(rec.Engine)
-			speeds[key] = max(speeds[key], tps)
+			if key != "" && tps > speeds[key].TokensPerSecond {
+				speeds[key] = rec
+			}
 		}
 	}
 	if evidence.Best != nil {

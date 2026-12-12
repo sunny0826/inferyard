@@ -137,7 +137,7 @@ func (s *viewState) renderRecommendedMoreSection(c *ui.Context, more []inferyard
 	t := tokens(c)
 	vStack(c.Key("models-recommended-more-"+opts.nodeKey), t.Density.Row, func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.SpaceBetween).Gap(t.Density.Row).Children(func() {
-			hRow(c, t.Density.Row, func() {
+			hCenter(c, t.Density.Row, func() {
 				heading(c, tr(c, "models.recommended.more_heading"), 2)
 				smBadge(c, fmt.Sprintf("%d", len(more)), stateNeutral, badgeSoft)
 			}).MinWidth(0)
@@ -160,13 +160,13 @@ func (s *viewState) renderModelsRecommendedTab(c *ui.Context, isRemote bool, nod
 	opts := s.modelsCatalogOpts(c, isRemote, node)
 	opts.keyPrefix = "models-rec"
 	opts.hideHeading = true
-	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
+	snap := s.launchableSpotlight(s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON))
 
 	hasPrimary := false
 	if snap.Spotlight.Primary != nil {
 		_, hasPrimary = findCatalogFamily(snap.Families, snap.Spotlight.Primary.FamilyID)
 	}
-	more := recommendedExtraFamilies(snap)
+	more, _ := s.checkLaunchBudgets(recommendedExtraFamilies(snap), nil)
 	if !hasPrimary && len(more) == 0 {
 		s.renderModelsRecommendedEmpty(c, isRemote, node, opts)
 		return

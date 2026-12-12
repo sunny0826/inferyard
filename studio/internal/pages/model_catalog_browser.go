@@ -221,6 +221,9 @@ func (s *viewState) renderCatalogDirectory(c *ui.Context, st *modelCatalogUIStat
 
 	// When searching explicitly, show matching families even if incompatible so search always finds them.
 	hideIncompat := st.onlyCompatible && query == ""
+	if hideIncompat {
+		compat, incompat = s.checkLaunchBudgets(compat, incompat)
+	}
 	shown := compat
 	if !hideIncompat {
 		shown = append(append([]inferyard.ModelCatalogFamily{}, compat...), incompat...)
@@ -229,7 +232,20 @@ func (s *viewState) renderCatalogDirectory(c *ui.Context, st *modelCatalogUIStat
 	vStack(c, t.Density.Row, func() {
 		s.renderCatalogDirectoryHeader(c, st, snap, opts)
 		s.renderCatalogFilterBar(c, st)
-		s.renderCatalogDirectoryGrid(c, st, shown, opts)
+		s.renderCatalogVersions(c, st, len(shown))
+		hasPrimary := false
+		if st.engineFilter != "all" && len(compat) > 0 {
+			if idx := s.filteredRecommendation(compat, st); idx >= 0 {
+				if s.modelLibrary.catalogPage == 0 {
+					s.renderCatalogSpotlightPrimary(c, compat[idx], opts)
+				}
+				shown = append(append([]inferyard.ModelCatalogFamily{}, shown[:idx]...), shown[idx+1:]...)
+				hasPrimary = true
+			}
+		}
+		if !hasPrimary || len(shown) > 0 {
+			s.renderCatalogDirectoryGrid(c, st, shown, opts)
+		}
 		collapseReveal(c, "catalog-unsupported-fold-wrap-"+opts.nodeKey, hideIncompat && len(incompat) > 0, 0, func() {
 			s.renderCatalogUnsupportedFold(c, incompat, opts)
 		})
@@ -326,7 +342,7 @@ func renderCatalogFamilyVariantWell(c *ui.Context, v inferyard.ModelCatalogVaria
 	sunkenColumn(c, t.Density.Tight+2, t.Density.Row+2, 2, func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
 			ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
-				truncTextMiddle(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
+				truncTextMiddle(c, v.Quantization, t.Type.Caption, 600, t.Color.FgPrimary, false)
 				hWrapCenter(c, t.Density.Row, func() {
 					truncTextMiddle(c, starterEngineLabel(core.CatalogVariantEngineFamily(v)), detail, 500, t.Color.FgSecondary, false)
 					mutedNum(c, catalogHumanSize(v.DownloadBytes)).FontSize(detail).SingleLine()
@@ -352,6 +368,7 @@ func (s *viewState) renderCatalogFamilyCard(c *ui.Context, fam inferyard.ModelCa
 	t := tokens(c)
 	locale := contextLocale(c)
 	v := fam.BestVariant
+	v.Fit = s.catalogLaunchFor(fam, v).fit
 	bestEntry := core.CatalogEntryFromVariant(fam, v, locale)
 	sourcePref := "huggingface"
 	if opts.source != nil && strings.TrimSpace(*opts.source) != "" {
