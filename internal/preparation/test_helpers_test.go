@@ -7,6 +7,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 
 	"inferyard/internal/embedded"
@@ -142,28 +143,52 @@ func writeTestInstallation(t *testing.T, instFile, family, exe, cwd string, root
 	return writeJSONFixture(t, instFile, doc)
 }
 
-func makePolystrataLayout(t *testing.T, root string, withVision bool) (pyExe, polyExe, strataExe string) {
+func hostTestSystem() string {
+	switch runtime.GOOS {
+	case "windows":
+		return "Windows"
+	case "linux":
+		return "Linux"
+	}
+	return "Darwin"
+}
+
+func testExeName(system, name string) string {
+	if system == "Windows" {
+		return name + ".exe"
+	}
+	return name
+}
+
+func testVenvPython(system, venvDir string) string {
+	if system == "Windows" {
+		return filepath.Join(venvDir, "Scripts", "python.exe")
+	}
+	return filepath.Join(venvDir, "bin", "python")
+}
+
+func makePolystrataLayout(t *testing.T, root, system string, withVision bool) (pyExe, polyExe, strataExe string) {
 	t.Helper()
-	pyExe = writeBytes(t, filepath.Join(root, ".venv", "bin", "python"), []byte("#!/bin/sh\n"), 0o755)
+	pyExe = writeBytes(t, testVenvPython(system, filepath.Join(root, ".venv")), []byte("#!/bin/sh\n"), 0o755)
 	writeBytes(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
 	writeBytes(t, filepath.Join(root, "terminal", "serve", "server.py"), []byte("# server\n"), 0o644)
 	writeBytes(t, filepath.Join(root, "terminal", "setup.py"), []byte("# setup\n"), 0o644)
-	polyExe = writeBytes(t, filepath.Join(root, "terminal", "engine-poly", "strata-poly"), []byte("bin"), 0o755)
-	strataExe = writeBytes(t, filepath.Join(root, "terminal", "engine", "strata"), []byte("bin"), 0o755)
+	polyExe = writeBytes(t, filepath.Join(root, "terminal", "engine-poly", testExeName(system, "strata-poly")), []byte("bin"), 0o755)
+	strataExe = writeBytes(t, filepath.Join(root, "terminal", "engine", testExeName(system, "strata")), []byte("bin"), 0o755)
 	if withVision {
-		writeBytes(t, filepath.Join(root, "terminal", "engine-poly", "strata-vision"), []byte("vis"), 0o755)
+		writeBytes(t, filepath.Join(root, "terminal", "engine-poly", testExeName(system, "strata-vision")), []byte("vis"), 0o755)
 	}
 	return pyExe, polyExe, strataExe
 }
 
-func makeStrataVersionedLayout(t *testing.T, root string) (pyExe, strataExe, termDir string) {
+func makeStrataVersionedLayout(t *testing.T, root, system string) (pyExe, strataExe, termDir string) {
 	t.Helper()
 	termDir = filepath.Join(root, "terminal", "0.2.26")
-	pyExe = writeBytes(t, filepath.Join(root, ".venv", "bin", "python"), []byte("#!/bin/sh\n"), 0o755)
+	pyExe = writeBytes(t, testVenvPython(system, filepath.Join(root, ".venv")), []byte("#!/bin/sh\n"), 0o755)
 	writeBytes(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
 	writeBytes(t, filepath.Join(termDir, "serve", "server.py"), []byte("# server\n"), 0o644)
 	writeBytes(t, filepath.Join(termDir, "setup.py"), []byte("# setup\n"), 0o644)
-	strataExe = writeBytes(t, filepath.Join(root, "terminal", "engine", "strata"), []byte("bin"), 0o755)
+	strataExe = writeBytes(t, filepath.Join(root, "terminal", "engine", testExeName(system, "strata")), []byte("bin"), 0o755)
 	return pyExe, strataExe, termDir
 }
 

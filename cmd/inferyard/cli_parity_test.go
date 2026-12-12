@@ -62,6 +62,15 @@ func canonicalizeJSON(t *testing.T, label string, raw []byte) string {
 	return string(out)
 }
 
+func canonicalJSONStringBody(t *testing.T, s string) string {
+	t.Helper()
+	out, err := canonicaljson.MarshalCompact(s)
+	if err != nil {
+		t.Fatalf("canonical marshal %q: %v", s, err)
+	}
+	return string(out[1 : len(out)-1])
+}
+
 func TestW1aCLICommandsAndContracts(t *testing.T) {
 	root := repoRoot(t)
 	goBin := buildGoCLI(t, root)

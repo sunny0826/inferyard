@@ -81,7 +81,7 @@ func TestW2bEngineDetectCLI(t *testing.T) {
 	if doc["command"] != "engine detect" || doc["status"] != "detected" {
 		t.Fatalf("unexpected engine detect envelope: %s", goCanon)
 	}
-	if !strings.Contains(goCanon, llamaPath) || !strings.Contains(goCanon, `"family":"mlx-lm"`) {
+	if !strings.Contains(goCanon, canonicalJSONStringBody(t, llamaPath)) || !strings.Contains(goCanon, `"family":"mlx-lm"`) {
 		t.Errorf("expected extra-path candidates in output: %s", goCanon)
 	}
 }

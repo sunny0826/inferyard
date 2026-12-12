@@ -187,7 +187,7 @@ func TestCandidateCreateCommunityWorkspaceAndModelSourceParity(t *testing.T) {
 func TestCandidateCreateLocalStrataLiveAdoption(t *testing.T) {
 	tmp := t.TempDir()
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
-	strataPy, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot)
+	strataPy, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot, hostTestSystem())
 	strataRootReal, _ := evidence.ResolvePathStrict(strataRoot)
 	strataPyReal, _ := evidence.ResolvePathStrict(strataPy)
 	strataExeReal, _ := evidence.ResolvePathStrict(strataExe)

@@ -17,6 +17,13 @@ func writeTestFile(t *testing.T, p string, content []byte, mode os.FileMode) str
 	return p
 }
 
+func testVenvPython(system, venvDir string) string {
+	if system == "Windows" {
+		return filepath.Join(venvDir, "Scripts", "python.exe")
+	}
+	return filepath.Join(venvDir, "bin", "python")
+}
+
 func makeTestVenv(t *testing.T, venvDir string, family string) string {
 	t.Helper()
 	writeTestFile(t, filepath.Join(venvDir, "pyvenv.cfg"), []byte("home = /usr/bin\nversion = 3.12.0\n"), 0o644)
@@ -38,9 +45,9 @@ func makeTestStrataLayout(t *testing.T, root string) (string, string) {
 	term := filepath.Join(root, "terminal", "0.1.74")
 	writeTestFile(t, filepath.Join(term, "serve", "server.py"), []byte("# server\n"), 0o644)
 	writeTestFile(t, filepath.Join(term, "setup.py"), []byte("# setup\n"), 0o644)
-	py := writeTestFile(t, filepath.Join(root, ".venv", "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
 	sys, _ := currentPlatform()
+	py := writeTestFile(t, testVenvPython(sys, filepath.Join(root, ".venv")), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
 	marker := "0.1.74-macos-arm64-metal"
 	binName := "strata"
 	if sys == "Linux" {
@@ -65,9 +72,9 @@ func makeTestPolystrataLayout(t *testing.T, root string) string {
 	t.Helper()
 	writeTestFile(t, filepath.Join(root, "serve", "server.py"), []byte("# server\n"), 0o644)
 	writeTestFile(t, filepath.Join(root, "setup.py"), []byte("# setup\n"), 0o644)
-	py := writeTestFile(t, filepath.Join(root, ".venv", "bin", "python"), []byte("#!/bin/sh\nexit 0\n"), 0o755)
-	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
 	sys, _ := currentPlatform()
+	py := writeTestFile(t, testVenvPython(sys, filepath.Join(root, ".venv")), []byte("#!/bin/sh\nexit 0\n"), 0o755)
+	writeTestFile(t, filepath.Join(root, ".venv", "pyvenv.cfg"), []byte("home = /usr/bin\n"), 0o644)
 	binName := "strata-poly"
 	if sys == "Windows" {
 		binName = "strata-poly.exe"

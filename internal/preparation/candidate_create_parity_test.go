@@ -66,7 +66,7 @@ func TestCandidateCreateLocalAllFamiliesAndBatch(t *testing.T) {
 
 	// 4. PolyStrata direct GGUF + Strata versioned terminal pack
 	polyRoot := filepath.Join(tmp, "engines", "polystrata-main")
-	polyPy, _, _ := makePolystrataLayout(t, polyRoot, false)
+	polyPy, _, _ := makePolystrataLayout(t, polyRoot, hostTestSystem(), false)
 	polyRootReal, _ := evidence.ResolvePathStrict(polyRoot)
 	polyInst := writeTestInstallation(
 		t, filepath.Join(polyRoot, "installation.json"), "polystrata", polyPy, polyRootReal,
@@ -80,7 +80,7 @@ func TestCandidateCreateLocalAllFamiliesAndBatch(t *testing.T) {
 	}, false)
 
 	strataRoot := filepath.Join(tmp, "engines", "strata-v0.2.26")
-	strataPy, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot)
+	strataPy, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot, hostTestSystem())
 	strataRootReal, _ := evidence.ResolvePathStrict(strataRoot)
 	strataExeReal, _ := evidence.ResolvePathStrict(strataExe)
 	termDirReal, _ := evidence.ResolvePathStrict(termDir)

@@ -283,8 +283,12 @@ func buildQwen4StrataCandidateFixture(t *testing.T, root string) localCandidateF
 	strataRoot := filepath.Join(resRoot, "strata-dist")
 	serverPy := makeExecutable(t, filepath.Join(strataRoot, "serve", "server.py"), "# server\n")
 	_ = makeExecutable(t, filepath.Join(strataRoot, "setup.py"), "# setup\n")
-	strataBin := makeExecutable(t, filepath.Join(strataRoot, "engine", "strata"), "#!/bin/sh\nexit 0\n")
-	pyExe := makeExecutable(t, filepath.Join(strataRoot, ".venv", "bin", "python"), "#!/bin/sh\nexit 0\n")
+	strataName, pyRel := "strata", filepath.Join(".venv", "bin", "python")
+	if currentPlatformSystem() == "Windows" {
+		strataName, pyRel = "strata.exe", filepath.Join(".venv", "Scripts", "python.exe")
+	}
+	strataBin := makeExecutable(t, filepath.Join(strataRoot, "engine", strataName), "#!/bin/sh\nexit 0\n")
+	pyExe := makeExecutable(t, filepath.Join(strataRoot, pyRel), "#!/bin/sh\nexit 0\n")
 	pyID, err := HashFile(context.Background(), pyExe, "")
 	if err != nil {
 		t.Fatal(err)

@@ -192,7 +192,7 @@ func TestW2bAssetsScanCLI(t *testing.T) {
 	if doc["command"] != "assets scan" || doc["status"] != "scanned" || doc["completeness"] != "complete" {
 		t.Fatalf("unexpected assets scan envelope: %s", goCanon)
 	}
-	if !strings.Contains(goCanon, "tiny.gguf") || !strings.Contains(goCanon, "qwen-dir") || !strings.Contains(goCanon, llamaPath) {
+	if !strings.Contains(goCanon, "tiny.gguf") || !strings.Contains(goCanon, "qwen-dir") || !strings.Contains(goCanon, canonicalJSONStringBody(t, llamaPath)) {
 		t.Errorf("expected discovered models and engine in output: %s", goCanon)
 	}
 	det := doc["details"].(map[string]any)

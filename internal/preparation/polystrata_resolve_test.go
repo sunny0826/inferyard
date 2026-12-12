@@ -15,7 +15,7 @@ import (
 func TestResolvePolystrataModelDirectAndRebind(t *testing.T) {
 	tmp := t.TempDir()
 	polyRoot := filepath.Join(tmp, "polystrata-v0.2.20")
-	pyExe, polyExe, _ := makePolystrataLayout(t, polyRoot, true)
+	pyExe, polyExe, _ := makePolystrataLayout(t, polyRoot, "Darwin", true)
 	polyRootReal, _ := evidence.ResolvePathStrict(polyRoot)
 	polyExeReal, _ := evidence.ResolvePathStrict(polyExe)
 
@@ -128,7 +128,7 @@ func TestResolvePolystrataModelDirectAndRebind(t *testing.T) {
 func TestResolveStrataFamilyIsolationAndServePlanDigest(t *testing.T) {
 	tmp := t.TempDir()
 	strataRoot := filepath.Join(tmp, "strata-v0.2.26")
-	pyExe, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot)
+	pyExe, strataExe, termDir := makeStrataVersionedLayout(t, strataRoot, "Darwin")
 	strataRootReal, _ := evidence.ResolvePathStrict(strataRoot)
 	strataExeReal, _ := evidence.ResolvePathStrict(strataExe)
 	termDirReal, _ := evidence.ResolvePathStrict(termDir)
