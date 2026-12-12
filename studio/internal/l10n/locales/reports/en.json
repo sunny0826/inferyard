@@ -185,6 +185,7 @@
   "reports.exclusivity.external": "External connections",
   "reports.community.share_button": "Share Results",
   "reports.community.heading": "Community Leaderboard",
+  "reports.community.public_attribution": "Shown publicly as @{login}",
   "reports.community.summary": "Share model, hardware, and benchmark metrics",
   "reports.community.summary_anonymous": "Share metrics and hardware without your name",
   "reports.community.signed_out": "Sign in to share results with your name or anonymously.",
@@ -215,5 +216,6 @@
   "reports.community.error_account": "Check your account status in My Workspace before sharing.",
   "reports.community.error_auth": "Your session has changed. Sign in again.",
   "reports.community.error_rejected": "The submission was declined. Check the benchmark data.",
+  "reports.community.error_response": "The receipt was invalid. Check My Workspace before retrying.",
   "reports.community.error_network": "No confirmation received. Check your connection and try again."
 }

@@ -33,9 +33,9 @@ xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 
 ## Share results with the community
 
-On the completion screen, in **Run History** details, or in a report, select **Sign In with GitHub**. Signing in leaves your results on this machine. Choose **Named** (default) or **Anonymous**, optionally select **Add Note**, then click **Share Results**. In a batch report, select the run you want to share first.
+On the completion screen, in **Run History** details, or in a report, select **Sign In with GitHub**. Signing in leaves your results on this machine. **Named** is the default. Studio shows the GitHub handle that will appear publicly. Choose **Anonymous** to hide it. Optionally select **Add Note**, then click **Share Results**. In a batch report, select the run you want to share first.
 
-Studio verifies the sealed local evidence and submits model details, hardware information, and benchmark metrics. Eligible SVG runs also include artwork for the public gallery. Notes are visible to you and reviewers. The receipt shows the submission status and links to **My Workspace**. If the result already exists, the receipt shows its original attribution. Temporary failures keep your draft for **Retry**.
+Studio verifies the sealed local evidence and submits model details, hardware information, and benchmark metrics. Eligible SVG runs also include artwork for the public gallery. Notes are visible to you and reviewers. The receipt shows the submission status and links to **My Workspace**. If the result already exists, the receipt shows its original attribution. Temporary failures keep your draft for **Retry**. If Studio cannot read the receipt, check **My Workspace** before retrying.
 
 ## Local MCP server
 

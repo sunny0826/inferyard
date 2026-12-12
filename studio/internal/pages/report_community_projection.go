@@ -16,6 +16,9 @@ func (s *viewState) resolveLocalRunDirForReport(ref string, run core.ReportRun) 
 	if dir == "" || filepath.IsAbs(dir) {
 		return cleanMatchPath(dir)
 	}
+	if !filepath.IsLocal(dir) {
+		return ""
+	}
 	if !filepath.IsAbs(ref) {
 		if s.service == nil {
 			return ""
@@ -26,7 +29,11 @@ func (s *viewState) resolveLocalRunDirForReport(ref string, run core.ReportRun) 
 		}
 		ref = filepath.Dir(path)
 	}
-	return filepath.Join(ref, dir)
+	resolved, err := core.Resolve(ref, dir)
+	if err != nil {
+		return ""
+	}
+	return resolved
 }
 
 func resolveCatalogBindingForRun(candidates []string) (string, string) {

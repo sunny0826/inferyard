@@ -185,6 +185,7 @@
   "reports.exclusivity.external": "有外部连接",
   "reports.community.share_button": "推送到社区",
   "reports.community.heading": "社区榜单",
+  "reports.community.public_attribution": "公开署名 @{login}",
   "reports.community.summary": "分享模型、硬件和测评指标",
   "reports.community.summary_anonymous": "分享模型、硬件和测评指标，隐藏署名",
   "reports.community.signed_out": "登录后可署名或匿名分享测评摘要",
@@ -215,5 +216,6 @@
   "reports.community.error_account": "当前账号无法推送，请在我的空间查看账号状态。",
   "reports.community.error_auth": "登录状态已变化，请重新登录。",
   "reports.community.error_rejected": "社区未接受本次提交，请检查测评数据。",
+  "reports.community.error_response": "回执异常，无法确认推送结果。请先在「我的空间」查看。",
   "reports.community.error_network": "未收到社区确认，请检查网络后重试。"
 }

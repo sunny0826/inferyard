@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -271,6 +272,39 @@ func TestSubmitAutoRefreshesOn401AndCachesAggregates(t *testing.T) {
 	}
 	if CurrentStatus().Authenticated {
 		t.Fatalf("expected logged out status")
+	}
+}
+
+func TestStudioSubmissionDistinguishesInvalidReceipts(t *testing.T) {
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
+	for _, tc := range []struct {
+		name    string
+		status  int
+		body    string
+		invalid bool
+	}{
+		{"empty", http.StatusNoContent, "", true},
+		{"malformed", http.StatusCreated, "{", true},
+		{"unknown outcome", http.StatusOK, `{"outcome":"unknown"}`, true},
+		{"conflicting error", http.StatusOK, `{"outcome":"created","error":"failed"}`, true},
+		{"rejected", http.StatusBadRequest, `{"error":"invalid_payload"}`, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				w.WriteHeader(tc.status)
+				_, _ = w.Write([]byte(tc.body))
+			}))
+			defer server.Close()
+			t.Setenv("INFERYARD_SUPABASE_URL", server.URL)
+			creds := Credentials{SupabaseURL: server.URL, AccessToken: "test", UserID: "alice"}
+			if err := writeCredsAtomic(AuthCredentialsPath(), creds); err != nil {
+				t.Fatal(err)
+			}
+			_, err := SubmitPayloadForUser(t.Context(), creds.UserID, SubmissionPayload{}, server.Client())
+			if err == nil || errors.Is(err, ErrInvalidSubmissionResponse) != tc.invalid {
+				t.Fatalf("unexpected submission error for HTTP %d: %v", tc.status, err)
+			}
+		})
 	}
 }
 

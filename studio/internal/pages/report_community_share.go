@@ -25,7 +25,7 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 	if share.problem == "reports.community.error_auth" && share.authStamp != s.community.authStamp {
 		share.problem = ""
 	}
-	signedIn := auth.Authenticated && key.userID != ""
+	signedIn := auth.Authenticated && key.userID != "" && strings.TrimSpace(auth.GitHubLogin) != ""
 	ui.Column(c.Key("community-share-" + key.manifest + "-" + key.userID)).FillWidth().MinWidth(0).Gap(t.Density.Row).Children(func() {
 		if share.result.Outcome != "" {
 			renderShareReceipt(c, share.result, auth)
@@ -57,29 +57,38 @@ func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
 		if signedIn && share.noteOpen && !share.busy {
 			renderShareNote(c, share)
 		}
-		if share.problem != "" {
+		if share.problem == "reports.community.error_response" {
+			noticeBanner(c, noticeBannerOptions{
+				Kind: stateWarning, Size: bannerCompact, Message: tr(c, share.problem),
+				Actions: func() { shareWorkspaceButton(c, auth.WorkspaceURL) },
+			})
+		} else if share.problem != "" {
 			compactNotice(c, stateDanger, tr(c, share.problem))
 		}
 	})
 }
 
+const shareIconWidth = 38
+
 func shareIcon(c *ui.Context, icon func() *ui.SVG, color ui.Color) {
-	ui.Box(c).Size(38, 32).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+	ui.Box(c).Size(shareIconWidth, 32).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
 		components.Icon(c, icon).Size(18, 18).TextColor(color)
 	})
 }
 
 func renderShareSummary(c *ui.Context, src *shareSource, auth community.AuthStatus, signedIn, anonymous bool) {
 	t := tokens(c)
-	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Stack).Grow(1).Basis(0).MinWidth(c.Theme().Rem(18)).MaxWidthPercent(100).Children(func() {
+	// Reserve space for the full handle in both modes so switching attribution keeps the controls in place.
+	attribution := trf(c, "reports.community.public_attribution", "login", auth.GitHubLogin)
+	nameWidth, _ := c.MeasureText(0, ui.Span{Text: attribution, Size: t.Type.Caption})
+	width := max(c.Theme().Rem(18), nameWidth+shareIconWidth+t.Density.Stack)
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Stack).Grow(1).Basis(width).MinWidth(0).MaxWidthPercent(100).Children(func() {
 		shareIcon(c, remixicon.Globe, t.Color.FgSecondary)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
-			hCenter(c, t.Density.Row, func() {
+			hWrapCenter(c, t.Density.Row, func() {
 				heading(c, tr(c, "reports.community.heading"), 3).Shrink(0)
-				if signedIn && !anonymous && auth.GitHubLogin != "" {
-					handle := "@" + auth.GitHubLogin
-					el := secondaryCaption(c, handle).MinWidth(0).SingleLine().TruncateMiddle()
-					studioTooltipIfTruncated(c, el, handle, handle, t.Type.Caption, false)
+				if signedIn && !anonymous {
+					secondaryCaption(c, attribution).MaxWidthPercent(100)
 				}
 			}).FillWidth().MinWidth(0)
 			switch {

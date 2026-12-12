@@ -67,11 +67,22 @@ func TestCommunityPushLayout(t *testing.T) {
 	settleFrames(tt)
 	requireFind(t, tt, l10n.TR("settings.community.sign_in"))
 	shareSnapshot(t, tt, "signed-out")
+	signInSharer(t, "")
+	settleFrames(tt)
+	requireFind(t, tt, l10n.TR("settings.community.sign_in"))
+	requireNoTexts(t, tt, l10n.TR("reports.community.share_button"))
 	signInSharer(t, "alex-lab")
 	tt.Frame()
 	settleFrames(tt)
-	requireFind(t, tt, l10n.TR("reports.community.share_button"))
+	attribution := l10n.TRf("reports.community.public_attribution", "login", "alex-lab")
+	requireTexts(t, tt, l10n.TR("reports.community.share_button"), attribution)
 	shareSnapshot(t, tt, "report")
+	click(t, tt, l10n.TR("reports.community.visibility_anonymous"))
+	settleFrames(tt)
+	requireNoTexts(t, tt, attribution)
+	click(t, tt, l10n.TR("reports.community.visibility_public"))
+	settleFrames(tt)
+	requireFind(t, tt, attribution)
 	click(t, tt, l10n.TR("reports.community.add_note"))
 	settleFrames(tt)
 	tt.Type("Metal · 8K")
@@ -81,6 +92,13 @@ func TestCommunityPushLayout(t *testing.T) {
 	tt.SetSize(890, 736)
 	settleFrames(tt)
 	shareSnapshot(t, tt, "compact-dark")
+	longLogin := strings.Repeat("w", 39)
+	signInSharer(t, longLogin)
+	settleFrames(tt)
+	requireFind(t, tt, l10n.TRf("reports.community.public_attribution", "login", longLogin))
+	assertNoVisibleControlOverflowsWidth(t, tt, 890)
+	shareSnapshot(t, tt, "long-login")
+	signInSharer(t, "alex-lab")
 	restore := l10n.SetTestLocale(l10n.LanguageEn)
 	defer restore()
 	tt.SetLocale(l10n.LanguageEn)
@@ -238,8 +256,8 @@ func TestCommunityPushRunAndAccountIsolation(t *testing.T) {
 	requireFind(t, tt, done)
 	signInSharer(t, "other-user")
 	settleFrames(tt)
-	requireFind(t, tt, push)
-	requireNoTexts(t, tt, done)
+	requireTexts(t, tt, push, l10n.TRf("reports.community.public_attribution", "login", "other-user"))
+	requireNoTexts(t, tt, done, l10n.TRf("reports.community.public_attribution", "login", "alex-lab"))
 }
 
 func TestCommunityPushHistoryAndCompletion(t *testing.T) {
@@ -330,6 +348,14 @@ func TestCommunityPushResolvesRelativeSourcesAndChecksManifest(t *testing.T) {
 	if got := s.resolveLocalRunDirForReport(filepath.Base(dir), run); got != filepath.Join(dir, "run-01") {
 		t.Fatalf("resolved a run outside the report directory: %q", got)
 	}
+	for _, ref := range []string{dir, filepath.Base(dir)} {
+		for _, path := range []string{"../another-run", "runs/../../outside"} {
+			run.Source.Path = path
+			if got := s.resolveLocalRunDirForReport(ref, run); got != "" {
+				t.Errorf("relative source %q escaped %q: %q", path, ref, got)
+			}
+		}
+	}
 	run.Source.Path = writeSealedRunDirForTest(t, true)
 	src := shareSource{dir: run.Source.Path, reportRun: &run}
 	other, err := community.ManifestSHA256(writeSealedRunDirForTest(t, false))
@@ -338,6 +364,19 @@ func TestCommunityPushResolvesRelativeSourcesAndChecksManifest(t *testing.T) {
 	}
 	if _, problem := src.submit(t.Context(), shareKey{project: community.SupabaseURL(), userID: "alex", manifest: other}, "public", ""); problem != "reports.community.error_changed" {
 		t.Fatalf("expected changed manifest to block submission, got %q", problem)
+	}
+}
+
+func TestCommunityPushRejectsRelativeSymlinkOutsideReport(t *testing.T) {
+	s := shareFixture(t)
+	run := s.openedReport.index.Runs[0]
+	dir := t.TempDir()
+	if err := os.Symlink(run.Source.Path, filepath.Join(dir, "run-link")); err != nil {
+		t.Skipf("symlinks unavailable: %v", err)
+	}
+	run.Source.Path = "run-link"
+	if got := s.resolveLocalRunDirForReport(dir, run); got != "" {
+		t.Fatalf("relative symlink resolved to a run outside the report: %q", got)
 	}
 }
 
@@ -355,6 +394,7 @@ func TestCommunityPushDoesNotTreatBrokenResponseAsSuccess(t *testing.T) {
 	click(t, tt, l10n.TR("reports.community.share_button"))
 	waitShareUpdate(t, pending)
 	settleFrames(tt)
-	requireTexts(t, tt, l10n.TR("reports.community.error_network"), l10n.TR("reports.community.retry"))
-	requireNoTexts(t, tt, l10n.TR("reports.community.status_created"))
+	requireTexts(t, tt, l10n.TR("reports.community.error_response"), l10n.TR("reports.community.open_me"), l10n.TR("reports.community.retry"))
+	requireNoTexts(t, tt, l10n.TR("reports.community.status_created"), l10n.TR("reports.community.error_network"))
+	shareSnapshot(t, tt, "invalid-receipt")
 }

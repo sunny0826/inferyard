@@ -2,6 +2,7 @@ package pages
 
 import (
 	"context"
+	"errors"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -129,6 +130,8 @@ func shareProblem(code string, err error) string {
 		return "reports.community.error_auth"
 	}
 	switch {
+	case errors.Is(err, community.ErrInvalidSubmissionResponse):
+		return "reports.community.error_response"
 	case strings.HasPrefix(err.Error(), "token_refresh_failed"), err.Error() == "not_authenticated",
 		err.Error() == "account_changed_reconfirm", err.Error() == "invalid_refresh_response":
 		return "reports.community.error_auth"

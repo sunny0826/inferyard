@@ -3,6 +3,7 @@ package community
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"maps"
 	"net/http"
@@ -248,6 +249,9 @@ func AggregatesForArtifact(entries []AggregateEntry, artifactID, preferredHWClas
 	return matched
 }
 
+// ErrInvalidSubmissionResponse means the server reported success without a usable receipt.
+var ErrInvalidSubmissionResponse = errors.New("invalid_submission_response")
+
 // SubmitPayload posts a community-submission.v1 payload to inferyard-submit, auto-refreshing once on 401.
 func SubmitPayload(ctx context.Context, payload SubmissionPayload, client *http.Client) (SubmitResult, error) {
 	return SubmitPayloadForUser(ctx, "", payload, client)
@@ -262,15 +266,16 @@ func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload Su
 	var out SubmitResult
 	decodeErr := json.Unmarshal(raw, &out)
 	out.WorkspaceURL = WebsiteURL() + "/me"
-	if status != http.StatusOK && status != http.StatusCreated {
+	if status < 200 || status >= 300 {
 		errMsg := out.Error
 		if errMsg == "" {
 			errMsg = fmt.Sprintf("http_%d", status)
 		}
 		return out, fmt.Errorf("submit_failed (%d): %s", status, errMsg)
 	}
-	if decodeErr != nil || (out.Outcome != "created" && out.Outcome != "duplicate") || out.Error != "" {
-		return SubmitResult{}, fmt.Errorf("invalid_submission_response")
+	if (status != http.StatusOK && status != http.StatusCreated) || decodeErr != nil ||
+		(out.Outcome != "created" && out.Outcome != "duplicate") || out.Error != "" {
+		return SubmitResult{}, ErrInvalidSubmissionResponse
 	}
 	return out, nil
 }
