@@ -125,10 +125,12 @@ func (s *viewState) renderHistoryRunDrawerContent(c *ui.Context, run core.RunSum
 func (s *viewState) renderHistoryDrawerBody(c *ui.Context, run core.RunSummary, sweepID string, sweepAmbiguous bool) {
 	t := tokens(c)
 	s.renderHistoryDrawerHero(c, run, sweepID)
-	ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row).Children(func() {
+	metrics := ui.Grid(c).Columns(pick(compactLayout(c), 1, 2)).Gap(t.Density.Row)
+	metrics.Children(func() {
 		metricCard(c, tr(c, "common.metric.score"), runScore(run), "", "")
 		metricCard(c, tr(c, "common.duration"), runDuration(run), "", "")
 	})
+	s.renderRunCommunityShare(c, metrics, run)
 	s.renderHistoryDrawerDetails(c, run, sweepID, sweepAmbiguous)
 }
 

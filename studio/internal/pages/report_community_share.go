@@ -1,143 +1,188 @@
 package pages
 
 import (
-	"context"
-	"strconv"
+	"fmt"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
 	"github.com/oneo-me/onevra/source/components"
-	"inferyard/internal/analysis"
 	"inferyard/internal/community"
-	"inferyard/studio/internal/core"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
-func (s *viewState) syncShareStateForReport(report *reportViewState, run core.ReportRun) {
-	if s.community.shareReportRef == report.reference && s.community.shareRunIndex == report.run {
+func (s *viewState) renderCommunityShare(c *ui.Context, src *shareSource) {
+	if src.manifest == "" {
 		return
 	}
-	s.community.shareReportRef = report.reference
-	s.community.shareRunIndex = report.run
-	runDir := resolveLocalRunDirForReport(report, run)
-	_, err := community.ManifestSHA256(runDir)
-	s.community.shareEligible = !run.Diagnostic && err == nil
-	s.community.shareSVGCount = shareableSVGCount(run)
-	s.community.shareOpen = false
-	s.community.shareVisibility = "public"
-	s.community.shareNote = ""
-	s.community.submitting = false
-	s.community.submitFeedback = ""
-	s.community.submitDone = false
-}
-
-func (s *viewState) renderReportCommunityShare(c *ui.Context, report *reportViewState, run core.ReportRun) {
-	s.syncShareStateForReport(report, run)
-	if !s.community.shareEligible {
-		return
+	cardDivider(c)
+	t, auth := tokens(c), s.ensureCommunityAuthLoaded()
+	key := shareKey{project: community.SupabaseURL(), userID: auth.UserID, manifest: src.manifest}
+	share := s.community.shares[key]
+	if share == nil {
+		share = &shareState{visibility: "public"}
+		setMap(&s.community.shares, key, share)
 	}
-	t := tokens(c)
-	ui.Column(c.Key("report-community-share")).FillWidth().Gap(t.Density.Row).Children(func() {
-		ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-			if inlineButton(c, components.ButtonSecondary, tr(c, "reports.community.share_button")).Clicked() {
-				s.community.shareOpen = !s.community.shareOpen
-			}
-			if s.community.submitDone {
-				if inlineButton(c, components.ButtonGhost, tr(c, "reports.community.open_me")).Clicked() {
-					c.OpenURLThen(community.WebsiteURL()+"/me", nil)
+	if share.problem == "reports.community.error_auth" && share.authStamp != s.community.authStamp {
+		share.problem = ""
+	}
+	signedIn := auth.Authenticated && key.userID != "" && strings.TrimSpace(auth.GitHubLogin) != ""
+	ui.Column(c.Key("community-share-" + key.manifest + "-" + key.userID)).FillWidth().MinWidth(0).Gap(t.Density.Row).Children(func() {
+		if share.result.Outcome != "" {
+			renderShareReceipt(c, share.result, auth)
+			return
+		}
+		row := ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Stack)
+		compact := compactForWidth(c, containerWidth(c, row, 0), 548)
+		row.Children(func() {
+			renderShareSummary(c, src, auth, signedIn, share.visibility == "anonymous")
+			ui.Row(c).Shrink(0).MaxWidthPercent(100).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row).Children(func() {
+				switch {
+				case !signedIn, share.problem == "reports.community.error_auth":
+					label := tr(c, pick(s.community.signingIn, "settings.community.signing_in", "settings.community.sign_in"))
+					if secondaryActionButton(c, label, s.community.signingIn).Disabled(s.community.signingIn).Clicked() && !s.community.signingIn {
+						s.startCommunityGitHubSignIn(c)
+					}
+				case share.busy:
+					activitySpinner(c, tr(c, "reports.community.submitting"))
+					secondaryCaption(c, tr(c, "reports.community.submitting"))
+				case share.problem == "reports.community.error_withdrawn", share.problem == "reports.community.error_account":
+					shareWorkspaceButton(c, auth.WorkspaceURL)
+				case share.problem == "reports.community.error_changed", share.problem == "reports.community.error_suite", share.problem == "reports.community.error_size":
+					return
+				default:
+					s.renderShareControls(c, src, key, share, compact)
 				}
-			}
+			})
 		})
-		if s.community.shareOpen {
-			s.renderReportSharePanel(c, report, run)
+		if signedIn && share.noteOpen && !share.busy {
+			renderShareNote(c, share)
+		}
+		if share.problem == "reports.community.error_response" {
+			noticeBanner(c, noticeBannerOptions{
+				Kind: stateWarning, Size: bannerCompact, Message: tr(c, share.problem),
+				Actions: func() { shareWorkspaceButton(c, auth.WorkspaceURL) },
+			})
+		} else if share.problem != "" {
+			compactNotice(c, stateDanger, tr(c, share.problem))
 		}
 	})
 }
 
-func (s *viewState) renderReportSharePanel(c *ui.Context, report *reportViewState, run core.ReportRun) {
-	t := tokens(c)
-	status := s.ensureCommunityAuthLoaded()
-	if s.community.shareVisibility == "" {
-		s.community.shareVisibility = "public"
-	}
-	sunkenColumn(c.Key("report-share-panel"), t.Density.Stack, t.Density.Stack, t.Density.Row, func() {
-		heading(c, tr(c, "reports.community.heading"), 3)
-		if s.community.shareSVGCount > 0 {
-			secondaryCaption(c, trf(c, "reports.community.includes_svg", "count", strconv.Itoa(s.community.shareSVGCount)))
-		}
-		visOpts := []components.NativeSelectOption[string]{
-			{Value: "public", Label: tr(c, "reports.community.visibility_public")},
-			{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous")},
-		}
-		hWrapCenter(c, t.Density.Row, func() {
-			secondaryCaption(c, tr(c, "reports.community.visibility_label"))
-			segmentedControl(c, tr(c, "reports.community.visibility_label"), &s.community.shareVisibility, visOpts)
-		})
-		ui.TextInput(c.Key("report-share-note"), &s.community.shareNote).
-			Placeholder(tr(c, "reports.community.note_placeholder")).
-			FillWidth()
-		hWrapCenter(c, t.Density.Row, func() {
-			if !status.Authenticated {
-				if primaryButton(c, tr(c, "reports.community.sign_in_first")).Clicked() {
-					s.startCommunityGitHubSignIn(c)
-				}
-				return
-			}
-			lbl := tr(c, pick(s.community.submitting, "reports.community.submitting", "reports.community.submit"))
-			btn := primaryButton(c, lbl)
-			btn.Disabled(s.community.submitting)
-			if !s.community.submitting && btn.Clicked() {
-				s.submitOpenedReportToCommunity(c, report, run, status.UserID)
-			}
-		})
-		if s.community.submitFeedback != "" {
-			compactNotice(c, s.community.submitFeedbackKind, s.community.submitFeedback)
-		}
+const shareIconWidth = 38
+
+func shareIcon(c *ui.Context, icon func() *ui.SVG, color ui.Color) {
+	ui.Box(c).Size(shareIconWidth, 32).AlignItems(ui.Center).Justify(ui.Center).Shrink(0).Children(func() {
+		components.Icon(c, icon).Size(18, 18).TextColor(color)
 	})
 }
 
-func (s *viewState) submitOpenedReportToCommunity(c *ui.Context, report *reportViewState, run core.ReportRun, expectedUserID string) {
-	payload, err := buildSubmissionFromReportRun(report, run, s.community.shareVisibility, s.community.shareNote)
-	if err != nil {
-		s.community.submitFeedback = trf(c, "reports.community.status_failed", "error", err.Error())
-		s.community.submitFeedbackKind = stateDanger
-		return
-	}
-	s.community.submitting = true
-	s.community.submitFeedback = ""
-	ctx := s.ctx
-	if ctx == nil {
-		ctx = context.Background()
-	}
-	failedTmpl := tr(c, "reports.community.status_failed")
-	dupTmpl := tr(c, "reports.community.status_duplicate")
-	createdTmpl := tr(c, "reports.community.status_created")
-	go func() {
-		res, submitErr := community.SubmitPayloadForUser(ctx, expectedUserID, payload, nil)
-		s.updateViewIfActive(func() {
-			s.community.submitting = false
-			s.community.authStatus = community.CurrentStatus()
-			s.community.authStamp = currentAuthDiskStamp()
-			s.community.authLoaded = true
-			if submitErr != nil {
-				s.community.submitFeedback = strings.ReplaceAll(failedTmpl, "{error}", submitErr.Error())
-				s.community.submitFeedbackKind = stateDanger
-				return
-			}
-			s.community.submitDone = true
-			s.community.submitFeedbackKind = stateSuccess
-			if res.Outcome == "duplicate" {
-				s.community.submitFeedback = strings.ReplaceAll(dupTmpl, "{status}", res.Status)
-			} else {
-				s.community.submitFeedback = strings.ReplaceAll(createdTmpl, "{status}", res.Status)
+func renderShareSummary(c *ui.Context, src *shareSource, auth community.AuthStatus, signedIn, anonymous bool) {
+	t := tokens(c)
+	// Reserve space for the full handle in both modes so switching attribution keeps the controls in place.
+	attribution := trf(c, "reports.community.public_attribution", "login", auth.GitHubLogin)
+	nameWidth, _ := c.MeasureText(0, ui.Span{Text: attribution, Size: t.Type.Caption})
+	width := max(c.Theme().Rem(18), nameWidth+shareIconWidth+t.Density.Stack)
+	ui.Row(c).AlignItems(ui.Center).Gap(t.Density.Stack).Grow(1).Basis(width).MinWidth(0).MaxWidthPercent(100).Children(func() {
+		shareIcon(c, remixicon.Globe, t.Color.FgSecondary)
+		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Children(func() {
+			hWrapCenter(c, t.Density.Row, func() {
+				heading(c, tr(c, "reports.community.heading"), 3).Shrink(0)
+				if signedIn && !anonymous {
+					secondaryCaption(c, attribution).MaxWidthPercent(100)
+				}
+			}).FillWidth().MinWidth(0)
+			switch {
+			case src.svgCount > 0:
+				secondaryCaption(c, trf(c, "reports.community.includes_svg", "count", src.svgCount))
+			case src.svg:
+				secondaryCaption(c, tr(c, "reports.community.svg_gallery"))
+			case anonymous:
+				secondaryCaption(c, tr(c, "reports.community.summary_anonymous"))
+			default:
+				secondaryCaption(c, tr(c, pick(signedIn, "reports.community.summary", "reports.community.signed_out")))
 			}
 		})
-	}()
+	})
 }
 
-func shareableSVGCount(run core.ReportRun) int {
-	outputs := make([]analysis.SVGRequestOutput, 0, len(run.SVGOutputs))
-	for _, item := range run.SVGOutputs {
-		outputs = append(outputs, analysis.SVGRequestOutput{CaseID: item.CaseID, Status: item.Status, SVG: item.SVG, Bytes: int(item.Bytes)})
+func (s *viewState) renderShareControls(c *ui.Context, src *shareSource, key shareKey, share *shareState, compact bool) {
+	segmentedControl(c, tr(c, "reports.community.visibility_label"), &share.visibility, []components.NativeSelectOption[string]{
+		{Value: "public", Label: tr(c, "reports.community.visibility_public")},
+		{Value: "anonymous", Label: tr(c, "reports.community.visibility_anonymous")},
+	})
+	tooLong := community.NoteUnits(share.note) > community.MaxNoteUnits
+	shareNoteToggle(c, share, compact, tooLong)
+	label := tr(c, pick(share.problem != "", "reports.community.retry", "reports.community.share_button"))
+	if leadingIconButton(c, components.ButtonPrimary, remixicon.CircleArrowUp, label).Disabled(tooLong).Clicked() {
+		s.submitCommunityShare(src, key, share)
 	}
-	return community.ShareableSVGCount(run.Facets.BundleLabel, outputs)
+}
+
+func shareNoteToggle(c *ui.Context, share *shareState, compact, tooLong bool) {
+	label := tr(c, "reports.community.add_note")
+	if share.noteOpen {
+		label = tr(c, "reports.community.hide_note")
+	} else if strings.TrimSpace(share.note) != "" {
+		label = tr(c, "reports.community.edit_note")
+	}
+	var btn ui.Element
+	if compact {
+		btn = cardGhostIconButton(c, remixicon.MessageSquare, label)
+	} else {
+		btn = leadingIconButton(c, components.ButtonGhost, remixicon.MessageSquare, label)
+	}
+	if btn.Expanded(share.noteOpen).Disabled(tooLong).Clicked() && !tooLong {
+		share.noteOpen = !share.noteOpen
+	}
+}
+
+func renderShareNote(c *ui.Context, share *shareState) {
+	t := tokens(c)
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
+		field := studioTextBox(c, &share.note).Label(tr(c, "reports.community.note_label")).
+			Placeholder(tr(c, "reports.community.note_placeholder")).Grow(1).MinWidth(0).AutoFocus()
+		units := community.NoteUnits(share.note)
+		counter := captionNum(c, fmt.Sprintf("%d / %d", units, community.MaxNoteUnits)).Shrink(0)
+		if units > community.MaxNoteUnits {
+			counter.TextColor(stateScale(c, stateDanger).Fg)
+		}
+		field.DescribedBy(counter)
+	})
+}
+
+func renderShareReceipt(c *ui.Context, res community.SubmitResult, auth community.AuthStatus) {
+	t := tokens(c)
+	title := tr(c, pick(res.Outcome == "duplicate", "reports.community.status_duplicate", "reports.community.status_created"))
+	kind, icon := stateSuccess, remixicon.CircleCheck
+	var status string
+	switch res.Status {
+	case "pending":
+		status = tr(c, "reports.community.pending")
+	case "approved":
+		status = tr(c, "reports.community.approved")
+	case "rejected":
+		status, kind, icon = tr(c, "reports.community.rejected"), stateWarning, remixicon.CircleAlert
+	}
+	hWrapCenter(c, t.Density.Row, func() {
+		hCenter(c, t.Density.Stack, func() {
+			shareIcon(c, icon, stateScale(c, kind).Fg)
+			ui.Text(c, title).FontWeight(600).TextColor(t.Color.FgPrimary)
+		})
+		if status != "" {
+			smBadge(c, status, pick(res.Status == "pending", stateNeutral, kind), badgeSoft)
+		}
+		if res.Visibility == "anonymous" {
+			secondaryCaption(c, tr(c, "reports.community.visibility_anonymous"))
+		} else if res.Visibility == "public" && auth.GitHubLogin != "" {
+			secondaryCaption(c, "@"+auth.GitHubLogin)
+		}
+		ui.Box(c).Grow(1)
+		shareWorkspaceButton(c, auth.WorkspaceURL)
+	}).FillWidth()
+}
+
+func shareWorkspaceButton(c *ui.Context, url string) {
+	if trailingIconButton(c, components.ButtonSecondary, tr(c, "reports.community.open_me"), remixicon.ArrowUpRight).Clicked() {
+		c.OpenURLThen(url, nil)
+	}
 }

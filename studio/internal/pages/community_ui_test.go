@@ -249,6 +249,8 @@ func writeSealedRunDirForTest(t *testing.T, withDefVersion bool) string {
 }
 
 func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
+	t.Setenv("INFERYARD_AUTH_PATH", filepath.Join(t.TempDir(), "auth.json"))
+	signInSharer(t, "alex")
 	runDir := writeSealedRunDirForTest(t, true)
 	tps := 78.4
 	num, den := int64(9), int64(10)
@@ -269,14 +271,13 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 		},
 	}
 
-	localRep := &reportViewState{reference: runDir, run: 0}
 	s := readyState("reports")
-	tt := testUI(func(c *ui.Context) { s.renderReportCommunityShare(c, localRep, run) }, 700, 300)
+	tt := testUI(func(c *ui.Context) { s.renderReportCommunityShare(c, ui.Column(c), runDir, &run) }, 700, 300)
 	tt.Frame()
 	requireFind(t, tt, l10n.TR("reports.community.share_button"))
 
 	emojiNote := strings.Repeat("😀", 145)
-	payload, err := buildSubmissionFromReportRun(localRep, run, "anonymous", emojiNote)
+	payload, err := buildSubmissionFromReportRun(runDir, run, "anonymous", emojiNote)
 	if err != nil {
 		t.Fatalf("buildSubmissionFromReportRun: %v", err)
 	}
@@ -302,7 +303,7 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 	incRun.Source.Path = incDir
 	incRun.Facets.BundleLabel = "zh-smoke-v3 · 3.0.0"
 	incRun.Dashboard.Quality.Complete = false
-	incPayload, err := buildSubmissionFromReportRun(&reportViewState{reference: incDir, run: 0}, incRun, "public", "")
+	incPayload, err := buildSubmissionFromReportRun(incDir, incRun, "public", "")
 	if err != nil {
 		t.Fatalf("incomplete buildSubmissionFromReportRun: %v", err)
 	}
@@ -311,9 +312,8 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 	}
 
 	// Remote report hides Share button.
-	remoteRep := &reportViewState{reference: "remote://node-1/rep-1", run: 0}
 	sRem := readyState("reports")
-	ttRem := testUI(func(c *ui.Context) { sRem.renderReportCommunityShare(c, remoteRep, run) }, 700, 300)
+	ttRem := testUI(func(c *ui.Context) { sRem.renderReportCommunityShare(c, ui.Column(c), "remote://node-1/rep-1", &run) }, 700, 300)
 	ttRem.Frame()
 	if _, ok := ttRem.Find(l10n.TR("reports.community.share_button")); ok {
 		t.Fatalf("remote report should not show Share to Community button")
@@ -323,7 +323,7 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 	diagRun := run
 	diagRun.Diagnostic = true
 	sDiag := readyState("reports")
-	ttDiag := testUI(func(c *ui.Context) { sDiag.renderReportCommunityShare(c, localRep, diagRun) }, 700, 300)
+	ttDiag := testUI(func(c *ui.Context) { sDiag.renderReportCommunityShare(c, ui.Column(c), runDir, &diagRun) }, 700, 300)
 	ttDiag.Frame()
 	if _, ok := ttDiag.Find(l10n.TR("reports.community.share_button")); ok {
 		t.Fatalf("diagnostic run should not show Share to Community button")
@@ -345,7 +345,7 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 	}
 	winRun := run
 	winRun.Source.Path = winDir
-	winPayload, err := buildSubmissionFromReportRun(&reportViewState{reference: winDir, run: 0}, winRun, "public", "")
+	winPayload, err := buildSubmissionFromReportRun(winDir, winRun, "public", "")
 	if err != nil {
 		t.Fatalf("windows archive buildSubmissionFromReportRun: %v", err)
 	}
@@ -361,7 +361,7 @@ func TestReportCommunityShareGatingAndPayloadProjection(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(runDir, "events.jsonl"), []byte("tampered\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := buildSubmissionFromReportRun(localRep, run, "public", ""); err == nil {
+	if _, err := buildSubmissionFromReportRun(runDir, run, "public", ""); err == nil {
 		t.Fatalf("expected tampered evidence file to be rejected")
 	}
 }

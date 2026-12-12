@@ -21,7 +21,8 @@ func (s *viewState) completionView(c *ui.Context) {
 			return
 		}
 		for _, r := range runs {
-			applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Stack), materialSunken).Children(func() {
+			host := applyMaterial(c, ui.Column(c.Key("completion-run-"+r.Path)).FillWidth().Gap(t.Density.Stack).Padding(t.Density.Stack), materialSunken)
+			host.Children(func() {
 				hWrap(c, t.Density.Row, func() {
 					ui.Box(c).Grow(1).MinWidth(140).MaxWidthPercent(100).Children(func() {
 						truncTextMiddle(c, completionRunTitle(r), t.Type.Body, 700, t.Color.FgPrimary, false)
@@ -46,6 +47,7 @@ func (s *viewState) completionView(c *ui.Context) {
 						})
 					}
 				})
+				s.renderRunCommunityShare(c, host, r)
 			})
 		}
 	})

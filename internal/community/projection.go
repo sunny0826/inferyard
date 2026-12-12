@@ -96,7 +96,12 @@ type frozenRunPayload struct {
 	} `json:"definition_versions"`
 }
 
-func utf16Length(s string) int {
+// MaxNoteUnits matches the community API's UTF-16 limit.
+const MaxNoteUnits = 280
+
+// NoteUnits counts the submitted text after removing surrounding whitespace.
+func NoteUnits(s string) int {
+	s = strings.TrimSpace(s)
 	units := 0
 	for _, r := range s {
 		if r >= 0x10000 {
@@ -129,7 +134,7 @@ func validateVisibilityAndNote(opts ProjectOptions) (string, string, error) {
 		if vis != "anonymous" {
 			vis = "public"
 		}
-		return vis, truncateUTF16(trimmedNote, 280), nil
+		return vis, truncateUTF16(trimmedNote, MaxNoteUnits), nil
 	}
 	if vis == "" {
 		vis = "public"
@@ -137,8 +142,8 @@ func validateVisibilityAndNote(opts ProjectOptions) (string, string, error) {
 	if vis != "public" && vis != "anonymous" {
 		return "", "", fmt.Errorf("visibility must be 'public' or 'anonymous'")
 	}
-	if utf16Length(trimmedNote) > 280 {
-		return "", "", fmt.Errorf("note must be at most 280 UTF-16 code units")
+	if NoteUnits(trimmedNote) > MaxNoteUnits {
+		return "", "", fmt.Errorf("note must be at most %d UTF-16 code units", MaxNoteUnits)
 	}
 	return vis, trimmedNote, nil
 }

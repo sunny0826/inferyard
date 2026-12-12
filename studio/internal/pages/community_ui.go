@@ -42,17 +42,7 @@ type communityUIState struct {
 	aggregatesFetched bool
 	aggregates        []community.AggregateEntry
 
-	shareOpen          bool
-	shareEligible      bool
-	shareSVGCount      int
-	shareReportRef     string
-	shareRunIndex      int
-	shareVisibility    string // "public" | "anonymous"
-	shareNote          string
-	submitting         bool
-	submitFeedback     string
-	submitFeedbackKind stateKind
-	submitDone         bool
+	shares map[shareKey]*shareState
 }
 
 func currentAuthDiskStamp() string {

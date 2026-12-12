@@ -27,7 +27,7 @@ or `uv` for the control plane (optional managed Python inference engines such as
 models against frozen Chinese task sets and long-context speed workloads, watch
 CPU, memory, and temperature telemetry in real time, and inspect recorded
 answers in the raw runs and timing summaries in Studio. Results stay on your
-machine. Frozen rules score the quality tasks.
+machine by default. Frozen rules score the quality tasks.
 
 ## What InferYard does
 
@@ -122,9 +122,11 @@ The table describes implementation scope. Automated native desktop UI verificati
 ## Design principles and boundaries
 
 - **Local first, opt-in sharing.** Models, runs, and reports stay on your
-  machine by default. Signing in with GitHub (`inferyard auth login` or Studio
-  Settings) is optional and only used when you explicitly share a sealed
-  benchmark summary (publicly or anonymously) to the community leaderboard.
+  machine by default. Sign in with GitHub and click **Share Results** on a
+  completed benchmark, in **Run History**, or in a report to submit one sealed
+  run to the community leaderboard. Choose **Named** (default) or **Anonymous**
+  before sharing. Batch reports share only the selected run. The CLI also
+  supports `inferyard auth login` and `inferyard submit --run <run-dir>`.
 - **Controlled service ownership.** Studio starts and stops only the local
   model services it launches (without auto-restarting them) and can bind a
   local service you started yourself after PID and start-time checks.

@@ -196,7 +196,6 @@ func (s *viewState) reportView(c *ui.Context) {
 			sweepID = s.findSweepIDForOpenedReport()
 		}
 		run := report.index.Runs[report.run]
-		s.renderReportCommunityShare(c, report, run)
 		reportMetrics(c, run)
 		s.reportSVGSection(c, report, run)
 		reportTelemetryBand(c, run)
@@ -215,15 +214,19 @@ func (s *viewState) reportView(c *ui.Context) {
 
 func (s *viewState) reportHeaderCard(c *ui.Context, report *reportViewState, facets reportBatchFacets, sweepID string) {
 	t, run := tokens(c), report.index.Runs[report.run]
-	applyMaterial(c, ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack).Padding(t.Card.Padding), materialCard).Children(func() {
-		modelIconBox(c, s.modelIconHint(reportModel(run)), 38, concentricRadius(t.Radius.Surface, t.Card.Padding))
-		ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Tight).Children(func() {
-			s.reportHeaderBadges(c, report, run, sweepID)
-			reportHeaderMeta(c, report, run)
+	cardColumn(c, t.Density.CardGap, func() {
+		header := ui.Row(c).FillWidth().Wrap().AlignItems(ui.Center).Gap(t.Density.Stack)
+		header.Children(func() {
+			modelIconBox(c, s.modelIconHint(reportModel(run)), 38, concentricRadius(t.Radius.Surface, t.Card.Padding))
+			ui.Column(c).Grow(1).MinWidth(220).Gap(t.Density.Tight).Children(func() {
+				s.reportHeaderBadges(c, report, run, sweepID)
+				reportHeaderMeta(c, report, run)
+			})
+			if len(report.index.Runs) > 1 {
+				report.runPicker(c, facets)
+			}
 		})
-		if len(report.index.Runs) > 1 {
-			report.runPicker(c, facets)
-		}
+		s.renderReportCommunityShare(c, header, report.reference, &report.index.Runs[report.run])
 	})
 }
 

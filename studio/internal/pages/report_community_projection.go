@@ -8,21 +8,32 @@ import (
 	"inferyard/studio/internal/core"
 )
 
-func resolveLocalRunDirForReport(report *reportViewState, run core.ReportRun) string {
-	if report == nil {
+func (s *viewState) resolveLocalRunDirForReport(ref string, run core.ReportRun) string {
+	if _, _, remote := remoteReportReferenceParts(ref); remote || run.Diagnostic {
 		return ""
 	}
-	if _, _, isRemote := remoteReportReferenceParts(report.reference); isRemote {
+	dir := strings.TrimSpace(run.Source.Path)
+	if dir == "" || filepath.IsAbs(dir) {
+		return cleanMatchPath(dir)
+	}
+	if !filepath.IsLocal(dir) {
 		return ""
 	}
-	rawPath := strings.TrimSpace(run.Source.Path)
-	if rawPath == "" {
+	if !filepath.IsAbs(ref) {
+		if s.service == nil {
+			return ""
+		}
+		path, err := s.service.ReportFile(ref + "/studio.json")
+		if err != nil {
+			return ""
+		}
+		ref = filepath.Dir(path)
+	}
+	resolved, err := core.Resolve(ref, dir)
+	if err != nil {
 		return ""
 	}
-	if !filepath.IsAbs(rawPath) && report.reference != "" {
-		rawPath = filepath.Join(report.reference, rawPath)
-	}
-	return filepath.Clean(rawPath)
+	return resolved
 }
 
 func resolveCatalogBindingForRun(candidates []string) (string, string) {
@@ -30,8 +41,7 @@ func resolveCatalogBindingForRun(candidates []string) (string, string) {
 	return artID, binding
 }
 
-func buildSubmissionFromReportRun(report *reportViewState, run core.ReportRun, visibility, note string) (community.SubmissionPayload, error) {
-	runDir := resolveLocalRunDirForReport(report, run)
+func buildSubmissionFromReportRun(runDir string, run core.ReportRun, visibility, note string) (community.SubmissionPayload, error) {
 	in := community.StudioRunInput{
 		Diagnostic:              run.Diagnostic,
 		Model:                   run.Model,
