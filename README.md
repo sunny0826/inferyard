@@ -52,6 +52,8 @@ machine by default. Frozen rules score the quality tasks.
 
 ### Desktop (InferYard Studio)
 
+In **Models → Installed**, each model lists compatible engines for the selected machine. The recommended engine appears first and is preselected when you start the model. From **Engines**, choose **Supported Models** on a family or version to browse matching downloads.
+
 Download Studio for your platform (macOS `.dmg`, Windows `.exe` installer, or Linux `.tar.gz`) from [Releases](https://github.com/sunny0826/inferyard/releases/latest). On macOS, open the `.dmg`, drag `InferYard Studio.app` into `Applications`, and clear the quarantine attribute before first launch (the release build is unsigned):
 
 ```sh

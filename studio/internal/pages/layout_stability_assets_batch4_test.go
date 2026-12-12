@@ -85,7 +85,7 @@ func TestLayoutStabilityBatch4CatalogChipsAndEngineSelect(t *testing.T) {
 	engName := l10n.TR("models.catalog.engine.label")
 	trig0 := requireRole(t, ttSel, ui.RolePopUpButton, engName).Bounds
 	sibX0 := requireAccessName(t, ttSel, "engine-select-sib").Bounds.X
-	for _, eng := range []string{"strata", "llama-cpp", "all", "omlx"} {
+	for _, eng := range []string{"strata", "polystrata", "llama-cpp", "all", "omlx"} {
 		st.engineFilter = eng
 		ttSel.Frame()
 		trig1 := requireRole(t, ttSel, ui.RolePopUpButton, engName).Bounds
@@ -164,7 +164,7 @@ func TestLayoutStabilityBatch4StandalonePreparingAndBadge(t *testing.T) {
 	tt := batch4Tester(640, 140, 1.5, func(c *ui.Context) {
 		wantSz = squareIconButtonSize(c)
 		ui.Row(c).AlignItems(ui.Center).Gap(8).Children(func() {
-			s.renderModelStandalonePrimaryAction(c, model)
+			s.renderModelStandalonePrimaryAction(c, model, len(s.standaloneEngineOptions(model)) > 0)
 			s.renderModelStandaloneBadge(c, model)
 			ui.Box(c).Size(40, 20).Label("standalone-badge-sib")
 		})

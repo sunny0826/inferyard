@@ -116,10 +116,7 @@ func (s *viewState) triggerLocalCatalogDownload(entry core.CatalogEntry, sourceP
 }
 
 func starterOptionFromVariant(v inferyard.ModelCatalogVariant, locale string) starterOption {
-	engine := v.Engine
-	if engine == "strata" || engine == "strata-poly" {
-		engine = "polystrata"
-	}
+	engine := core.CatalogVariantEngineFamily(v)
 	var famPtr, sizePtr *string
 	if v.PolystrataFamily != "" {
 		f := v.PolystrataFamily
@@ -154,16 +151,7 @@ func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.Catal
 	downloading := s.isModelEntryDownloading(entry)
 	opt := starterOptionFromVariant(v, contextLocale(c))
 	ui.Row(c).Shrink(0).MinHeight(pick(compact, t.Control.SM, t.Control.MD)).AlignItems(ui.Center).Gap(t.Density.Row).Children(func() {
-		if !downloading && s.isStarterOptionInstalled(opt) {
-			if !compact {
-				s.renderStarterInstalledCTAs(c, opt)
-				return
-			}
-			smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
-			return
-		}
-		if s.isCatalogModelInstalled(entry) && !downloading {
-			smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
+		if !downloading && s.renderInstalledCatalogVariant(c, entry, opt, compact) {
 			return
 		}
 		activeURL := catalogPreferredURL(entry, sourcePref)
@@ -174,6 +162,27 @@ func (s *viewState) renderLocalCatalogVariantCTA(c *ui.Context, entry core.Catal
 			s.triggerLocalCatalogDownload(entry, sourcePref, activeURL)
 		}
 	})
+}
+
+func (s *viewState) renderInstalledCatalogVariant(c *ui.Context, entry core.CatalogEntry, opt starterOption, compact bool) bool {
+	if s.catalogEngineFilterActive() {
+		model, found := s.matchFilteredCatalogModel(entry, opt)
+		if !found && !s.isModelEntryDownloaded(entry) {
+			return false
+		}
+		if found && !compact && s.renderFilteredCatalogActions(c, model, opt) {
+			return true
+		}
+	} else if s.isStarterOptionInstalled(opt) {
+		if !compact {
+			s.renderStarterInstalledCTAs(c, opt)
+			return true
+		}
+	} else if !s.isCatalogModelInstalled(entry) {
+		return false
+	}
+	smBadge(c, tr(c, "downloads.badge.installed"), stateSuccess, badgeSoft)
+	return true
 }
 
 func (s *viewState) renderCatalogVariantCTA(c *ui.Context, fam inferyard.ModelCatalogFamily, v inferyard.ModelCatalogVariant, opts unifiedCatalogOpts, compact bool) {
@@ -256,7 +265,7 @@ func renderModelFamilyDrawerVariantRow(c *ui.Context, st *modelCatalogUIState, f
 	row.Children(func() {
 		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Gap(t.Density.Tight).Children(func() {
 			quantEl = truncTextMiddleNoFocus(c, v.Quantization, t.Type.Body, 600, t.Color.FgPrimary, false).MaxWidthPercent(100)
-			smBadge(c, v.Engine, stateNeutral, badgeSoft)
+			smBadge(c, starterEngineLabel(core.CatalogVariantEngineFamily(v)), stateNeutral, badgeSoft)
 			if isBest {
 				inlineBadge(c, tr(c, "models.catalog.drawer.recommended"), stateInfo, badgeOptions{Size: sizeSM, Style: badgeSoft})
 			}
@@ -342,6 +351,9 @@ func (s *viewState) renderModelFamilyDrawer(c *ui.Context) {
 	opts := s.drawerCatalogOpts(c)
 	snap := s.modelCatalogSnapshotFor(opts.nodeKey, opts.rawDeviceJSON)
 	fam, found := findCatalogFamily(snap.Families, st.drawerFamilyID)
+	if found && s.catalogEngineFilterActive() {
+		fam, found = catalogFamilyForEngine(fam, st.engineFilter, s.catalogFilterEngines(st))
+	}
 	if !found || len(fam.Variants) == 0 {
 		renderClosedModelFamilyDrawer(c, st)
 		return

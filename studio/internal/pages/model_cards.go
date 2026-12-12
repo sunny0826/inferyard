@@ -8,7 +8,6 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	remixicon "inferyard/studio/internal/icons/kubai"
-	"inferyard/studio/internal/inferyard"
 )
 
 func modelCardGridColumns(c *ui.Context, count int) int {
@@ -139,6 +138,7 @@ type installedModelCardOpts struct {
 	selected, summaryWarn, useCatalogMeta      bool
 	showFormat                                 bool
 	model                                      core.ModelAsset
+	engines                                    modelEngineChoices
 	catalogMatch                               *core.CatalogEntry
 	homepages                                  []modelHomepageLink
 	headerBadge, middleBody, footerActions     func()
@@ -186,7 +186,10 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 					TextColor(t.Color.FgPrimary).Shrink(0).Padding(2, 0, 0, 0).SingleLine()
 			}
 		})
-		modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
+		if opts.summaryText != "" {
+			modelCardSummarySlot(c, opts.summaryText, opts.summaryWarn)
+		}
+		s.renderModelEngines(c, m, opts.engines)
 		if opts.middleBody != nil {
 			opts.middleBody()
 		}
@@ -206,11 +209,12 @@ func (s *viewState) renderInstalledModelCard(c *ui.Context, opts installedModelC
 	})
 }
 
-func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending *pendingAssetDelete) {
+func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, inventory modelEngineInventory, pending *pendingAssetDelete) {
 	t := tokens(c)
+	engines := s.modelEngineChoices(m, inventory)
 	titleText := cmp.Or(strings.TrimSpace(m.Name), modelLabel(m))
 	homepages, catalogMatch := s.installedModelHomepages(m, s.effectiveDownloadSource())
-	summaryText, summaryWarn := localModelSummaryText(c, m), false
+	summaryText, summaryWarn := "", false
 	if !m.Available {
 		if reason := cmp.Or(strings.TrimSpace(deviceLabel(m.Reason)), strings.TrimSpace(m.Reason)); reason != "" {
 			summaryText, summaryWarn = trf(c, "common.unavailable_reason", "reason", reason), true
@@ -225,7 +229,7 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 	s.renderInstalledModelCard(c, installedModelCardOpts{
 		key: "installed-model-card-" + m.Name, title: titleText, iconHint: titleText + " " + s.modelIconHint(m.Name),
 		selected: (s.standalone.drawerOpen && s.standalone.modelName == m.Name) || (s.serviceParams.open && s.serviceParams.model == m.Name),
-		model:    m, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, summaryWarn: summaryWarn,
+		model:    m, engines: engines, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, summaryWarn: summaryWarn,
 		sizeVal: sizeVal, useCatalogMeta: true, showFormat: m.Format != "",
 		headerBadge: func() { s.renderModelStandaloneBadge(c, m) },
 		middleBody: func() {
@@ -242,7 +246,7 @@ func (s *viewState) installedModelCard(c *ui.Context, m core.ModelAsset, pending
 			s.modelCardDirHoverButton(c, "local-"+m.Name, m.Name, m.Path, true)
 			s.modelDeleteActionButton(c, m, pending)
 			modelTaskAction(c, s, m)
-			s.renderModelStandalonePrimaryAction(c, m)
+			s.renderModelStandalonePrimaryAction(c, m, len(engines.ready) > 0)
 		},
 	})
 }
@@ -257,10 +261,11 @@ func nonEmptyStrings(items ...string) []string {
 	return out
 }
 
-func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapshot, _ inferyard.AssetScan, m core.ModelAsset, pending *pendingAssetDelete) {
+func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapshot, inventory modelEngineInventory, m core.ModelAsset, pending *pendingAssetDelete) {
 	name := cmp.Or(m.Name, remotePathBase(m.Path))
+	engines := s.modelEngineChoices(m, inventory)
 	homepages, catalogMatch := s.remoteInstalledModelHomepages(node, m, s.nodes.remoteModelSource)
-	summaryText := localModelSummaryText(c, m)
+	summaryText := ""
 	if catalogMatch != nil && catalogMatch.Summary != "" {
 		summaryText = catalogMatch.Summary
 	}
@@ -271,7 +276,7 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 	s.renderInstalledModelCard(c, installedModelCardOpts{
 		key: "remote-inst-model-" + m.Path, title: name, iconHint: name,
 		selected: s.serviceParams.open && s.serviceParams.model == name,
-		model:    m, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, sizeVal: sizeVal, showFormat: true,
+		model:    m, engines: engines, catalogMatch: catalogMatch, homepages: homepages, summaryText: summaryText, sizeVal: sizeVal, showFormat: true,
 		headerBadge: func() {
 			if !m.Available {
 				inlineBadge(c, tr(c, "common.unavailable"), stateWarning, badgeOptions{Style: badgeDot, Size: sizeSM})
@@ -288,7 +293,7 @@ func (s *viewState) remoteInstalledModelCard(c *ui.Context, node core.NodeSnapsh
 			}
 			cardPrimaryIconButton(c, remixicon.Play, tr(c, "nodes.lib.serve_on_node")).
 				Label(tr(c, "nodes.lib.serve_on_node") + " · " + name).
-				Disabled(!node.Online || s.busy || !m.Available).OnClick(func() {
+				Disabled(!node.Online || s.busy || !m.Available || len(engines.ready) == 0).OnClick(func() {
 				s.openServiceParamsDrawerForModel(m)
 				s.navigateTo("services", "")
 			})

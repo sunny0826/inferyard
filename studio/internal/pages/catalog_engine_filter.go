@@ -1,0 +1,170 @@
+package pages
+
+import (
+	"cmp"
+	"net/url"
+	"slices"
+
+	"github.com/egoist/mygo/ui"
+	"github.com/oneo-me/onevra/source/components"
+	"inferyard/studio/internal/core"
+	remixicon "inferyard/studio/internal/icons/kubai"
+	"inferyard/studio/internal/inferyard"
+)
+
+func (s *viewState) catalogEngineFilterActive() bool {
+	filter := s.modelCatalog.engineFilter
+	return s.selected == "models" && s.modelsTab == modelsTabDownloadable && filter != "" && filter != "all"
+}
+
+func (s *viewState) resetModelSearch() {
+	st := s.ensureModelCatalogUI()
+	st.curationFilter, st.intentFilter, st.engineFilter, st.engineName = "all", "all", "all", ""
+	st.onlyCompatible, st.batchPlanOpen, st.drawerOpen = false, false, false
+	s.modelLibrary.catalogQuery, s.modelLibrary.catalogLastQuery, s.modelLibrary.catalogPage = "", "", 0
+}
+
+func (s *viewState) browseModels(family, engineName string) {
+	s.resetInferenceAssetPage()
+	s.resetModelSearch()
+	s.modelCatalog.engineFilter, s.modelCatalog.engineName = family, engineName
+	s.modelsTab = modelsTabDownloadable
+	s.navigateTo("models", "")
+	s.pageScroll().ScrollTo(0, 0, ui.Animation{})
+}
+
+func (s *viewState) renderSupportedModelsButton(c *ui.Context, group engineFamilyGroup, name string) {
+	if _, ok := engineFamilyTitles[group.FamilyID]; !ok {
+		return
+	}
+	inlineButton(c, components.ButtonGhost, tr(c, "models.engine.action.supported_models")).
+		Label(trf(c, "models.engine.action.supported_models_label", "name", cmp.Or(name, group.Title))).
+		OnClick(func() { s.browseModels(group.FamilyID, name) })
+}
+
+func (s *viewState) renderCatalogVersionFilter(c *ui.Context, st *modelCatalogUIState) {
+	if st.engineName == "" {
+		return
+	}
+	sizedIconLabelButton(c, components.ButtonSecondary, sizeSM, buttonIconTrailing, remixicon.X, st.engineName).
+		MaxWidthPercent(100).Label(trf(c, "models.catalog.engine.clear_version", "name", st.engineName)).
+		OnClick(func() { st.engineName, s.modelLibrary.catalogPage = "", 0 })
+}
+
+// A group matches any ready installation. If checks are still pending or all
+// failed, keep the registered versions' constraints for browsing.
+func (s *viewState) catalogFilterEngines(st *modelCatalogUIState) []core.EngineAsset {
+	if st.engineFilter == "all" {
+		return nil
+	}
+	var installed, ready []core.EngineAsset
+	for _, eng := range s.activeRegistry().Engines {
+		if core.EngineFamilyKey(eng.Family, eng.Name) != st.engineFilter {
+			continue
+		}
+		eng = s.engineAssetForCompat(eng)
+		if eng.Name == st.engineName && st.engineName != "" {
+			return []core.EngineAsset{eng}
+		}
+		installed = append(installed, eng)
+		if s.isStandaloneEngineUsable(eng) {
+			ready = append(ready, eng)
+		}
+	}
+	st.engineName = ""
+	if len(ready) > 0 {
+		return ready
+	}
+	return installed
+}
+
+func catalogVariantEngine(model core.ModelAsset, family, backend string, engines []core.EngineAsset) (core.EngineAsset, bool) {
+	if len(engines) != 0 {
+		matches := core.RankedModelEngines(model, engines, core.ModelEvidenceSummary{})
+		if len(matches) == 0 {
+			return core.EngineAsset{}, false
+		}
+		return matches[0], true
+	}
+	eng := core.EngineAsset{Family: family, Backend: backend}
+	// Before installation, the family covers both upstream and PrismML builds.
+	if family == "llama-cpp" {
+		return eng, model.Format == "gguf"
+	}
+	return eng, core.CompatibleStandaloneEngine(model, eng)
+}
+
+func catalogVariantForEngine(v inferyard.ModelCatalogVariant, eng core.EngineAsset) inferyard.ModelCatalogVariant {
+	profile := core.CatalogVariantEngineFamily(v)
+	v.Engine = eng.Family
+	backend := core.NormalizeComputeBackend(eng.Backend)
+	if profile != eng.Family || (backend != "" && v.Fit.Backend != "" && backend != v.Fit.Backend) {
+		v.RecommendedArgs, v.RecommendedContext = nil, 0
+	}
+	if ev := v.Evidence; ev != nil {
+		sameEngine := core.NormalizeEvidenceEngineKey(cmp.Or(ev.Engine, profile)) == core.NormalizeEvidenceEngineKey(eng.Family)
+		if !sameEngine || (backend != "" && len(ev.Backends) > 0 && !slices.Contains(ev.Backends, backend)) {
+			v.Evidence = nil
+		}
+	}
+	return v
+}
+
+// Keep the catalog's hardware-ranked order without mutating its cached slices.
+// Cards, counts, search and the variant drawer all use the same projection.
+func catalogFamilyForEngine(fam inferyard.ModelCatalogFamily, family string, engines []core.EngineAsset) (inferyard.ModelCatalogFamily, bool) {
+	if family == "" || family == "all" {
+		return fam, true
+	}
+	variants := fam.Variants
+	if len(variants) == 0 && fam.BestVariant.ID != "" {
+		variants = []inferyard.ModelCatalogVariant{fam.BestVariant}
+	}
+	fam.Variants = nil
+	for _, v := range variants {
+		if eng, ok := catalogVariantEngine(core.CatalogVariantModel(fam, v), family, v.Fit.Backend, engines); ok {
+			fam.Variants = append(fam.Variants, catalogVariantForEngine(v, eng))
+		}
+	}
+	if len(fam.Variants) == 0 {
+		return inferyard.ModelCatalogFamily{}, false
+	}
+	fam.BestVariant = fam.Variants[0]
+	return fam, true
+}
+
+func (s *viewState) matchFilteredCatalogModel(entry core.CatalogEntry, opt starterOption) (core.ModelAsset, bool) {
+	if isPolystrataCatalogEntry(entry) {
+		return s.matchPolystrataStarterModel(s.registry, opt, true)
+	}
+	for _, m := range s.registry.Models {
+		if m.Available && m.Format == entry.Format && m.SourceURL != "" && (m.SourceURL == entry.URL || m.SourceURL == entry.MirrorURL) {
+			return m, true
+		}
+	}
+	u, err := url.Parse(entry.URL)
+	if err != nil {
+		return core.ModelAsset{}, false
+	}
+	if entry.Format == "directory" {
+		return matchDirectoryStarterByRepo(s.registry, u)
+	}
+	return matchSingleFileStarterByBase(s.registry, u)
+}
+
+// Recheck the scanned model before enabling a launch. The family default may
+// differ from the version that the user opened the catalog for.
+func (s *viewState) renderFilteredCatalogActions(c *ui.Context, model core.ModelAsset, opt starterOption) bool {
+	engines := s.catalogFilterEngines(&s.modelCatalog)
+	matches := core.RankedModelEngines(model, engines, core.ModelEvidenceSummary{})
+	if len(matches) == 0 || !s.isStandaloneEngineUsable(matches[0]) {
+		return false
+	}
+	eng := matches[0]
+	svc, running := s.findRunningServiceByModelEngine(model.Name, eng.Name)
+	s.renderInstalledServiceActions(c, svc, running, func(configure bool) {
+		s.modelCatalog.drawerOpen = false
+		s.launchStarterPair(opt, model, eng, configure)
+	})
+	return true
+}

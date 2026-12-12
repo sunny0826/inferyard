@@ -31,6 +31,12 @@ xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 | **Reports** *(Benchmark)* | **Benchmark Reports**, **Long-Context Speed**, and **Best Config** tabs: local & auto-synced remote v3 `studio.json` reports, **Batch Overview**, **Cross-Machine Report Comparison**, 2× Retina PNG **Export Benchmark Image**, sandboxed animated SVG showcase, searchable **Per-Case Results**, and **Run with Config** bridge |
 | **Settings** *(sidebar footer)* | **General** (**Appearance**, 5 accent themes, 5 font size presets, **Language**, **System Tray**, **Workspace Directory**, **Default Download Source**, HTTP(S) proxy, **Software Update**) and **About** (app/core version, build info, diagnostics copy) |
 
+### Match models and engines
+
+In **Models → Installed**, compatible installed engines appear first. Studio recommends the fastest engine measured locally for that model, then uses the catalog preference and model format to break ties or fill gaps. Remote machines use their own engine inventory without local speed results. The first choice is preselected for a new launch. When several versions qualify, Studio respects the default version within each engine track. An **Install** action opens the compatible build for review.
+
+In **Engines**, select **Supported Models** on an installed engine to open **Models → Downloadable** on the same machine. A group includes the models supported by any of its available versions. Expand it to filter by a specific version. The search results, variant counts and details use the same filter. Clear the version chip to return to the family, or select **All Engines** to remove the engine filter. Hardware fit is shown separately.
+
 ## Export a benchmark image
 
 In a report, select **Export Benchmark Image**. Choose a layout and appearance, then click the preview to enlarge it. Scroll to inspect a tall image. Press **Esc** to return to the options and **Esc** again to close. Use **Hide hardware details** to omit the device description. **Copy Image** and **Save PNG…** use the same 2× PNG and keep it local.

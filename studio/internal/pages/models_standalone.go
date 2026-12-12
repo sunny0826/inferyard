@@ -74,12 +74,31 @@ func engineOriginLabel(origin string) string {
 	}
 }
 
-func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.NativeSelectOption[string] {
-	options, isRemote := []components.NativeSelectOption[string]{}, s.remoteView()
-	for _, eng := range orderEnginesWithinTracks(s.activeRegistry().Engines) {
-		if !s.compatibleStandaloneEngine(model, eng) || (!isRemote && s.eligibility(eng.Name).State != core.EngineCheckEligible) {
-			continue
+func (s *viewState) checkedStandaloneEngines(engines []core.EngineAsset) (ready, blocked []core.EngineAsset) {
+	for _, eng := range engines {
+		eng = s.engineAssetForCompat(eng)
+		if eng.Name != "" && s.isStandaloneEngineUsable(eng) {
+			ready = append(ready, eng)
+		} else {
+			blocked = append(blocked, eng)
 		}
+	}
+	return ready, blocked
+}
+
+func (s *viewState) modelEngineEvidence(model core.ModelAsset) core.ModelEvidenceSummary {
+	if s.remoteView() {
+		return core.ModelEvidenceSummary{}
+	}
+	evidence, _ := s.modelEvidenceFor(model.Name)
+	return evidence
+}
+
+func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.NativeSelectOption[string] {
+	ready, _ := s.checkedStandaloneEngines(s.activeRegistry().Engines)
+	engines := core.RankedModelEngines(model, ready, s.modelEngineEvidence(model))
+	options := make([]components.NativeSelectOption[string], 0, len(engines))
+	for _, eng := range engines {
 		options = append(options, components.NativeSelectOption[string]{
 			Value: eng.Name, Label: computeBackendChoiceLabel(eng.Name, s.engineComputeBackend(eng)),
 		})
@@ -87,47 +106,11 @@ func (s *viewState) standaloneEngineOptions(model core.ModelAsset) []components.
 	return options
 }
 
-func directoryEnginePriority(quant, family string) int {
-	switch quant {
-	case "mlx":
-		return pick(family == "mlx-lm" || family == "omlx", 0, 1)
-	case "hf_quant", "pytorch_bin":
-		return pick(family == "vllm", 0, 1)
-	default:
-		return 0
-	}
-}
-
-func standaloneEnginePriorityForModel(model core.ModelAsset, family string) int {
-	switch model.Format {
-	case "gguf":
-		return pick(family == "" || family == "llama-cpp", 0, pick(family == "polystrata", 1, 2))
-	case "directory":
-		return directoryEnginePriority(model.QuantFormat, family)
-	case "strata_pack":
-		return pick(model.PackFamily != "" && family == model.PackFamily, 0, 1)
-	case "ninfer":
-		return pick(family == "ninfer", 0, 1)
-	default:
-		return standaloneEngineFamilyPriority(family)
-	}
-}
-
-func (s *viewState) defaultStandaloneEngine(model core.ModelAsset, options []components.NativeSelectOption[string]) string {
+func firstStandaloneEngine(options []components.NativeSelectOption[string]) string {
 	if len(options) == 0 {
 		return ""
 	}
-	if s.engine != "" && hasSelectOption(options, s.engine) {
-		return s.engine
-	}
-	bestName, bestRank := options[0].Value, 999
-	for _, opt := range options {
-		rank := standaloneEnginePriorityForModel(model, s.serviceParamsEngineFamily(opt.Value))
-		if rank < bestRank {
-			bestName, bestRank = opt.Value, rank
-		}
-	}
-	return bestName
+	return options[0].Value
 }
 
 func snapshotInt64(raw any) (int64, bool) {
@@ -273,7 +256,7 @@ func (s *viewState) openStandaloneDrawer(model core.ModelAsset, prefillLast bool
 			break
 		}
 	}
-	selectedEngine := s.defaultStandaloneEngine(model, options)
+	selectedEngine := firstStandaloneEngine(options)
 	if prefillLast && hasAttempt && attempt.engine != "" && hasSelectOption(options, attempt.engine) {
 		selectedEngine = attempt.engine
 	}

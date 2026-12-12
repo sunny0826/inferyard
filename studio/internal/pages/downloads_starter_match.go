@@ -480,20 +480,5 @@ func (s *viewState) launchStarterOption(opt starterOption, configure bool) {
 		s.openServiceParamsDrawerForNew()
 		return
 	}
-	ctxSize := opt.RecommendedContext
-	if ctxSize <= 0 {
-		ctxSize = s.recommendedStandaloneContext(model)
-	}
-	if ctxSize <= 0 {
-		ctxSize = 8192
-	}
-	if model.ContextLength != nil && *model.ContextLength > 0 && ctxSize > *model.ContextLength {
-		ctxSize = *model.ContextLength
-	}
-	extraArgs := append([]string(nil), opt.RecommendedArgs...)
-	if configure {
-		s.openServiceParamsDrawerForPreset(core.ServicePreset{Model: model.Name, Engine: eng.Name, ContextSize: ctxSize, ExtraArgs: extraArgs})
-		return
-	}
-	s.launchOrRestartService(core.StandaloneStartRequest{Model: model.Name, Engine: eng.Name, ContextSize: ctxSize, ExtraArgs: extraArgs}, "")
+	s.launchStarterPair(opt, model, eng, configure)
 }

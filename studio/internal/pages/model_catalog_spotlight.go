@@ -89,8 +89,7 @@ func (s *viewState) renderCatalogSpotlightHeader(c *ui.Context, opts unifiedCata
 			ui.Box(c).Grow(1)
 		}
 		if opts.showBrowseAll && inlineButton(c, components.ButtonGhost, tr(c, "models.catalog.browse_all")+" →").Shrink(0).Clicked() {
-			s.modelsTab = modelsTabDownloadable
-			s.navigateTo("models", "")
+			s.browseModels("all", "")
 		}
 	})
 }

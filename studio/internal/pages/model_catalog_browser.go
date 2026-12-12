@@ -104,57 +104,19 @@ func (s *viewState) renderCatalogEmptyState(c *ui.Context, opts unifiedCatalogOp
 	})
 }
 
-func variantMatchesEngine(v inferyard.ModelCatalogVariant, want string) bool {
-	if want == "" || want == "all" {
-		return true
-	}
-	if want == "strata" {
-		return v.Engine == "strata" || v.Engine == "strata-poly"
-	}
-	return v.Engine == want
-}
-
-func bestVariantForEngine(fam inferyard.ModelCatalogFamily, engineFilter string) (inferyard.ModelCatalogVariant, bool) {
-	if engineFilter == "" || engineFilter == "all" {
-		return fam.BestVariant, true
-	}
-	if variantMatchesEngine(fam.BestVariant, engineFilter) {
-		return fam.BestVariant, true
-	}
-	for _, v := range fam.Variants {
-		if variantMatchesEngine(v, engineFilter) {
-			return v, true
-		}
-	}
-	return inferyard.ModelCatalogVariant{}, false
-}
-
-func familyMatchesFilters(fam inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (inferyard.ModelCatalogVariant, bool) {
-	if st.curationFilter != "all" && fam.CurationTier != st.curationFilter {
-		return inferyard.ModelCatalogVariant{}, false
-	}
-	if st.intentFilter != "all" && !sliceContainsString(fam.Intents, st.intentFilter) {
-		return inferyard.ModelCatalogVariant{}, false
-	}
-	best, ok := bestVariantForEngine(fam, st.engineFilter)
-	if !ok {
-		return inferyard.ModelCatalogVariant{}, false
-	}
-	if query != "" && !familyMatchesQuery(fam, query, locale) {
-		return inferyard.ModelCatalogVariant{}, false
-	}
-	return best, true
-}
-
-func filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string) (compat, incompat []inferyard.ModelCatalogFamily) {
+func filterCatalogFamilies(families []inferyard.ModelCatalogFamily, st *modelCatalogUIState, query, locale string, engines ...core.EngineAsset) (compat, incompat []inferyard.ModelCatalogFamily) {
 	for _, fam := range families {
-		best, ok := familyMatchesFilters(fam, st, query, locale)
-		if !ok {
+		if st.curationFilter != "all" && fam.CurationTier != st.curationFilter {
 			continue
 		}
-		projected := fam
-		projected.BestVariant = best
-		if best.Fit.Level == "incompatible" {
+		if st.intentFilter != "all" && !sliceContainsString(fam.Intents, st.intentFilter) {
+			continue
+		}
+		projected, ok := catalogFamilyForEngine(fam, st.engineFilter, engines)
+		if !ok || (query != "" && !familyMatchesQuery(projected, query, locale)) {
+			continue
+		}
+		if projected.BestVariant.Fit.Level == "incompatible" {
 			incompat = append(incompat, projected)
 		} else {
 			compat = append(compat, projected)
@@ -176,16 +138,17 @@ func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalog
 			s.renderCatalogCurationPills(c, st)
 		})
 		ui.Row(c).MaxWidthPercent(100).MinWidth(0).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).Children(func() {
-			if len(snap.PendingForHardware) > 0 {
+			if st.engineFilter == "all" && len(snap.PendingForHardware) > 0 {
 				if inlineButton(c, components.ButtonOutline, trf(c, "models.catalog.batch.action", "count", len(snap.PendingForHardware))).FontFeatures("tnum").Clicked() {
 					st.batchPlanOpen = !st.batchPlanOpen
 				}
 			}
 			s.renderCatalogEngineSelect(c, st)
+			s.renderCatalogVersionFilter(c, st)
 			modelSourceSegmented(c, tr(c, "downloads.models.source_label"), opts.source, "ModelScope", opts.onSourceChange)
 		})
 	})
-	collapseReveal(c, "catalog-batch-panel", st.batchPlanOpen, 0, func() {
+	collapseReveal(c, "catalog-batch-panel", st.engineFilter == "all" && st.batchPlanOpen, 0, func() {
 		s.renderCatalogPendingBatchPanel(c, snap, opts)
 	})
 }
@@ -210,10 +173,7 @@ func (s *viewState) renderCatalogDirectoryGrid(c *ui.Context, st *modelCatalogUI
 	}
 	ui.Column(c.Key("unified-catalog-results-" + opts.nodeKey)).FillWidth().MinWidth(0).MinHeight(220).Gap(t.Density.Row).Transition(gridTr).Children(func() {
 		if len(shown) == 0 {
-			modelCardSearchNoMatch(c, func() {
-				s.modelLibrary.catalogQuery = ""
-				st.curationFilter, st.intentFilter, st.engineFilter, st.onlyCompatible = "all", "all", "all", false
-			})
+			s.renderCatalogNoMatches(c, st)
 			return
 		}
 		cols := modelCardGridColumns(c, len(shown))
@@ -224,6 +184,18 @@ func (s *viewState) renderCatalogDirectoryGrid(c *ui.Context, st *modelCatalogUI
 			}
 		})
 		modelCardPaginationBar(c, "unified-catalog-pager-"+opts.nodeKey, &s.modelLibrary.catalogPage, totalPages, len(shown))
+	})
+}
+
+func (s *viewState) renderCatalogNoMatches(c *ui.Context, st *modelCatalogUIState) {
+	if st.engineFilter == "all" {
+		modelCardSearchNoMatch(c, s.resetModelSearch)
+		return
+	}
+	name := cmp.Or(st.engineName, engineFamilyTitle(st.engineFilter, st.engineFilter))
+	emptyGuideCard(c, emptyGuideOptions{
+		Icon: remixicon.FileSearch, Title: trf(c, "models.catalog.engine.no_matches", "name", name), Surface: emptySunken,
+		Action: func() { ghostButton(c, tr(c, "models.catalog.browse_all")).OnClick(s.resetModelSearch) },
 	})
 }
 
@@ -242,7 +214,7 @@ func (s *viewState) renderCatalogDirectory(c *ui.Context, st *modelCatalogUIStat
 	t := tokens(c)
 	s.modelLibrary.syncCatalogQuery()
 	query := strings.ToLower(strings.TrimSpace(s.modelLibrary.catalogQuery))
-	compat, incompat := filterCatalogFamilies(snap.Families, st, query, contextLocale(c))
+	compat, incompat := filterCatalogFamilies(snap.Families, st, query, contextLocale(c), s.catalogFilterEngines(st)...)
 
 	// When searching explicitly, show matching families even if incompatible so search always finds them.
 	hideIncompat := st.onlyCompatible && query == ""
@@ -318,14 +290,9 @@ func (s *viewState) renderCatalogIntentChips(c *ui.Context, st *modelCatalogUISt
 
 func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIState) {
 	t := tokens(c)
-	opts := []richSelectOption[string]{
-		{Value: "all", Label: tr(c, "models.catalog.engine.all")},
-		{Value: "mlx-lm", Label: "mlx-lm"},
-		{Value: "omlx", Label: "oMLX"},
-		{Value: "llama-cpp", Label: "llama-cpp"},
-		{Value: "strata", Label: "PolyStrata"},
-		{Value: "ninfer", Label: "ninfer"},
-		{Value: "vllm", Label: "vllm"},
+	opts := []richSelectOption[string]{{Value: "all", Label: tr(c, "models.catalog.engine.all")}}
+	for _, family := range []string{"mlx-lm", "omlx", "llama-cpp", "polystrata", "strata", "ninfer", "vllm"} {
+		opts = append(opts, richSelectOption[string]{Value: family, Label: engineFamilyTitle(family, family)})
 	}
 	var maxOptW float32
 	for _, opt := range opts {
@@ -335,10 +302,14 @@ func (s *viewState) renderCatalogEngineSelect(c *ui.Context, st *modelCatalogUIS
 	}
 	selectW := min(float32(180), max(float32(132), float32(math.Ceil(float64(maxOptW)))+48))
 	ui.Box(c).Width(selectW).MaxWidthPercent(100).Children(func() {
+		before := st.engineFilter
 		renderStudioSelect(c, studioSelectSpec[string]{
 			Key: "catalog-engine-select", Name: tr(c, "models.catalog.engine.label"),
 			Selected: &st.engineFilter, Options: opts, MinPopupW: 160,
 		})
+		if before != st.engineFilter {
+			st.engineName, st.batchPlanOpen, s.modelLibrary.catalogPage = "", false, 0
+		}
 	})
 }
 
@@ -349,7 +320,7 @@ func renderCatalogFamilyVariantWell(c *ui.Context, v inferyard.ModelCatalogVaria
 			ui.Column(c).Grow(1).MinWidth(140).Gap(1).Children(func() {
 				truncTextMiddle(c, trf(c, "models.catalog.rec_variant", "label", v.Quantization), t.Type.Caption, 600, t.Color.FgPrimary, false)
 				hWrapCenter(c, t.Density.Row, func() {
-					truncTextMiddle(c, v.Engine, t.Type.ShellDetail, 500, t.Color.FgSecondary, false)
+					truncTextMiddle(c, starterEngineLabel(core.CatalogVariantEngineFamily(v)), t.Type.ShellDetail, 500, t.Color.FgSecondary, false)
 					mutedNum(c, catalogHumanSize(v.DownloadBytes)).FontSize(t.Type.ShellDetail).SingleLine()
 					truncTextMiddle(c, catalogFitReasonText(c, v.Fit), t.Type.ShellDetail, 400, t.Color.FgTertiary, false)
 				}).FillWidth().MinWidth(0)
@@ -432,17 +403,13 @@ func sliceContainsString(list []string, want string) bool {
 	return false
 }
 
-func familySupportsEngine(fam inferyard.ModelCatalogFamily, want string) bool {
-	_, ok := bestVariantForEngine(fam, want)
-	return ok
-}
-
 func familyMatchesQuery(fam inferyard.ModelCatalogFamily, q, locale string) bool {
 	if strings.Contains(strings.ToLower(fam.Title+" "+fam.Publisher+" "+fam.Architecture+" "+fam.Params+" "+fam.Summary.ForLocale(locale)), q) {
 		return true
 	}
 	for _, v := range fam.Variants {
-		if strings.Contains(strings.ToLower(v.ID+" "+v.Title.ForLocale(locale)+" "+v.Engine+" "+v.Quantization), q) {
+		engine := starterEngineLabel(core.CatalogVariantEngineFamily(v))
+		if strings.Contains(strings.ToLower(v.ID+" "+v.Title.ForLocale(locale)+" "+v.Engine+" "+engine+" "+v.Quantization), q) {
 			return true
 		}
 	}

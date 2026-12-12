@@ -36,6 +36,8 @@
 
 ### 桌面测评（InferYard Studio）
 
+在「模型 → 已安装」中，每张模型卡片都会列出当前机器上的兼容引擎。推荐引擎排在首位，启动模型时默认选中。在「引擎」页面，点击引擎组或具体版本旁的「支持的模型」，即可浏览与它匹配的可下载模型。
+
 从 [Releases](https://github.com/sunny0826/inferyard/releases/latest) 下载对应平台的 Studio 安装包（macOS `.dmg`、Windows `.exe` 安装器或 Linux `.tar.gz`）。在 macOS 上打开 `.dmg` 并将 `InferYard Studio.app` 拖入 `Applications` 后，由于当前安装包未签名，首次启动前需在终端执行以下命令清除隔离属性：
 
 ```sh

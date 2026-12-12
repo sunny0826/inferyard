@@ -20,15 +20,16 @@ type modelCatalogUIState struct {
 	snapshotHashes       map[string]string
 	loadingHashes        map[string]string
 	remoteRefreshStarted bool
-	curationFilter  string // "all", "verified", "pending"
-	intentFilter    string // "all", "balanced", "coding", "fast", "quality", "long_context"
-	engineFilter    string // "all", "mlx-lm", "omlx", "llama-cpp", "strata", "ninfer", "vllm"
-	onlyCompatible  bool
-	batchPlanOpen   bool
-	drawerOpen      bool
-	drawerNodeKey   string
-	drawerFamilyID  string
-	drawerVariantID string
+	curationFilter       string // "all", "verified", "pending"
+	intentFilter         string // "all", "balanced", "coding", "fast", "quality", "long_context"
+	engineFilter         string // "all" or an engine family
+	engineName           string // optional installation selected from an expanded engine group
+	onlyCompatible       bool
+	batchPlanOpen        bool
+	drawerOpen           bool
+	drawerNodeKey        string
+	drawerFamilyID       string
+	drawerVariantID      string
 }
 
 func (s *viewState) ensureModelCatalogUI() *modelCatalogUIState {

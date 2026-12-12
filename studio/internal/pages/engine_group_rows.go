@@ -133,6 +133,7 @@ func (s *viewState) installedSingleEngineRow(c *ui.Context, st enginesTabState, 
 				inlineBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				s.renderEngineBackendBadge(c, eng, st.isRemote)
 				s.renderEngineUpdateBadge(c, eng)
+				s.renderSupportedModelsButton(c, group, "")
 			}).MinWidth(0)
 			s.renderEngineSubtitle(c, eng, st.isRemote, false)
 		})
@@ -190,7 +191,7 @@ func (s *viewState) renderEngineGroupHeaderSubtitle(c *ui.Context, st enginesTab
 
 func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, group engineFamilyGroup, expanded bool) {
 	t, primary := tokens(c), group.Primary
-	ui.Row(c.Key("eng-grp-hdr-" + group.FamilyID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(11, 0).Children(func() {
+	ui.Row(c.Key("eng-grp-hdr-"+group.FamilyID)).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Padding(11, 0).Children(func() {
 		engineIconBox(c, group.Title+" "+group.FamilyID, 34, t.Radius.Control)
 		ui.Column(c).Grow(1).MinWidth(0).Gap(2).Transition(sizeHeightTransition(c)).Children(func() {
 			hWrapCenter(c, t.Density.Row, func() {
@@ -206,6 +207,7 @@ func (s *viewState) renderEngineGroupHeader(c *ui.Context, st enginesTabState, g
 				} else if len(group.Variants) > 0 {
 					smBadge(c, trf(c, "models.engine.summary.with_variant", "variants", strings.Join(group.Variants, " / ")), stateNeutral, badgeSoft)
 				}
+				s.renderSupportedModelsButton(c, group, "")
 			}).MinWidth(0)
 			s.renderEngineGroupHeaderSubtitle(c, st, group, expanded)
 		})
@@ -285,6 +287,7 @@ func (s *viewState) installedEngineVersionSubRow(c *ui.Context, st enginesTabSta
 				inlineBadge(c, tr(c, pick(eng.Managed, "models.engine.badge.managed", "common.badge.linked")), stateNeutral, badgeOptions{Style: badgeOutline, Size: sizeSM})
 				s.renderEngineBackendBadge(c, eng, st.isRemote)
 				s.renderEngineUpdateBadge(c, eng)
+				s.renderSupportedModelsButton(c, group, eng.Name)
 			}).MinWidth(0)
 			s.renderEngineSubtitle(c, eng, st.isRemote, group.DuplicateVer[dispVer])
 		})
