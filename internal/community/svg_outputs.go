@@ -52,10 +52,15 @@ func selectSubmissionSVGs(outputs []analysis.SVGRequestOutput) []SubmissionSVG {
 	return out
 }
 
+// SharesSVG reports whether a run may include public gallery artwork.
+func SharesSVG(bundleLabel string) bool {
+	suite, _ := parseBundleLabelParts(bundleLabel)
+	return normalizeSuiteName(suite) == svgSuite
+}
+
 // ShareableSVGCount reports how many artworks a submission of a run with this bundle label would attach.
 func ShareableSVGCount(bundleLabel string, outputs []analysis.SVGRequestOutput) int {
-	suite, _ := parseBundleLabelParts(bundleLabel)
-	if normalizeSuiteName(suite) != svgSuite {
+	if !SharesSVG(bundleLabel) {
 		return 0
 	}
 	return len(selectSubmissionSVGs(outputs))

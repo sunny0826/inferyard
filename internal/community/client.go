@@ -260,7 +260,7 @@ func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload Su
 		return SubmitResult{}, err
 	}
 	var out SubmitResult
-	_ = json.Unmarshal(raw, &out)
+	decodeErr := json.Unmarshal(raw, &out)
 	out.WorkspaceURL = WebsiteURL() + "/me"
 	if status != http.StatusOK && status != http.StatusCreated {
 		errMsg := out.Error
@@ -268,6 +268,9 @@ func SubmitPayloadForUser(ctx context.Context, expectedUserID string, payload Su
 			errMsg = fmt.Sprintf("http_%d", status)
 		}
 		return out, fmt.Errorf("submit_failed (%d): %s", status, errMsg)
+	}
+	if decodeErr != nil || (out.Outcome != "created" && out.Outcome != "duplicate") || out.Error != "" {
+		return SubmitResult{}, fmt.Errorf("invalid_submission_response")
 	}
 	return out, nil
 }

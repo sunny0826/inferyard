@@ -31,6 +31,12 @@ xattr -dr com.apple.quarantine /Applications/InferYard\ Studio.app
 | **Reports** *(Benchmark)* | **Benchmark Reports**, **Long-Context Speed**, and **Best Config** tabs: local & auto-synced remote v3 `studio.json` reports, **Batch Overview**, **Cross-Machine Report Comparison**, 2× Retina PNG **Export Benchmark Image**, sandboxed animated SVG showcase, searchable **Per-Case Results**, and **Run with Config** bridge |
 | **Settings** *(sidebar footer)* | **General** (**Appearance**, 5 accent themes, 5 font size presets, **Language**, **System Tray**, **Workspace Directory**, **Default Download Source**, HTTP(S) proxy, **Software Update**) and **About** (app/core version, build info, diagnostics copy) |
 
+## Share results with the community
+
+On the completion screen, in **Run History** details, or in a report, select **Sign In with GitHub**. Signing in leaves your results on this machine. Choose **Named** (default) or **Anonymous**, optionally select **Add Note**, then click **Share Results**. In a batch report, select the run you want to share first.
+
+Studio verifies the sealed local evidence and submits model details, hardware information, and benchmark metrics. Eligible SVG runs also include artwork for the public gallery. Notes are visible to you and reviewers. The receipt shows the submission status and links to **My Workspace**. If the result already exists, the receipt shows its original attribution. Temporary failures keep your draft for **Retry**.
+
 ## Local MCP server
 
 When InferYard Studio runs, it hosts a local Model Context Protocol (MCP) server bound strictly to `127.0.0.1` on an ephemeral port and writes a `0600` discovery file `mcp-endpoint.json` beside `settings.json` (containing the loopback URL and a random per-launch Bearer token). Requests require the matching `Authorization: Bearer <token>` header, reject non-loopback `Host` headers, and reject any browser `Origin` header.
