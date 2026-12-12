@@ -191,7 +191,10 @@ func catalogFamilyForEngine(fam inferyard.ModelCatalogFamily, family string, eng
 func (s *viewState) matchFilteredCatalogModel(entry core.CatalogEntry, opt starterOption) (core.ModelAsset, bool) {
 	reg := s.activeRegistry()
 	if isPolystrataCatalogEntry(entry) {
-		return s.matchPolystrataStarterModel(reg, opt, !s.remoteView())
+		if !s.remoteView() {
+			return s.matchPolystrataStarterModel(reg, opt, true)
+		}
+		entry.URL = remoteCatalogModelRequest(entry, s.nodes.remoteModelSource).SourceURL
 	}
 	for _, m := range reg.Models {
 		if m.Available && m.Format == entry.Format && m.SourceURL != "" && (m.SourceURL == entry.URL || m.SourceURL == entry.MirrorURL) {

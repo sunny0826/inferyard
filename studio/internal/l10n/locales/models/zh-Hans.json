@@ -219,7 +219,6 @@
   "models.card.catalog_engine": "与模型目录中的引擎配置一致",
   "models.card.only_engine": "当前机器上唯一兼容的引擎",
   "models.card.supports_format": "支持该模型的 {format} 格式",
-  "models.catalog.download_on_target": "请在目标机器下载",
   "models.catalog.spot.engine_badge": "该引擎的推荐模型",
   "models.catalog.spot.engine_ready": "已安装的引擎支持此模型。",
   "models.catalog.spot.test_device": "已在 {hardware} 上测评。",

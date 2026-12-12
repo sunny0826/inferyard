@@ -99,13 +99,9 @@ func (s *viewState) renderRemoteCatalogVariantCTA(c *ui.Context, fam inferyard.M
 		if !downloading && s.renderInstalledCatalogVariant(c, fam, v, entry, compact) {
 			return
 		}
-		if req.SourceURL == "" {
-			secondaryCaption(c, tr(c, "models.catalog.download_on_target"))
-			return
-		}
 		btn := catalogDownloadButton(c, "cat-dl-remote-"+opts.nodeKey+"-"+entry.ID, compact, downloading, entry.Bytes)
 		btn.Label(trf(c, "downloads.model_drawer.download_this_label", "id", entry.ID))
-		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy)
+		btn.Disabled(downloading || !opts.remoteNode.Online || s.busy || req.SourceURL == "")
 		if !downloading && btn.Clicked() {
 			s.modelCatalog.drawerOpen = false
 			s.requestNodeDownload(opts.remoteNode, req, nil)

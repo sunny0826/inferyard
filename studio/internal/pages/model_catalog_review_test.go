@@ -140,7 +140,17 @@ func TestModelCatalogPageCacheInvalidatesAfterCatalogRefresh(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	refreshedFam := catDoc.Models[0]
+	// Use a family visible on this node. The first raw family may contain only local packs.
+	var refreshedFam catalog.RawModel
+	for _, fam := range catDoc.Models {
+		if fam.ID == first.Families[0].ID {
+			refreshedFam = fam
+			break
+		}
+	}
+	if refreshedFam.ID == "" {
+		t.Fatal("bundled family missing from repository catalog")
+	}
 	refreshedFam.ID = "refreshed-family"
 	catDoc.Models = []catalog.RawModel{refreshedFam}
 	refreshedEv := map[string][]catalog.RawEvidence{}

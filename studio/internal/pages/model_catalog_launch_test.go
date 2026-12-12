@@ -70,28 +70,39 @@ func TestFilteredSpotlightHybridUsesAvailableHostMemory(t *testing.T) {
 	requireTexts(t, tt, badge)
 }
 
-func TestFilteredSpotlightRemotePackRequiresInstalledWeights(t *testing.T) {
-	s := remoteFormTestState("models", true)
+func TestSupportedModelsRemotePolystrataUsesScannableGGUF(t *testing.T) {
+	s := remoteFormTestState("engines", true)
 	node := &s.nodes.snapshots[0]
 	node.Record.Platform = "darwin/arm64"
-	node.AssetsSnapshot.Parsed = &inferyard.AssetScan{Engines: []inferyard.ScannedEngine{{Family: "polystrata", Path: "/engine/polystrata", Backend: "metal"}}}
-	s.browseModels("polystrata", "")
-	fam := testHybridFamily()
-	v := fam.BestVariant
-	s.modelCatalog.snapshots["node-a"] = inferyard.ModelCatalogSnapshot{Families: []inferyard.ModelCatalogFamily{fam}}
-	tt := renderThemed(s.view, 1200, 1100)
-	badge := l10n.TR("models.catalog.spot.engine_badge")
-	requireTexts(t, tt, fam.Title)
-	requireNoTexts(t, tt, badge)
-	requireNoRole(t, tt, ui.RoleButton, l10n.TRf("downloads.model_drawer.download_this_label", "id", v.ID))
-	entry := core.CatalogEntryFromVariant(fam, v, "en")
+	node.DeviceSnapshot.Snapshot = json.RawMessage(`{"hardware":{"platform":"Darwin","architecture":"arm64","apple_silicon":true,"memory_total_bytes":137438953472,"memory_available_bytes":103079215104,"gpu":{"devices":[{"vendor":"apple","name":"Apple M4 Max","metal_supported":true}]}}}`)
+	const filename = "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
+	node.AssetsSnapshot.Snapshot = testNodeAssetsJSON("/models",
+		[]inferyard.ScannedModel{{Name: "weights", Path: "/models/" + filename, Format: "gguf", Architecture: ptr("qwen35moe"), Available: true}},
+		[]inferyard.ScannedEngine{{Family: "polystrata", Path: "/engine/polystrata", Backend: "metal"}})
+	local := s.modelCatalogSnapshotFor("local", node.DeviceSnapshot.Snapshot)
+	pack, ok := findCatalogFamily(local.Families, "qwen3.8-flash-next")
+	if !ok || pack.BestVariant.Format != "strata_pack" {
+		t.Fatal("local catalog lost managed packs")
+	}
+	entry := core.CatalogEntryFromVariant(pack, pack.BestVariant, "en")
 	if req := remoteCatalogModelRequest(entry, core.DownloadSourceModelScope); req.SourceURL != "" {
 		t.Fatalf("sent project homepage as a download: %q", req.SourceURL)
 	}
-	node.AssetsSnapshot.Parsed.Models = []inferyard.ScannedModel{{Name: "qwen IQ3_S", Format: "strata_pack", Path: "/models/qwen", Available: true}}
+	tt := renderThemed(s.view, 1200, 1300)
+	click(t, tt, l10n.TRf("models.engine.action.supported_models_label", "name", "PolyStrata"))
 	tt.Frame()
-	requireTexts(t, tt, badge)
-	requireRole(t, tt, ui.RoleButton, l10n.TRf("models.card.launch", "engine", "PolyStrata"))
+	s.modelLibrary.catalogQuery = pack.Title
+	tt.Frame()
+	requireTexts(t, tt, l10n.TRf("models.catalog.engine.no_matches", "name", "PolyStrata"))
+	requireNoTexts(t, tt, l10n.TR("models.catalog.spot.engine_badge"))
+	s.modelLibrary.catalogQuery = "Qwen3.6-35B-A3B"
+	tt.Frame()
+	requireTexts(t, tt, l10n.TR("models.catalog.spot.engine_badge"))
+	click(t, tt, l10n.TRf("models.card.launch", "engine", "PolyStrata"))
+	tt.Frame()
+	if !s.serviceParams.open || s.serviceParams.model != "weights" || s.serviceParams.engine != "polystrata" || s.activeNodeID() != "node-a" {
+		t.Fatal("expected launch confirmation for the scanned GGUF on the active node")
+	}
 }
 
 func TestSpotlightDownloadInstallThenConfirm(t *testing.T) {

@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
+	"slices"
 	"strings"
 
 	"github.com/egoist/mygo/ui"
@@ -67,6 +68,34 @@ func hardwareSnapshotHash(trimmed []byte, cacheFingerprint string) string {
 	return hwKey + "|cache:" + cacheFingerprint
 }
 
+// Filter each fresh snapshot before caching it. Remote asset scans support
+// PolyStrata GGUF files, but managed pack configurations are local to Studio.
+func catalogForTarget(nodeKey string, snap inferyard.ModelCatalogSnapshot) inferyard.ModelCatalogSnapshot {
+	if nodeKey == "" || nodeKey == "local" {
+		return snap
+	}
+	packs := map[string]bool{}
+	families := snap.Families[:0]
+	for _, fam := range snap.Families {
+		fam.Variants = slices.DeleteFunc(fam.Variants, func(v inferyard.ModelCatalogVariant) bool {
+			if v.Format != "strata_pack" {
+				return false
+			}
+			packs[v.ID] = true
+			return true
+		})
+		if len(fam.Variants) > 0 {
+			fam.BestVariant = fam.Variants[0]
+			families = append(families, fam)
+		}
+	}
+	snap.Families = families
+	snap.PendingForHardware = slices.DeleteFunc(snap.PendingForHardware, func(item inferyard.ModelCatalogPendingItem) bool {
+		return packs[item.ArtifactID]
+	})
+	return snap
+}
+
 func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, hwHash string, trimmed []byte) {
 	if s.service == nil || s.ready.CLI.Status != "ok" || (s.win == nil && s.updateWindow == nil) || st.loadingHashes[nodeKey] == hwHash {
 		return
@@ -87,7 +116,7 @@ func (s *viewState) requestAsyncModelCatalog(st *modelCatalogUIState, nodeKey, h
 			}
 			delete(cur.loadingHashes, nodeKey)
 			if err == nil && len(snap.Families) > 0 {
-				cur.snapshots[nodeKey] = snap
+				cur.snapshots[nodeKey] = catalogForTarget(nodeKey, snap)
 				cur.snapshotHashes[nodeKey] = hwHash
 			}
 		})
@@ -102,6 +131,7 @@ func (s *viewState) tryCacheBundledModelCatalog(st *modelCatalogUIState, nodeKey
 	if !ok || len(snap.Families) == 0 {
 		return inferyard.ModelCatalogSnapshot{}, false
 	}
+	snap = catalogForTarget(nodeKey, snap)
 	st.snapshots[nodeKey] = snap
 	st.snapshotHashes[nodeKey] = hwHash
 	delete(st.loadingHashes, nodeKey)
@@ -162,7 +192,7 @@ func (s *viewState) modelCatalogSnapshotFor(nodeKey string, rawDeviceJSON json.R
 	if len(trimmed) == 0 {
 		return inferyard.ModelCatalogSnapshot{}
 	}
-	return core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed)
+	return catalogForTarget(nodeKey, core.BuildFallbackModelCatalogSnapshotFromDevice(trimmed))
 }
 
 func catalogFitStateKind(level string) stateKind {
