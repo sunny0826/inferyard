@@ -307,7 +307,7 @@ func buildBatchReportShareCard(loc string, runs []core.ReportRun, selectedIndex 
 	}
 	allowed = append(allowed, shareTemplateSingle)
 	return shareCardSpec{
-		SelectedRun: &selected, Title: l10n.T(loc, "share_card.title.batch"),
+		SelectedRun: &selected, Kicker: l10n.T(loc, "share_card.footer.brand"), Title: l10n.T(loc, "share_card.title.batch"),
 		Subtitle: l10n.Tf(loc, "share_card.subtitle.batch", "count", len(runs)),
 		Hardware: shareCardHardwareFromMachine(first.Profile.Machine, fallbackHW), DateLabel: shareCardDateFromRunID(first.Source.RunID),
 		DefaultTemplate: shareTemplateQwenGrid, AllowedTemplates: allowed, Entries: entries,

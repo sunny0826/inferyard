@@ -43,7 +43,7 @@ func renderShareCardView(c *ui.Context, spec shareCardSpec, opts shareCardOption
 }
 
 func renderShareCardHeader(c *ui.Context, pal shareCardPalette, spec shareCardSpec, opts shareCardOptions, loc string, portrait bool) {
-	titleSize := pick(portrait, float32(22), float32(28))
+	titleSize := pick(portrait, float32(22), float32(26))
 	showBrand := opts.Template == shareTemplateSingle && len(spec.Entries) > 0
 	titleBlock := func() {
 		hCenter(c, 14, func() {
@@ -193,24 +193,12 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 	if len(entries) == 0 {
 		return
 	}
-	cols := len(entries)
-	if portrait && cols > 2 {
-		cols = 2
+	if len(entries) == 2 {
+		pal.bars[1] = pal.bars[3]
 	}
-	ui.Grid(c).FillWidth().Columns(cols).Gap(16).Children(func() {
-		for i, e := range entries {
-			hCenter(c, 8, func() {
-				ui.Box(c).Size(5, 32).Radius(2).Shrink(0).Background(pal.bars[i])
-				shareCardBrandBox(c, 28, 7, 4, e.BrandHint, pal)
-				ui.Column(c).MinWidth(0).Gap(2).Children(func() {
-					balancedText(c, e.Name).FontSize(13.5).FontWeight(650).TextColor(pal.ink).MaxLines(3).TruncateMiddle()
-					if e.Subtitle != "" {
-						ui.Text(c, e.Subtitle).FontSize(11.5).TextColor(pal.muted).MaxLines(2).TruncateMiddle()
-					}
-				})
-			}).MinWidth(0)
-		}
-	})
+	if portrait {
+		renderShareCardLegend(c, pal, entries, portrait)
+	}
 	metrics, categories := buildQwenPanels(loc, entries)
 	if len(metrics) > 0 {
 		cols := len(metrics)
@@ -248,6 +236,26 @@ func renderShareCardQwenGrid(c *ui.Context, pal shareCardPalette, spec shareCard
 			})
 		})
 	}
+	if !portrait {
+		renderShareCardLegend(c, pal, entries, portrait)
+	}
+}
+
+func renderShareCardLegend(c *ui.Context, pal shareCardPalette, entries []shareCardEntry, portrait bool) {
+	cols := min(len(entries), pick(portrait, 2, 4))
+	ui.Grid(c).FillWidth().Columns(cols).Gap(16).Children(func() {
+		for i, e := range entries {
+			ui.Row(c).Gap(8).MinWidth(0).Children(func() {
+				ui.Box(c).Size(18, 9).Margin(5, 0, 0, 0).Radius(3).Shrink(0).Background(pal.bars[i])
+				ui.Column(c).MinWidth(0).Gap(2).Children(func() {
+					balancedText(c, e.Name).FontSize(13.5).FontWeight(pick(e.Hero, 700, 600)).TextColor(pal.ink).MaxLines(3).TruncateMiddle()
+					if e.Subtitle != "" {
+						ui.Text(c, e.Subtitle).FontSize(11.5).TextColor(pal.muted).MaxLines(2).TruncateMiddle()
+					}
+				})
+			})
+		}
+	})
 }
 
 func drawShareCardBrandIcon(p *ui.Painter, iconRect ui.Rect, brandHint string, monoColor ui.Color) {

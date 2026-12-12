@@ -133,15 +133,31 @@ func TestShareCardPreservesCategoryDenominatorsAndUnscoredDash(t *testing.T) {
 	run.Dashboard.Categories = []core.ReportCategory{
 		{ID: "math", Label: "数学计算", Rate: core.ReportCounts{Numerator: ptr(int64(3)), Denominator: ptr(int64(8))}},
 		{ID: "qa", Label: "知识问答", Rate: core.ReportCounts{Numerator: ptr(int64(4)), Denominator: ptr(int64(5))}},
+		{ID: "classification", Label: "文本分类", Rate: core.ReportCounts{Numerator: ptr(int64(2)), Denominator: ptr(int64(4))}},
+		{ID: "extraction", Label: "信息提取", Rate: core.ReportCounts{Numerator: ptr(int64(0)), Denominator: ptr(int64(4))}},
 	}
 	spec := buildSingleRunShareCard(l10n.LanguageZhHans, run, "")
-	if _, _, err := renderShareCardPNG(spec, shareCardOptions{Template: shareTemplateSingle, Accent: core.AccentCobalt, Locale: l10n.LanguageZhHans}); err != nil {
+	opts := shareCardOptions{Template: shareTemplateSingle, Accent: core.AccentCobalt, Locale: l10n.LanguageZhHans}
+	if _, _, err := renderShareCardPNG(spec, opts); err != nil {
 		t.Fatalf("render mixed-denominator single card failed: %v", err)
 	}
 	renderCard := func(sp shareCardSpec, opts shareCardOptions) *ui.Tester {
 		return ui.NewTesterWith(func(c *ui.Context) { renderShareCardView(c, sp, opts, nil) }, 1120, 900, ui.TesterOptions{})
 	}
-	requireTexts(t, renderCard(spec, shareCardOptions{Template: shareTemplateSingle, Accent: core.AccentCobalt, Locale: l10n.LanguageZhHans}), "3 / 8", "4 / 5")
+	mixed := renderCard(spec, opts)
+	requireTexts(t, mixed, "3 / 8", "4 / 5", "2 / 4", "0 / 4", l10n.T(l10n.LanguageZhHans, "share_card.unit.score_pct"))
+	if requireFind(t, mixed, "2 / 4").Y >= requireFind(t, mixed, "3 / 8").Y {
+		t.Fatal("2/4 must plot higher than 3/8 when category totals differ")
+	}
+	zeroY := requireFind(t, mixed, "0 / 4").Y
+	for i := range run.Dashboard.Categories {
+		run.Dashboard.Categories[i].Rate.Numerator = ptr(int64(0))
+	}
+	zero := renderCard(buildSingleRunShareCard(opts.Locale, run, ""), opts)
+	requireTexts(t, zero, "0 / 8", "0 / 5", "0 / 4")
+	if requireFind(t, zero, "0 / 4").Y >= zeroY {
+		t.Fatal("all-zero categories must keep the counts without reserving empty chart space")
+	}
 
 	unscored := sampleBatchRuns()[0]
 	unscored.Dashboard.Quality = core.ReportQuality{StudioCounts: core.ReportCounts{Numerator: ptr(int64(0)), Denominator: ptr(int64(0))}}

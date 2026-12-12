@@ -34,9 +34,9 @@ func deriveShareCardPalette(accent string, dark bool) shareCardPalette {
 	p := paletteForAccent(norm, dark)
 	bg := pick(dark, p.Background, p.Surface)
 	hero := pick(dark && norm != core.AccentMono, p.Chart[0], p.Accent)
-	bars := [4]ui.Color{hero}
-	for i := 1; i < len(bars); i++ {
-		bars[i] = p.Chart[i].Mix(p.Muted, .3).Mix(bg, .14)
+	bars := [4]ui.Color{hero, hero.Mix(bg, .34), hero.Mix(bg, .61), p.Muted.Mix(bg, .12)}
+	if dark {
+		bars[1], bars[2] = hero.Mix(bg, .24), hero.Mix(bg, .46)
 	}
 	if norm == core.AccentMono {
 		bars = [4]ui.Color{hero, hero.Mix(bg, .25), hero.Mix(bg, .46), hero.Mix(bg, .66)}

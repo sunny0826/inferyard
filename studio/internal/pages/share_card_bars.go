@@ -61,7 +61,7 @@ func buildShareCardLeaderboardRow(pal shareCardPalette, entry shareCardEntry, id
 	}
 	return shareCardLeaderboardRow{
 		entry: entry, ratio: ratio, isLead: isLead,
-		color:    pick(isLead, pal.accent, pal.muted.Mix(pal.bg, 0.35)),
+		color:    pick(isLead, pal.accent, pal.muted.Mix(pal.bg, .22)),
 		mainText: mainText, unitText: unitText, subText: leaderboardRowSubText(entry, cfg.useSpeed),
 	}
 }
@@ -108,6 +108,12 @@ func topRoundedBarPath(r ui.Rect, radius float32) *ui.Path {
 	p.LineTo(x1, y1)
 	p.Close()
 	return p
+}
+
+func drawShareCardColumn(p *ui.Painter, r ui.Rect, radius float32, color, bg ui.Color) {
+	p.FillPathGradient(topRoundedBarPath(r, radius), ui.LinearGradient{
+		From: color, To: color.Mix(bg, .4), Angle: 180, Oklab: true,
+	})
 }
 
 func drawShareCardYAxis(p *ui.Painter, r ui.Rect, pal shareCardPalette, ticks []float64, maxVal float64, loc string, fontSize, minAxisW, maxAxisW, axisGap, topPad, botPad float32) (plotX, plotW, barAreaH, baseY float32) {
@@ -241,8 +247,21 @@ func paintQwenMetricBar(p *ui.Painter, geom qwenBarGeom, spec qwenMetricDrawSpec
 	}
 	hPx := max(float32(1), float32(math.Round(max(0, min(1, val/spec.panel.Max))*float64(geom.barAreaH))))
 	barRect := ui.Rect{X: bx, Y: geom.baseY - hPx, W: geom.barW, H: hPx}
-	p.FillPath(topRoundedBarPath(barRect, pick(spec.compact, float32(3), float32(5))), spec.pal.bars[idx])
+	drawShareCardColumn(p, barRect, pick(spec.compact, float32(3), float32(5)), spec.pal.bars[idx], spec.pal.bg)
+	if !spec.compact {
+		drawShareCardBarLogo(p, barRect, entry.BrandHint, spec.pal)
+	}
 	p.RichText(vx, barRect.Y-vh-4, 0, valSpan)
+}
+
+func drawShareCardBarLogo(p *ui.Painter, bar ui.Rect, brand string, pal shareCardPalette) {
+	const size, inset = 20, 6
+	if bar.W < size+inset || bar.H < size+2*inset {
+		return
+	}
+	box := ui.Rect{X: bar.X + (bar.W-size)/2, Y: bar.Y + inset, W: size, H: size}
+	p.Fill(box, pal.logoBg, 5)
+	drawShareCardBrandIcon(p, ui.Rect{X: box.X + 3, Y: box.Y + 3, W: 14, H: 14}, brand, ui.Hex("#18181b"))
 }
 
 type leaderboardRowLayout struct {
@@ -276,18 +295,16 @@ func renderShareCardLeaderboard(c *ui.Context, pal shareCardPalette, spec shareC
 	}
 }
 
-func shareCardBar(c *ui.Context, pal shareCardPalette, color ui.Color, ratio, height float32) {
-	ui.Box(c).FillWidth().Height(height).Radius(4).Background(pal.soft).Draw(func(p *ui.Painter, r ui.Rect) {
-		if ratio > 0 && r.W > 0 {
-			r.W *= min(1, ratio)
-			p.Fill(r, color, min(4, r.W/2))
-		}
-	})
-}
-
 func renderShareCardLeaderboardRow(c *ui.Context, pal shareCardPalette, r shareCardLeaderboardRow, lay leaderboardRowLayout) {
 	identity := func() { renderLeaderboardRowIdentity(c, pal, r) }
-	barBox := func() { shareCardBar(c, pal, r.color, r.ratio, 16) }
+	barBox := func() {
+		ui.Box(c).FillWidth().Height(20).Radius(5).Background(pal.soft).Draw(func(p *ui.Painter, rect ui.Rect) {
+			if r.ratio > 0 && rect.W > 0 {
+				rect.W *= r.ratio
+				p.FillGradient(rect, ui.LinearGradient{From: r.color.Mix(pal.bg, .46), To: r.color, Angle: 90, Oklab: true}, min(5, rect.W/2))
+			}
+		})
+	}
 	numCol := func() { renderLeaderboardRowNumbers(c, pal, r, lay) }
 	if lay.portrait {
 		vStack(c, 6, func() {

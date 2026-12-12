@@ -109,22 +109,56 @@ func renderShareCardSpeedSamples(c *ui.Context, pal shareCardPalette, entry shar
 }
 
 func renderShareCardCategories(c *ui.Context, pal shareCardPalette, entry shareCardEntry, loc string, portrait bool) {
-	vStack(c, 16, func() {
-		ui.Text(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(16).TextColor(pal.ink)
-		ui.Grid(c).FillWidth().Columns(pick(portrait, 1, 2)).Gap(pick(portrait, float32(14), float32(24))).Children(func() {
-			for _, cat := range entry.Categories {
-				if cat.Total <= 0 {
-					continue
-				}
-				vStack(c, 7, func() {
-					ui.Row(c).FillWidth().AlignItems(ui.Center).Gap(12).Children(func() {
-						ui.Text(c, cat.Label).Grow(1).MinWidth(0).FontSize(14).FontWeight(550).TextColor(pal.ink).SingleLine().TruncateMiddle()
-						ui.Text(c, fmt.Sprintf("%d / %d", cat.Passed, cat.Total)).Shrink(0).FontSize(14).FontWeight(650).FontFeatures("tnum").TextColor(pal.ink).SingleLine()
-					})
-					shareCardBar(c, pal, pal.accent, float32(cat.Passed)/float32(cat.Total), 9)
+	cats := entry.Categories
+	total := cats[0].Total
+	scale := float64(total)
+	note := l10n.Tf(loc, "share_card.section.categories_max", "max", total)
+	if slices.ContainsFunc(cats, func(cat shareCardCategory) bool { return cat.Total != total }) {
+		scale, note = 100, l10n.T(loc, "share_card.unit.score_pct")
+	}
+	ticks := []float64{scale, scale * .75, scale * .5, scale * .25, 0}
+	cols := min(len(cats), pick(portrait, 3, 6))
+	height := pick(portrait, float32(118), float32(180))
+	if !slices.ContainsFunc(cats, func(cat shareCardCategory) bool { return cat.Passed > 0 }) {
+		height = 0
+	}
+	const axisWidth, axisGap, labelHeight = 28, 10, 26
+	vStack(c, 14, func() {
+		hRow(c, 12, func() {
+			ui.Text(c, l10n.T(loc, "share_card.section.categories")).FontWeight(700).FontSize(16).TextColor(pal.ink)
+			ui.Text(c, note).FontSize(12).FontFeatures("tnum").TextColor(pal.muted)
+		}).Justify(ui.SpaceBetween)
+		for row := range slices.Chunk(cats, cols) {
+			grid := ui.Grid(c).FillWidth().Columns(cols)
+			if height > 0 {
+				grid.Padding(0, 0, 0, axisWidth+axisGap).Draw(func(p *ui.Painter, r ui.Rect) {
+					r.H = height + labelHeight
+					drawShareCardYAxis(p, r, pal, ticks, scale, loc, 11, axisWidth, axisWidth, axisGap, labelHeight, 0)
 				})
 			}
+			grid.Children(func() {
+				for _, cat := range row {
+					renderShareCardCategoryColumn(c, pal, cat, height, labelHeight)
+				}
+			})
+		}
+	})
+}
+
+func renderShareCardCategoryColumn(c *ui.Context, pal shareCardPalette, cat shareCardCategory, height, labelHeight float32) {
+	if cat.Total <= 0 {
+		return
+	}
+	ratio := min(1, float32(cat.Passed)/float32(cat.Total))
+	ui.Column(c).MinWidth(0).Gap(8).AlignItems(ui.Center).Children(func() {
+		ui.Column(c).Height(height + labelHeight).Gap(6).AlignItems(ui.Center).Justify(ui.End).Children(func() {
+			ui.Text(c, fmt.Sprintf("%d / %d", cat.Passed, cat.Total)).FontSize(14).FontWeight(650).FontFeatures("tnum").
+				TextColor(pal.ink).Background(pal.bg).PaddingX(4).SingleLine()
+			ui.Box(c).Width(72).Height(height * ratio).Draw(func(p *ui.Painter, r ui.Rect) {
+				drawShareCardColumn(p, r, 6, pal.accent, pal.bg)
+			})
 		})
+		balancedText(c, cat.Label).FontSize(13).FontWeight(550).TextColor(pal.muted).TextAlign(ui.Center).MaxLines(2).TruncateMiddle()
 	})
 }
 
@@ -249,7 +283,7 @@ func paintSingleBarItem(p *ui.Painter, lay singleBarLayout, spec singleVerticalB
 	}
 	hPx := max(float32(1), float32(math.Round(max(0, min(1, item.Value/spec.maxVal))*float64(lay.barAreaH))))
 	barRect := ui.Rect{X: cx - lay.barW/2, Y: lay.baseY - hPx, W: lay.barW, H: hPx}
-	p.FillPath(topRoundedBarPath(barRect, 6), spec.pal.accent)
+	drawShareCardColumn(p, barRect, 6, spec.pal.accent, spec.pal.bg)
 	if vx >= *lastValRight+3 {
 		p.RichText(vx, barRect.Y-vh-6, 0, valSpan)
 		*lastValRight = vx + vw
