@@ -43,18 +43,7 @@ func (ch modelEngineChoices) speed(eng core.EngineAsset) core.EngineSpeedRecord 
 	return ch.speeds[core.NormalizeEvidenceEngineKey(eng.Family)]
 }
 
-func (ch modelEngineChoices) reason(c *ui.Context, m core.ModelAsset, e core.EngineAsset, entry *core.CatalogEntry, installed bool) string {
-	if installed {
-		if speed := ch.speed(e).TokensPerSecond; speed > 0 {
-			text := trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", speed))
-			for _, other := range ch.ready {
-				if next := ch.speed(other).TokensPerSecond; other.Family != e.Family && next > 0 {
-					return text + " · " + modelEngineLabel(other) + fmt.Sprintf(" %.1f tok/s", next)
-				}
-			}
-			return text
-		}
-	}
+func (ch modelEngineChoices) reason(c *ui.Context, m core.ModelAsset, e core.EngineAsset, entry *core.CatalogEntry) string {
 	if core.IsPrismOnlyGGUF(m) {
 		return tr(c, "models.card.prism_required")
 	}
@@ -65,6 +54,18 @@ func (ch modelEngineChoices) reason(c *ui.Context, m core.ModelAsset, e core.Eng
 		return tr(c, "models.card.only_engine")
 	}
 	return trf(c, "models.card.supports_format", "format", core.ModelFormatLabel(m.Format))
+}
+
+func (ch modelEngineChoices) renderSpeeds(c *ui.Context, engine core.EngineAsset, speed float64) {
+	hWrapCenter(c, tokens(c).Density.Row, func() {
+		captionNum(c, trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", speed)))
+		for _, other := range ch.ready {
+			if rate := ch.speed(other).TokensPerSecond; other.Family != engine.Family && rate > 0 {
+				captionNum(c, fmt.Sprintf("%s %.1f tok/s", modelEngineLabel(other), rate))
+				break
+			}
+		}
+	}).FillWidth()
 }
 
 func (s *viewState) renderModelEngineInstall(c *ui.Context, m core.ModelAsset, eng core.EngineAsset, releaseID string, primary bool) {
@@ -129,16 +130,21 @@ func (s *viewState) renderModelEngines(c *ui.Context, m core.ModelAsset, ch mode
 	if !s.remoteView() {
 		rowState, _, _, _, _ = s.standaloneRowState(m)
 	}
-	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Wrap().Gap(t.Density.Row).
+	titleWidth := 22 + boldStableWidth(c, title, t.Type.Body)
+	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.End).Wrap().Gap(t.Density.Row).
 		Padding(t.Density.Row, t.Density.Stack).Radius(t.Radius.Inset).Background(t.Color.AccentSubtleBg).Children(func() {
-		ui.Column(c).Grow(1).MinWidth(178).MaxWidthPercent(100).Gap(t.Density.Tight).Children(func() {
+		ui.Column(c).Grow(1).MinWidth(max(178, titleWidth)).MaxWidthPercent(100).Gap(t.Density.Tight).Children(func() {
 			row := ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(6)
 			row.Children(func() {
 				renderBrandEngineIcon(c, e.Family, 16, stateScale(c, stateInfo).Fg)
 				ui.Text(c, title).FontSize(t.Type.Body).FontWeight(600).TextColor(stateScale(c, stateInfo).Fg).MinWidth(0)
 			})
 			studioTooltipVisual(c, row, computeBackendChoiceLabel(e.Name, s.engineComputeBackend(e)))
-			secondaryCaption(c, ch.reason(c, m, e, entry, installed)).FontFeatures("tnum")
+			if speed := ch.speed(e).TokensPerSecond; installed && speed > 0 {
+				ch.renderSpeeds(c, e, speed)
+			} else {
+				secondaryCaption(c, ch.reason(c, m, e, entry))
+			}
 		})
 		if !installed {
 			s.renderModelEngineInstall(c, m, e, ch.releases[e.Name], true)

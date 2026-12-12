@@ -8,6 +8,7 @@ import (
 	"github.com/oneo-me/onevra/source/components"
 	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/design"
+	remixicon "inferyard/studio/internal/icons/kubai"
 )
 
 func (s *viewState) modelEngineDialog(c *ui.Context) {
@@ -30,7 +31,7 @@ func (s *viewState) modelEngineDialog(c *ui.Context) {
 		if len(ch.ready)+len(ch.install) == 0 {
 			return
 		}
-		selected, _ := s.cardEngine(m, ch)
+		selected, manual := s.cardEngine(m, ch)
 		panel.Width(c.Theme().Space(122)).MaxWidthPercent(92).Children(func() {
 			design.DialogScrollScaffold(c, "model-engine-comparison", func() {
 				heading(c, title, 2)
@@ -44,7 +45,10 @@ func (s *viewState) modelEngineDialog(c *ui.Context) {
 				}
 			}, func() {
 				dialogActionsRow(c, func() {
-					button(c, tr(c, "common.cancel")).OnClick(func() { st.compareOpen = false })
+					button(c, tr(c, "common.close")).OnClick(func() { st.compareOpen = false })
+					if !manual {
+						return
+					}
 					primaryButton(c, tr(c, "models.card.follow")).OnClick(func() {
 						delete(st.enginePicks, st.compareKey)
 						st.compareOpen = false
@@ -72,26 +76,48 @@ func (s *viewState) compareEngineRow(c *ui.Context, ch modelEngineChoices, e cor
 	}
 	if install {
 		row.Disabled(!s.activeNodeOnline() || s.busy)
+	} else {
+		row.Checked(selected)
 	}
 	row.Children(func() {
-		hWrapCenter(c, t.Density.Row, func() {
+		hCenter(c, t.Density.Row, func() {
 			renderBrandEngineIcon(c, e.Family, 16, t.Color.FgSecondary)
-			ui.Text(c, text).FontSize(t.Type.Body).FontWeight(600).TextColor(pick(selected, stateScale(c, stateInfo).Fg, t.Color.FgPrimary))
-			ui.Box(c).Grow(1)
-			secondaryCaption(c, tr(c, pick(install, "models.card.needs_install", "downloads.badge.installed")))
+			ui.Text(c, text).Grow(1).MinWidth(0).FontSize(t.Type.Body).FontWeight(600).TextColor(pick(recommended, stateScale(c, stateInfo).Fg, t.Color.FgPrimary))
+			compareEngineAction(c, selected, install)
 		}).FillWidth()
-		details := []string{core.EngineDisplayVersion(e), s.engineComputeBackend(e)}
-		if rec := ch.speed(e); !install && rec.TokensPerSecond > 0 {
-			details = append(details, trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", rec.TokensPerSecond)))
+		details := []string{core.EngineDisplayVersion(e), core.ComputeBackendLabel(s.engineComputeBackend(e))}
+		if !install {
+			details = append(details, tr(c, "downloads.badge.installed"))
 		}
-		secondaryCaption(c, strings.Join(nonEmptyStrings(details...), " · ")).FontFeatures("tnum")
+		hWrapCenter(c, t.Density.Tight, func() {
+			secondaryCaption(c, strings.Join(nonEmptyStrings(details...), " · ")).Grow(1).FontFeatures("tnum")
+			if rec := ch.speed(e); !install && rec.TokensPerSecond > 0 {
+				captionNum(c, trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", rec.TokensPerSecond))).FontWeight(600)
+			}
+		}).FillWidth()
 	})
 	if row.Clicked() {
 		if install {
 			s.openModelEngineInstall(e, ch.releases[e.Name])
-		} else {
+		} else if !selected {
 			setMap(&s.modelLibrary.enginePicks, s.modelLibrary.compareKey, e.Name)
 		}
 		s.modelLibrary.compareOpen = false
 	}
+}
+
+func compareEngineAction(c *ui.Context, selected, install bool) {
+	t := tokens(c)
+	key, color := "models.card.choose", t.Color.FgSecondary
+	if selected {
+		key, color = "models.card.chosen", stateScale(c, stateInfo).Fg
+	} else if install {
+		key = "models.card.needs_install"
+	}
+	hCenter(c, t.Density.Tight, func() {
+		if selected || install {
+			components.Icon(c, pick(selected, remixicon.Check, remixicon.Download)).Size(14, 14).TextColor(color)
+		}
+		ui.Text(c, tr(c, key)).FontSize(t.Type.Caption).FontWeight(600).TextColor(color)
+	}).Shrink(0)
 }

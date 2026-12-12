@@ -99,7 +99,10 @@ func (s *viewState) renderCatalogVersions(c *ui.Context, st *modelCatalogUIState
 			}
 		}
 		ui.Box(c).Grow(1)
-		secondaryCaption(c, trf(c, "models.catalog.engine.matches", "count", count)).FontFeatures("tnum")
+		hCenter(c, t.Density.Stack, func() {
+			renderCompatibleOnly(c, st)
+			secondaryCaption(c, trf(c, "models.catalog.engine.matches", "count", count)).FontFeatures("tnum")
+		}).Shrink(0)
 	}).FillWidth()
 }
 

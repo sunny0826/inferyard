@@ -4,7 +4,6 @@ import (
 	"cmp"
 	"strings"
 
-	"inferyard/studio/internal/core"
 	"inferyard/studio/internal/inferyard"
 )
 
@@ -50,7 +49,7 @@ func (s *viewState) filteredRecommendation(families []inferyard.ModelCatalogFami
 			r.speed = variantSpeedTPS(v)
 		}
 		if r.ready {
-			r.local = s.modelEngineEvidence(plan.model).EngineSpeeds()[core.NormalizeEvidenceEngineKey(plan.engine.Family)].TokensPerSecond
+			r.local = s.catalogLocalSpeed(plan)
 			r.speed = cmp.Or(r.local, r.speed)
 		}
 		if best < 0 || r.beats(rank, st.intentFilter == "fast") {

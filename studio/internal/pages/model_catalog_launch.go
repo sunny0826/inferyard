@@ -101,24 +101,26 @@ func (plan catalogLaunch) engineLabel() string {
 	return strings.Join(nonEmptyStrings(modelEngineLabel(plan.engine), core.EngineDisplayVersion(plan.engine)), " ")
 }
 
-func (s *viewState) catalogLaunchReason(c *ui.Context, plan catalogLaunch) string {
+func (s *viewState) catalogLocalSpeed(plan catalogLaunch) float64 {
+	if !plan.installed || !plan.ready {
+		return 0
+	}
+	return s.modelEngineEvidence(plan.model).EngineSpeeds()[core.NormalizeEvidenceEngineKey(plan.engine.Family)].TokensPerSecond
+}
+
+func catalogLaunchReason(c *ui.Context, plan catalogLaunch) string {
 	fit := plan.fit
 	if fit.ReasonCode == "launch_memory" {
 		return tr(c, "services.params.memory.over_budget")
 	}
-	if plan.installed && plan.ready {
-		if rec := s.modelEngineEvidence(plan.model).EngineSpeeds()[core.NormalizeEvidenceEngineKey(plan.engine.Family)]; rec.TokensPerSecond > 0 {
-			return trf(c, "models.card.measured", "rate", fmt.Sprintf("%.1f", rec.TokensPerSecond))
-		}
-	}
-	parts := []string{}
-	if s.catalogEngineFilterActive() && plan.ready {
-		parts = append(parts, trf(c, "models.catalog.spot.version_why", "engine", plan.engineLabel()))
-	} else if ev := plan.evidence; ev != nil && ev.Passed != nil && ev.Total != nil && *ev.Total > 0 {
-		parts = append(parts, trf(c, "models.catalog.spot.score_why", "suite", cmp.Or(ev.Suite, "zh-core"), "passed", *ev.Passed, "total", *ev.Total))
+	var parts []string
+	if plan.ready {
+		parts = append(parts, tr(c, "models.catalog.spot.engine_ready"))
+	} else if ev := plan.evidence; ev != nil && ev.HardwareLabel != "" {
+		parts = append(parts, trf(c, "models.catalog.spot.test_device", "hardware", ev.HardwareLabel))
 	}
 	parts = append(parts, catalogBudgetReason(c, plan))
-	return cmp.Or(strings.Join(nonEmptyStrings(parts...), "  "), tr(c, "models.catalog.spot.primary_why"))
+	return cmp.Or(strings.Join(nonEmptyStrings(parts...), " "), tr(c, "models.catalog.spot.primary_why"))
 }
 
 func catalogBudgetReason(c *ui.Context, plan catalogLaunch) string {
@@ -163,11 +165,11 @@ func renderCatalogSteps(c *ui.Context, plan catalogLaunch) {
 	t := tokens(c)
 	hCenter(c, t.Density.Tight, func() {
 		step := func(text string, done, active bool) {
-			color := pick(active, stateScale(c, stateInfo).Fg, t.Color.FgTertiary)
+			color := pick(active, stateScale(c, stateInfo).Fg, t.Color.FgSecondary)
 			if done {
 				components.Icon(c, remixicon.Check).Size(13, 13).TextColor(t.Color.Success.Solid)
 			}
-			ui.Text(c, text).FontSize(t.Type.Caption).FontWeight(pick(active, 600, 400)).TextColor(color)
+			ui.Text(c, text).FontSize(t.Type.Caption).FontWeight(pick(active, 600, 400)).TextColor(color).SingleLine().Shrink(0)
 		}
 		arrow := func() { components.Icon(c, remixicon.ChevronRight).Size(13, 13).TextColor(t.Color.FgTertiary) }
 		step(tr(c, "models.catalog.spot.download"), plan.installed, !plan.installed)

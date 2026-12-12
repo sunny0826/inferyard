@@ -151,6 +151,10 @@ func (s *viewState) renderCatalogDirectoryHeader(c *ui.Context, st *modelCatalog
 	})
 }
 
+func renderCompatibleOnly(c *ui.Context, st *modelCatalogUIState) {
+	sweepOptionChip(c, "catalog-only-compat", tr(c, "models.catalog.only_compatible"), &st.onlyCompatible)
+}
+
 func (s *viewState) renderCatalogFilterBar(c *ui.Context, st *modelCatalogUIState) {
 	t := tokens(c)
 	ui.Row(c.Key("catalog-filter-bar")).FillWidth().MinWidth(0).AlignItems(ui.Center).Justify(ui.SpaceBetween).Wrap().Gap(t.Density.Row).
@@ -163,7 +167,9 @@ func (s *viewState) renderCatalogFilterBar(c *ui.Context, st *modelCatalogUIStat
 		})
 		hWrapCenter(c, t.Density.Row, func() {
 			s.renderCatalogIntentChips(c, st)
-			sweepOptionChip(c, "catalog-only-compat", tr(c, "models.catalog.only_compatible"), &st.onlyCompatible)
+			if st.engineFilter == "all" {
+				renderCompatibleOnly(c, st)
+			}
 		}).MinWidth(0).MaxWidthPercent(100)
 	})
 }
@@ -256,13 +262,10 @@ func renderCatalogFilterChip(c *ui.Context, key, lbl string, active, tabular boo
 	t := tokens(c)
 	chip := ui.Row(c.Key(key)).AlignItems(ui.Center).MinHeight(t.Control.XS).
 		Padding(2, t.Density.Row).Radius(t.Radius.Control).Role(ui.RoleButton).Focusable().Label(lbl)
-	if active {
-		chip.Background(t.Color.AccentSelection).Border(1, t.Color.Accent)
-	} else {
-		chip.Background(t.Color.Surface).Border(1, t.Color.BorderDefault)
-	}
+	chip.Checked(active)
+	applySweepSelectableStyle(c, chip, active, t.Color.BorderStrong, t.Color.BorderDefault)
 	chip.Children(func() {
-		fg := pick(active, t.Color.Accent, t.Color.FgSecondary)
+		fg := pick(active, stateScale(c, stateActive).Fg, t.Color.FgSecondary)
 		ui.Box(c).MinWidth(boldStableWidth(c, lbl, t.Type.Caption)).AlignItems(ui.Center).Justify(ui.Center).Children(func() {
 			truncText(c, lbl, t.Type.Caption, pick(active, 600, 500), fg, tabular)
 		})

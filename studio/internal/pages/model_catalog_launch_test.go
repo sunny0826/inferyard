@@ -107,3 +107,52 @@ func TestFilteredSpotlightVersionSwitchRespectsSearch(t *testing.T) {
 		t.Fatal("expected a single recommendation")
 	}
 }
+
+func TestSpotlightSpeedSourceTracksSelectedEngine(t *testing.T) {
+	v := engineTestCatalog().Families[0].Variants[1]
+	fam := engineTestFamily("Sample", "Qwen", v)
+	m := core.ModelAsset{Name: "weights", Available: true, Format: "directory", QuantFormat: "mlx", SourceURL: v.URL, Path: "/weights"}
+	engines := []core.EngineAsset{{Name: "mlx", Family: "mlx-lm", Backend: "metal"}, {Name: "other", Family: "omlx", Backend: "metal"}}
+	s := newRegistryState("models", engines, []core.ModelAsset{m})
+	tt := renderThemed(func(c *ui.Context) { s.renderCatalogSpotlightPrimary(c, fam, unifiedCatalogOpts{nodeKey: "local"}) }, 600, 500)
+	requireTexts(t, tt, "99.1 tok/s", l10n.TR("models.catalog.metric.speed"))
+	s.modelEvidence = map[string]core.ModelEvidenceSummary{m.Name: {Best: &core.EngineSpeedRecord{Engine: "mlx-lm", TokensPerSecond: 48.6}}}
+	tt.Frame()
+	requireTexts(t, tt, "48.6 tok/s", l10n.TR("models.catalog.metric.local_speed"))
+	requireNoTexts(t, tt, "99.1 tok/s")
+	setMap(&s.modelLibrary.enginePicks, s.modelEngineKey(m), "other")
+	tt.Frame()
+	requireNoTexts(t, tt, "99.1 tok/s", "48.6 tok/s", l10n.TR("models.catalog.metric.local_speed"))
+	if *v.Evidence.SpeedTPS != 99.1 {
+		t.Fatal("display overwrote catalog evidence")
+	}
+}
+
+func TestSpotlightNarrowActionsStayAligned(t *testing.T) {
+	for _, lang := range []string{l10n.LanguageZhHans, l10n.LanguageEn} {
+		t.Run(lang, func(t *testing.T) {
+			t.Cleanup(l10n.SetTestLocale(lang))
+			s := newRegistryState("models", nil, nil)
+			s.fontSizeMode = core.FontSizeLarger
+			v := engineTestCatalog().Families[0].Variants[1]
+			v.DownloadBytes = 35463074939
+			fam := engineTestFamily("Sample", "Qwen", v)
+			// Minimum window width after the default sidebar and page insets.
+			const width = 800 - 232 - 48
+			tt := testUI(func(c *ui.Context) {
+				ui.Themed(c, s.themeFor(c)).Fill().Children(func() { s.renderCatalogSpotlightPrimary(c, fam, unifiedCatalogOpts{nodeKey: "local"}) })
+			}, width, 500)
+			tt.Frame()
+			variants := requireRole(t, tt, ui.RoleButton, l10n.TRf("models.catalog.variants_aria", "model", fam.Title, "count", 1)).Bounds
+			badge := requireFind(t, tt, l10n.TR("models.catalog.spot.primary_badge"))
+			assertClose(t, "variant picker belongs to the header", badge.Y+badge.H/2, variants.Y+variants.H/2, 2)
+			action := requireRole(t, tt, ui.RoleButton, l10n.TRf("downloads.model_drawer.download_this_label", "id", v.ID)).Bounds
+			confirm := requireFind(t, tt, l10n.TR("models.catalog.spot.confirm"))
+			if action.X < confirm.X+confirm.W || action.X+action.W < width-32 {
+				t.Fatalf("expected right-aligned action after steps, got confirm=%v download=%v", confirm, action)
+			}
+			assertClose(t, "launch steps align with download", confirm.Y+confirm.H/2, action.Y+action.H/2, 2)
+			assertNoVisibleControlOverflowsWidth(t, tt, width)
+		})
+	}
+}

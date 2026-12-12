@@ -97,7 +97,20 @@ func TestCompareModelEnginesSelectAndFollow(t *testing.T) {
 	compare := l10n.TR("models.card.compare") + " · " + m.Name
 	click(t, tt, compare)
 	tt.Frame()
-	click(t, tt, l10n.TRf("models.card.select_engine", "engine", "mlx-lm"))
+	fast := l10n.TRf("models.card.select_engine", "engine", "oMLX")
+	other := l10n.TRf("models.card.select_engine", "engine", "mlx-lm")
+	requireNoRole(t, tt, ui.RoleButton, l10n.TR("models.card.follow"))
+	if !requireRole(t, tt, ui.RoleButton, fast).Checked || requireRole(t, tt, ui.RoleButton, other).Checked {
+		t.Fatal("expected only the recommended engine to be selected")
+	}
+	click(t, tt, fast)
+	tt.Frame()
+	if len(s.modelLibrary.enginePicks) != 0 {
+		t.Fatal("clicking the current automatic choice must not pin an engine")
+	}
+	click(t, tt, compare)
+	tt.Frame()
+	click(t, tt, other)
 	tt.Frame()
 	requireTexts(t, tt, l10n.TRf("models.card.selected_engine", "engine", "mlx-lm"), l10n.TRf("models.card.launch", "engine", "mlx-lm"))
 	click(t, tt, l10n.TR("common.start")+" · "+m.Name)
@@ -109,6 +122,9 @@ func TestCompareModelEnginesSelectAndFollow(t *testing.T) {
 	tt.Frame()
 	click(t, tt, compare)
 	tt.Frame()
+	if !requireRole(t, tt, ui.RoleButton, other).Checked || requireRole(t, tt, ui.RoleButton, fast).Checked {
+		t.Fatal("a manual selection should be distinct from the recommendation")
+	}
 	click(t, tt, l10n.TR("models.card.follow"))
 	tt.Frame()
 	if s.defaultServiceEngineForModel(m.Name) != "server" {
@@ -130,9 +146,11 @@ func TestInstalledEngineWithCatalogBuildNameIsSelectable(t *testing.T) {
 	if len(ch.install) < 2 {
 		t.Fatal("expected multiple compatible installers")
 	}
-	e := ch.install[0]
-	s.registry = core.Registry{Engines: []core.EngineAsset{e}, Models: []core.ModelAsset{m}}
-	s.checks = eligibleChecks(e)
+	// Start with a different selection so this is an explicit change of engine.
+	e, other := ch.install[0], ch.install[1]
+	s.registry = core.Registry{Engines: []core.EngineAsset{e, other}, Models: []core.ModelAsset{m}}
+	s.checks = eligibleChecks(e, other)
+	setMap(&s.modelLibrary.enginePicks, s.modelEngineKey(m), other.Name)
 	s.modelsTab = modelsTabInstalled
 	tt := renderThemed(s.view, 1180, 980)
 	click(t, tt, l10n.TR("models.card.compare")+" · "+m.Name)

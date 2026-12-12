@@ -119,11 +119,17 @@ func (s *viewState) renderCatalogSpotlight(c *ui.Context, snap inferyard.ModelCa
 	})
 }
 
-func renderCatalogSpotlightPrimaryHeader(c *ui.Context, fam inferyard.ModelCatalogFamily, plan catalogLaunch, filtered bool) {
+func (s *viewState) renderCatalogSpotlightPrimaryHeader(c *ui.Context, fam inferyard.ModelCatalogFamily, plan catalogLaunch, opts unifiedCatalogOpts) {
 	t := tokens(c)
 	hCenter(c, t.Density.Tight, func() {
 		components.Icon(c, remixicon.Star).Size(16, 16).TextColor(stateScale(c, stateInfo).Fg)
-		ui.Text(c, tr(c, pick(filtered, "models.catalog.spot.engine_badge", "models.catalog.spot.primary_badge"))).FontSize(t.Type.Caption).FontWeight(600).TextColor(stateScale(c, stateInfo).Fg)
+		ui.Text(c, tr(c, pick(s.catalogEngineFilterActive(), "models.catalog.spot.engine_badge", "models.catalog.spot.primary_badge"))).FontSize(t.Type.Caption).FontWeight(600).TextColor(stateScale(c, stateInfo).Fg).MinWidth(0)
+		ui.Box(c).Grow(1)
+		label := trf(c, "models.catalog.variants_count", "count", len(fam.Variants))
+		if sizedIconLabelButton(c, components.ButtonGhost, sizeSM, buttonIconTrailing, remixicon.ChevronRight, label).
+			Label(trf(c, "models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))).Clicked() {
+			s.openModelFamilyDrawer(opts.nodeKey, fam.ID, fam.BestVariant.ID)
+		}
 	}).FillWidth()
 	ui.Row(c).FillWidth().MinWidth(0).AlignItems(ui.Center).Gap(t.Density.Stack).Children(func() {
 		modelIconBox(c, fam.Title, 42, t.Radius.Control)
@@ -141,13 +147,19 @@ func renderCatalogSpotlightPrimaryHeader(c *ui.Context, fam inferyard.ModelCatal
 	})
 }
 
-func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVariant) {
+func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVariant, localSpeed float64) {
 	t := tokens(c)
 	scoreVal, tpsVal := "—", "—"
+	suite := "zh-core"
+	if v.Evidence != nil && v.Evidence.Suite != "" {
+		suite = v.Evidence.Suite
+	}
 	if v.Evidence != nil && v.Evidence.Passed != nil && v.Evidence.Total != nil {
 		scoreVal = fmt.Sprintf("%d/%d", *v.Evidence.Passed, *v.Evidence.Total)
 	}
-	if v.Evidence != nil && v.Evidence.SpeedTPS != nil {
+	if localSpeed > 0 {
+		tpsVal = fmt.Sprintf("%.1f tok/s", localSpeed)
+	} else if v.Evidence != nil && v.Evidence.SpeedTPS != nil {
 		tpsVal = fmt.Sprintf("%.1f tok/s", *v.Evidence.SpeedTPS)
 	}
 	sunkenColumn(c, t.Density.Row, t.Density.Stack, t.Density.Tight, func() {
@@ -157,11 +169,14 @@ func renderCatalogSpotlightMetrics(c *ui.Context, v inferyard.ModelCatalogVarian
 			row.Gap(t.Density.Row)
 		}
 		row.Children(func() {
-			renderCatalogSpotMetric(c, scoreVal, tr(c, "models.catalog.metric.score"))
-			renderCatalogSpotMetric(c, tpsVal, tr(c, "models.catalog.metric.speed"))
+			renderCatalogSpotMetric(c, scoreVal, trf(c, "models.catalog.metric.score", "suite", suite))
+			renderCatalogSpotMetric(c, tpsVal, tr(c, pick(localSpeed > 0, "models.catalog.metric.local_speed", "models.catalog.metric.speed")))
 			renderCatalogSpotMetric(c, catalogHumanSize(v.DownloadBytes), tr(c, "models.catalog.metric.size"))
+			if v.Fit.MemUsedBytes <= 0 || v.Fit.MemCapBytes <= 0 {
+				return
+			}
 			ui.Column(c).Grow(2).MinWidth(182).MaxWidthPercent(100).Gap(3).Children(func() {
-				tertiaryCaption(c, tr(c, "models.catalog.spot.memory")).FontSize(t.Type.ShellDetail)
+				secondaryCaption(c, tr(c, "models.catalog.spot.memory")).FontSize(t.Type.ShellLabel)
 				renderCatalogMemoryBar(c, v.Fit)
 			})
 		})
@@ -174,18 +189,14 @@ func (s *viewState) renderCatalogSpotlightPrimary(c *ui.Context, fam inferyard.M
 	plan := s.catalogLaunchFor(fam, v)
 	v.Fit, v.Evidence = plan.fit, plan.evidence
 	modelCardShellLabeled(c, "spot-primary-card-"+opts.nodeKey, fam.Title, true, func() {
-		renderCatalogSpotlightPrimaryHeader(c, fam, plan, s.catalogEngineFilterActive())
-		secondaryCaption(c, s.catalogLaunchReason(c, plan))
-		renderCatalogSpotlightMetrics(c, v)
-		hWrapCenter(c, t.Density.Row, func() {
+		s.renderCatalogSpotlightPrimaryHeader(c, fam, plan, opts)
+		secondaryCaption(c, catalogLaunchReason(c, plan))
+		renderCatalogSpotlightMetrics(c, v, s.catalogLocalSpeed(plan))
+		ui.Row(c).FillWidth().MinWidth(0).Wrap().AlignItems(ui.Center).Justify(ui.End).Gap(t.Density.Row).Children(func() {
 			renderCatalogSteps(c, plan)
 			ui.Box(c).Grow(1)
-			label := trf(c, "models.catalog.variants_count", "count", len(fam.Variants))
-			if inlineButton(c, components.ButtonGhost, label).Label(trf(c, "models.catalog.variants_aria", "model", fam.Title, "count", len(fam.Variants))).Clicked() {
-				s.openModelFamilyDrawer(opts.nodeKey, fam.ID, v.ID)
-			}
 			s.renderCatalogNextAction(c, fam, v, opts, plan)
-		}).FillWidth().MinWidth(0)
+		})
 	})
 }
 
@@ -238,6 +249,6 @@ func renderCatalogSpotMetric(c *ui.Context, value, label string) {
 	t := tokens(c)
 	ui.Column(c).AlignItems(ui.Start).Grow(1).MinWidth(92).Gap(3).Children(func() {
 		ui.Text(c, value).FontSize(t.Type.CardTitle).FontWeight(600).FontFeatures("tnum").TextColor(t.Color.FgPrimary).SingleLine()
-		tertiaryCaption(c, label).FontSize(t.Type.ShellDetail).SingleLine()
+		secondaryCaption(c, label).FontSize(t.Type.ShellLabel).SingleLine()
 	})
 }
